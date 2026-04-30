@@ -6,9 +6,34 @@ from dataclasses import dataclass, field
 from portal_frame.models.geometry import PortalFrameGeometry
 from portal_frame.models.loads import RafterZoneLoad, WindCase, LoadInput, EarthquakeInputs
 from portal_frame.models.supports import SupportCondition
+from portal_frame.models.stiffeners import StiffenerLayout, StiffenerSegment
 from portal_frame.io.section_library import load_all_sections, get_section
 from portal_frame.standards.wind_nzs1170_2 import WindCpInputs, generate_standard_wind_cases
 from portal_frame.io.spacegass_writer import SpaceGassWriter
+
+
+def _layout_from_dict(d: "dict | None") -> "StiffenerLayout | None":
+    """Deserialise a StiffenerLayout from a plain dict (or None)."""
+    if d is None:
+        return None
+    return StiffenerLayout(
+        base_section=d["base_section"],
+        segments=[StiffenerSegment(s["length_m"], s["section_name"])
+                  for s in d.get("segments", [])],
+    )
+
+
+def _layout_to_dict(layout: "StiffenerLayout | None") -> "dict | None":
+    """Serialise a StiffenerLayout to a plain dict (or None)."""
+    if layout is None:
+        return None
+    return {
+        "base_section": layout.base_section,
+        "segments": [
+            {"length_m": s.length_m, "section_name": s.section_name}
+            for s in layout.segments
+        ],
+    }
 
 
 @dataclass
@@ -34,6 +59,12 @@ class FrameConfig:
             roof_type=g.get("roof_type", "gable"),
             apex_position_pct=g.get("apex_position_pct", 50.0),
         )
+        geom.column_stiffeners = _layout_from_dict(g.get("column_stiffeners"))
+        geom.rafter_stiffeners = _layout_from_dict(g.get("rafter_stiffeners"))
+        geom.column_stiffeners_right = _layout_from_dict(g.get("column_stiffeners_right"))
+        geom.rafter_stiffeners_right = _layout_from_dict(g.get("rafter_stiffeners_right"))
+        geom.mirror_columns = g.get("mirror_columns", True)
+        geom.mirror_rafters = g.get("mirror_rafters", True)
 
         supports = SupportCondition(
             left_base=cfg.get("supports", {}).get("left_base", "pinned"),
