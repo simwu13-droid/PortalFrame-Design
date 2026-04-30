@@ -49,12 +49,26 @@ class FrameTopology:
         return [n for n in self.nodes.values() if n.y == 0.0]
 
     def get_eave_nodes(self) -> list[Node]:
-        """Nodes at eave height (connected to both a column and a rafter)."""
+        """Nodes at eave height (connected to both a column and a rafter).
+
+        Uses geometry (vertical vs non-vertical members) rather than
+        section_id so it works correctly after stiffener splitting
+        where column sub-members carry section_ids > 2.
+        """
         eave = []
         for n in self.nodes.values():
+            if n.y == 0.0:
+                continue  # base node
             members = self.get_members_at_node(n.id)
-            section_ids = {m.section_id for m in members}
-            if 1 in section_ids and 2 in section_ids:
+            has_vertical = any(
+                abs(self.nodes[m.node_start].x - self.nodes[m.node_end].x) < 1e-6
+                for m in members
+            )
+            has_non_vertical = any(
+                abs(self.nodes[m.node_start].x - self.nodes[m.node_end].x) >= 1e-6
+                for m in members
+            )
+            if has_vertical and has_non_vertical:
                 eave.append(n)
         return sorted(eave, key=lambda n: n.x)
 
@@ -157,8 +171,27 @@ class PortalFrameGeometry:
         else:
             topo = self._build_gable_topology()
         topo.section_assignments = {1: "<column>", 2: "<rafter>"}
-        topo = self._insert_crane_brackets(topo)
         topo = self._apply_stiffener_segments(topo)
+        topo = self._insert_crane_brackets(topo)
+        return topo
+
+    def to_topology_with_sections(self, column_section_name: str,
+                                  rafter_section_name: str) -> FrameTopology:
+        """Like to_topology() but seeds section_assignments with real names.
+
+        Use this from solver / writer call sites that know which sections
+        were chosen. The legacy to_topology() leaves placeholder names.
+        """
+        if self.roof_type == "mono":
+            topo = self._build_mono_topology()
+        else:
+            topo = self._build_gable_topology()
+        topo.section_assignments = {
+            1: column_section_name,
+            2: rafter_section_name,
+        }
+        topo = self._apply_stiffener_segments(topo)
+        topo = self._insert_crane_brackets(topo)
         return topo
 
     def _insert_crane_brackets(self, topo: FrameTopology) -> FrameTopology:
@@ -176,12 +209,14 @@ class PortalFrameGeometry:
         # Find column members that span the bracket height
         columns_to_split = []
         for m in list(topo.members.values()):
-            if m.section_id != 1:
-                continue
-            n_start = topo.nodes[m.node_start]
-            n_end = topo.nodes[m.node_end]
-            y_lo = min(n_start.y, n_end.y)
-            y_hi = max(n_start.y, n_end.y)
+            # Use geometry to identify column members (vertical: same x both ends)
+            # after stiffener splitting, column sub-members may have section_id != 1
+            n_s = topo.nodes[m.node_start]
+            n_e = topo.nodes[m.node_end]
+            if abs(n_s.x - n_e.x) >= 1e-6:
+                continue  # not a vertical (column) member
+            y_lo = min(n_s.y, n_e.y)
+            y_hi = max(n_s.y, n_e.y)
             if y_lo < h < y_hi:
                 columns_to_split.append(m)
 
@@ -260,7 +295,7 @@ class PortalFrameGeometry:
                 else:
                     rafters_right.append(m)
 
-        def section_id_for(name: str, role_id: int) -> int:
+        def section_id_for(name: str) -> int:
             nonlocal next_section_id
             if name in name_to_id:
                 return name_to_id[name]
@@ -270,7 +305,7 @@ class PortalFrameGeometry:
             topo.section_assignments[sid] = name
             return sid
 
-        def split_member(m, layout, *, reverse: bool, role_id: int):
+        def split_member(m, layout, *, reverse: bool):
             nonlocal next_node_id, next_member_id
 
             n_start = topo.nodes[m.node_start]
@@ -308,7 +343,7 @@ class PortalFrameGeometry:
                     topo.nodes[next_node_id] = new_node
                     end_id = next_node_id
                     next_node_id += 1
-                sid = section_id_for(seg.section_name, role_id)
+                sid = section_id_for(seg.section_name)
                 topo.members[next_member_id] = Member(
                     next_member_id, prev_id, end_id, sid,
                 )
@@ -318,24 +353,24 @@ class PortalFrameGeometry:
         # Apply column layouts
         if col_layout is not None:
             for m in columns_left:
-                split_member(m, col_layout, reverse=False, role_id=1)
+                split_member(m, col_layout, reverse=False)
         if self.mirror_columns and col_layout is not None:
             for m in columns_right:
-                split_member(m, col_layout, reverse=False, role_id=1)
+                split_member(m, col_layout, reverse=False)
         elif not self.mirror_columns and col_layout_r is not None:
             for m in columns_right:
-                split_member(m, col_layout_r, reverse=False, role_id=1)
+                split_member(m, col_layout_r, reverse=False)
 
         # Apply rafter layouts
         if raf_layout is not None:
             for m in rafters_left:
-                split_member(m, raf_layout, reverse=False, role_id=2)
+                split_member(m, raf_layout, reverse=False)
         if self.mirror_rafters and raf_layout is not None:
             for m in rafters_right:
-                split_member(m, raf_layout, reverse=True, role_id=2)
+                split_member(m, raf_layout, reverse=False)
         elif not self.mirror_rafters and raf_layout_r is not None:
             for m in rafters_right:
-                split_member(m, raf_layout_r, reverse=False, role_id=2)
+                split_member(m, raf_layout_r, reverse=False)
 
         return topo
 

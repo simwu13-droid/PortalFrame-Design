@@ -105,7 +105,7 @@ def build_analysis_request(app):
         crane=crane_inputs,
     )
 
-    topology = geom.to_topology()
+    topology = geom.to_topology_with_sections(col_name, raf_name)
 
     return AnalysisRequest(
         topology=topology,

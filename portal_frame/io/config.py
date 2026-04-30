@@ -90,7 +90,10 @@ def build_from_config(cfg: dict) -> str:
     col_sec = get_section(config.column_section_name, library)
     raf_sec = get_section(config.rafter_section_name, library)
 
-    topology = config.geometry.to_topology()
+    topology = config.geometry.to_topology_with_sections(
+        config.column_section_name,
+        config.rafter_section_name,
+    )
 
     writer = SpaceGassWriter(
         topology=topology,
