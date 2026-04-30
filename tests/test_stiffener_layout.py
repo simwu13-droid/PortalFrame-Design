@@ -48,3 +48,22 @@ def test_layout_with_empty_segments_is_invalid():
     layout = StiffenerLayout(base_section="63020", segments=[])
     with pytest.raises(ValueError, match="at least one segment"):
         validate_layout_length(layout, member_length_m=5.0)
+
+
+def test_section_names_includes_base_and_all_segment_sections():
+    layout = StiffenerLayout(
+        base_section="63020",
+        segments=[
+            StiffenerSegment(length_m=2.0, section_name="63020S2"),
+            StiffenerSegment(length_m=3.0, section_name="63020S1"),
+        ],
+    )
+    assert layout.section_names() == {"63020", "63020S2", "63020S1"}
+
+
+def test_section_names_deduplicates_when_segment_matches_base():
+    layout = StiffenerLayout(
+        base_section="63020",
+        segments=[StiffenerSegment(length_m=5.0, section_name="63020")],
+    )
+    assert layout.section_names() == {"63020"}
