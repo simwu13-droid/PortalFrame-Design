@@ -195,7 +195,7 @@ class PyNiteSolver(AnalysisSolver):
             return 0.0
 
         E = 200e6  # kN/m^2, matches add_material("Steel", 200e6, ...)
-        Iz = r.column_section.Iz_m
+        Iz = self._weakest_column_Iz_m(base_node)
 
         # Find knee height: highest node with the same x as the base node.
         x0 = base_node.x
@@ -208,6 +208,49 @@ class PyNiteSolver(AnalysisSolver):
         L = max(ys_above) - base_node.y
 
         return alpha * 4.0 * E * Iz / L
+
+    def _weakest_column_Iz_m(self, base_node) -> float:
+        """Smallest Iz_m across all column sub-members above this base node.
+
+        Used by partial-fixity kθ so a stiffened upper column does not
+        over-state rotational stiffness at the base. Falls back to
+        `r.column_section.Iz_m` when section_assignments is unset.
+        """
+        r = self._request
+        sec_map = getattr(r.topology, "section_assignments", None)
+        if sec_map is None:
+            return r.column_section.Iz_m
+
+        # Build a lookup name -> CFS_Section.
+        lookup = {r.column_section.name: r.column_section,
+                  r.rafter_section.name: r.rafter_section}
+        missing = {n for n in sec_map.values() if n not in lookup}
+        if missing:
+            from portal_frame.io.section_library import (
+                load_all_sections, get_section,
+            )
+            library = load_all_sections()
+            for name in missing:
+                try:
+                    lookup[name] = get_section(name, library)
+                except Exception:
+                    pass  # leave it out; weakest-Iz scan ignores unknowns
+
+        # Find column sub-members above this base node — same x as base.
+        x0 = base_node.x
+        col_section_names = set()
+        for m in r.topology.members.values():
+            n_start = r.topology.nodes[m.node_start]
+            n_end = r.topology.nodes[m.node_end]
+            if abs(n_start.x - x0) < 1e-6 and abs(n_end.x - x0) < 1e-6:
+                name = sec_map.get(m.section_id)
+                if name is not None:
+                    col_section_names.add(name)
+
+        candidates = [lookup[n].Iz_m for n in col_section_names if n in lookup]
+        if not candidates:
+            return r.column_section.Iz_m
+        return min(candidates)
 
     def _get_sec_assignments(self, r):
         """Return topology.section_assignments or fallback {1: col, 2: raf}."""
