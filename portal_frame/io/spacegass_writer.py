@@ -147,6 +147,9 @@ class SpaceGassWriter:
                 "re-enter rotational springs"
             )
             lines.append("!       manually in SpaceGass if needed.")
+        if self.topology.section_assignments and len(self.topology.section_assignments) > 2:
+            unique = sorted(set(self.topology.section_assignments.values()))
+            lines.append(f'! Stiffener layout: sections = {", ".join(unique)}')
         lines.append("")
         lines.append(
             "UNITS LENGTH:m, SECTION:mm, STRENGTH:MPa, DENSITY:kg/m^3, "
@@ -197,10 +200,35 @@ class SpaceGassWriter:
 
     def _sections(self) -> str:
         lines = ["SECTIONS"]
-        for sec_num, sec in [(1, self.col_sec), (2, self.raf_sec)]:
-            lines.append(f'{sec_num},"{sec.name}","{sec.library_name}"')
+        sec_map = self.topology.section_assignments or {
+            1: self.col_sec.name,
+            2: self.raf_sec.name,
+        }
+        # Resolve every name to a section so we can emit library_name.
+        section_lookup = self._resolve_section_lookup(sec_map)
+        for sid in sorted(sec_map):
+            name = sec_map[sid]
+            sec = section_lookup.get(name)
+            lib = sec.library_name if sec is not None else self.col_sec.library_name
+            lines.append(f'{sid},"{name}","{lib}"')
         lines.append("")
         return "\n".join(lines)
+
+    def _resolve_section_lookup(self, sec_map):
+        lookup = {self.col_sec.name: self.col_sec,
+                  self.raf_sec.name: self.raf_sec}
+        missing = {n for n in sec_map.values() if n not in lookup}
+        if missing:
+            from portal_frame.io.section_library import (
+                load_all_sections, get_section,
+            )
+            library = load_all_sections()
+            for name in missing:
+                try:
+                    lookup[name] = get_section(name, library)
+                except Exception:
+                    pass
+        return lookup
 
     def _materials(self) -> str:
         lines = ["MATERIALS"]
