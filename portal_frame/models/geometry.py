@@ -31,6 +31,9 @@ class FrameTopology:
     """
     nodes: dict[int, Node]
     members: dict[int, Member]
+    # section_id -> section name. None for legacy-style topologies that rely
+    # on the old "1 = column, 2 = rafter" hardcoded convention.
+    section_assignments: dict[int, str] | None = None
 
     def get_node(self, node_id: int) -> Node:
         return self.nodes[node_id]
