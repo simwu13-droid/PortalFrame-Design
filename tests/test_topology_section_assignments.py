@@ -1,8 +1,6 @@
 """Tests for FrameTopology.section_assignments map."""
 
-from portal_frame.models.geometry import (
-    FrameTopology, Node, Member,
-)
+from portal_frame.models.geometry import FrameTopology, Node
 
 
 def test_section_assignments_defaults_to_none():
