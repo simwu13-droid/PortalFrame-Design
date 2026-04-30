@@ -3,6 +3,8 @@
 import math
 from dataclasses import dataclass, field
 
+from portal_frame.models.stiffeners import StiffenerLayout
+
 
 @dataclass
 class Node:
@@ -80,6 +82,14 @@ class PortalFrameGeometry:
     # Legacy field — ignored if roof_pitch_2 is set
     apex_position_pct: float = 50.0
     crane_rail_height: float | None = None  # Height of crane bracket nodes (m)
+
+    # ── Stiffener layouts (None = no segmentation, current behaviour) ──
+    column_stiffeners: StiffenerLayout | None = None
+    rafter_stiffeners: StiffenerLayout | None = None
+    mirror_columns: bool = True
+    mirror_rafters: bool = True
+    column_stiffeners_right: StiffenerLayout | None = None
+    rafter_stiffeners_right: StiffenerLayout | None = None
 
     # ------------------------------------------------------------------
     # Derived geometry properties
