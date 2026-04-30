@@ -38,11 +38,13 @@ def test_pipeline_with_stiffeners():
     }
     out = build_from_config(cfg)
     # Sanity: SECTIONS block contains both 63020N and 63020S2 entries
-    assert '"63020N"' in out
-    assert '"63020S2"' in out
-    # MEMBERS block must have more than the original 4 members
+    sections_block = out.split("SECTIONS")[1].split("\n\n")[0]
+    assert '"63020N"' in sections_block
+    assert '"63020S2"' in sections_block
+    # MEMBERS block must have all 8 sub-members
+    # 2 stiffener segments x 2 columns + 2 stiffener segments x 2 rafters = 8 sub-members
     members_block = out.split("MEMBERS")[1].split("\n\n")[0]
     member_lines = [
         ln for ln in members_block.splitlines() if ln and "," in ln
     ]
-    assert len(member_lines) > 4
+    assert len(member_lines) >= 8
