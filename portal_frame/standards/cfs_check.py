@@ -165,10 +165,17 @@ def check_all_members(
         return []
     max_cr, min_cr = envelope_curves
 
+    # Resolve section per sub-member from section_assignments if available.
+    sec_map = topology.section_assignments or {1: column_section.name, 2: rafter_section.name}
+    section_lookup = _resolve_section_lookup(sec_map, column_section, rafter_section)
+
     checks: list[MemberDesignCheck] = []
     for mid, member in topology.members.items():
-        is_column = member.section_id == 1
-        section = column_section if is_column else rafter_section
+        sec_name = sec_map.get(member.section_id, column_section.name)
+        section = section_lookup.get(sec_name, column_section)
+        # Classify column vs rafter by geometry (vertical = column)
+        # so stiffener sub-members (section_id >= 3) are classified correctly.
+        is_column = _is_column_member(topology, member)
         role = "col" if is_column else "raf"
         L_eff = L_col if is_column else L_raf
 
@@ -263,3 +270,33 @@ def _find_controlling_combos(
         if axial_combo and moment_combo and shear_combo:
             break
     return axial_combo, moment_combo, shear_combo
+
+
+def _resolve_section_lookup(sec_map, column_section, rafter_section):
+    """Map every section name in sec_map to a CFS_Section.
+
+    Falls back to the section library for any name not already known.
+    """
+    lookup = {
+        column_section.name: column_section,
+        rafter_section.name: rafter_section,
+    }
+    missing = {n for n in sec_map.values() if n not in lookup}
+    if missing:
+        from portal_frame.io.section_library import (
+            load_all_sections, get_section,
+        )
+        library = load_all_sections()
+        for name in missing:
+            try:
+                lookup[name] = get_section(name, library)
+            except Exception:
+                lookup[name] = column_section  # NO_DATA path
+    return lookup
+
+
+def _is_column_member(topology, member) -> bool:
+    """A column sub-member has both endpoints at the same x coordinate."""
+    n1 = topology.nodes[member.node_start]
+    n2 = topology.nodes[member.node_end]
+    return abs(n1.x - n2.x) < 1e-6
