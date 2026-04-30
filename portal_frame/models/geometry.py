@@ -156,7 +156,10 @@ class PortalFrameGeometry:
             topo = self._build_mono_topology()
         else:
             topo = self._build_gable_topology()
-        return self._insert_crane_brackets(topo)
+        topo.section_assignments = {1: "<column>", 2: "<rafter>"}
+        topo = self._insert_crane_brackets(topo)
+        topo = self._apply_stiffener_segments(topo)
+        return topo
 
     def _insert_crane_brackets(self, topo: FrameTopology) -> FrameTopology:
         """Insert crane bracket nodes into columns, splitting each column at the bracket height.
@@ -205,6 +208,134 @@ class PortalFrameGeometry:
             topo.members[next_member_id] = Member(next_member_id, next_node_id, top_id, 1)
             next_member_id += 1
             next_node_id += 1
+
+        return topo
+
+    def _apply_stiffener_segments(self, topo: FrameTopology) -> FrameTopology:
+        """Split column / rafter members into sub-members per StiffenerLayout.
+
+        - Columns (section_id == 1): start = base node, end = knee node.
+            mirror_columns=True applies column_stiffeners to BOTH columns.
+        - Rafters (section_id == 2): start = knee node, end = apex node.
+            For the right rafter under mirror, segments are reversed so that
+            the knee-end stays adjacent to the right knee.
+        """
+        from portal_frame.models.stiffeners import validate_layout_length
+
+        col_layout = self.column_stiffeners
+        col_layout_r = col_layout if self.mirror_columns else self.column_stiffeners_right
+        raf_layout = self.rafter_stiffeners
+        raf_layout_r = raf_layout if self.mirror_rafters else self.rafter_stiffeners_right
+
+        if all(layout is None for layout in
+               (col_layout, col_layout_r, raf_layout, raf_layout_r)):
+            return topo
+
+        # Track next available IDs
+        next_node_id = max(topo.nodes) + 1
+        next_member_id = max(topo.members) + 1
+        next_section_id = max(topo.section_assignments) + 1
+        # Reuse same section_id for the same name across the topology
+        name_to_id: dict[str, int] = {}
+
+        # Group columns by side (left vs right), rafters by side
+        apex_x = self.apex_x
+        columns_left = []
+        columns_right = []
+        rafters_left = []
+        rafters_right = []
+        for m in list(topo.members.values()):
+            n_start = topo.nodes[m.node_start]
+            n_end = topo.nodes[m.node_end]
+            if m.section_id == 1:
+                mid_x = 0.5 * (n_start.x + n_end.x)
+                if mid_x < apex_x:
+                    columns_left.append(m)
+                else:
+                    columns_right.append(m)
+            elif m.section_id == 2:
+                mid_x = 0.5 * (n_start.x + n_end.x)
+                if mid_x < apex_x:
+                    rafters_left.append(m)
+                else:
+                    rafters_right.append(m)
+
+        def section_id_for(name: str, role_id: int) -> int:
+            nonlocal next_section_id
+            if name in name_to_id:
+                return name_to_id[name]
+            sid = next_section_id
+            next_section_id += 1
+            name_to_id[name] = sid
+            topo.section_assignments[sid] = name
+            return sid
+
+        def split_member(m, layout, *, reverse: bool, role_id: int):
+            nonlocal next_node_id, next_member_id
+
+            n_start = topo.nodes[m.node_start]
+            n_end = topo.nodes[m.node_end]
+
+            # Walk from the lower-y end for columns (base->knee),
+            # and from lower-y end for rafters (knee->apex).
+            if n_start.y > n_end.y:
+                n_start, n_end = n_end, n_start
+                a_id, b_id = m.node_end, m.node_start
+            else:
+                a_id, b_id = m.node_start, m.node_end
+
+            dx = n_end.x - n_start.x
+            dy = n_end.y - n_start.y
+            length = math.hypot(dx, dy)
+            validate_layout_length(layout, length)
+
+            segs = list(reversed(layout.segments)) if reverse else list(layout.segments)
+
+            del topo.members[m.id]
+
+            cumulative = 0.0
+            prev_id = a_id
+            ux = dx / length
+            uy = dy / length
+            for i, seg in enumerate(segs):
+                cumulative += seg.length_m
+                if i == len(segs) - 1:
+                    end_id = b_id
+                else:
+                    nx = n_start.x + ux * cumulative
+                    ny = n_start.y + uy * cumulative
+                    new_node = Node(next_node_id, nx, ny)
+                    topo.nodes[next_node_id] = new_node
+                    end_id = next_node_id
+                    next_node_id += 1
+                sid = section_id_for(seg.section_name, role_id)
+                topo.members[next_member_id] = Member(
+                    next_member_id, prev_id, end_id, sid,
+                )
+                next_member_id += 1
+                prev_id = end_id
+
+        # Apply column layouts
+        if col_layout is not None:
+            for m in columns_left:
+                split_member(m, col_layout, reverse=False, role_id=1)
+        if self.mirror_columns and col_layout is not None:
+            for m in columns_right:
+                split_member(m, col_layout, reverse=False, role_id=1)
+        elif not self.mirror_columns and col_layout_r is not None:
+            for m in columns_right:
+                split_member(m, col_layout_r, reverse=False, role_id=1)
+
+        # Apply rafter layouts
+        if raf_layout is not None:
+            for m in rafters_left:
+                split_member(m, raf_layout, reverse=False, role_id=2)
+        if self.mirror_rafters and raf_layout is not None:
+            for m in rafters_right:
+                split_member(m, raf_layout, reverse=True, role_id=2)
+        elif not self.mirror_rafters and raf_layout_r is not None:
+            for m in rafters_right:
+                split_member(m, raf_layout_r, reverse=False, role_id=2)
 
         return topo
 
