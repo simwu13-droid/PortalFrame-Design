@@ -22,7 +22,8 @@ The app must let the user define these stiffener segments along columns and raft
 
 - Per-segment effective length / bracing modelling. Segments use the member-level `col_Le` / `raf_Le` for span-table lookup. Flybrace specification is a separate future feature.
 - Automatic optimisation of stiffener layouts. The user defines the layout; the app reports utilisation.
-- Web layout / preset patterns. May be added later as a wrapper over the data model.
+- **Auto-suggest from ULS results** — proposing a stiffener zone length when a member fails ULS (e.g. *"Add S1 at knee, 3 m"*). Deferred to a follow-up spec once the editor is in real use; needs its own heuristic (walk moment envelope, find where `M*` crosses base `φMbx`) and preview/accept UX.
+- Preset taper patterns. May be added later as a wrapper over the data model.
 
 ## Architecture
 
@@ -116,6 +117,26 @@ One panel per member type (Column and Rafter), each with the same UI:
 
 The same colours are used in the editor bar so the on-frame visual matches the editor.
 
+#### Mass readout
+
+A small read-only panel below each stiffener editor shows section usage:
+
+```
+Rafter mass (per frame, both rafters):
+  63020S2     2.0 m × 2  =  4.0 m   ×  6.32 kg/m  =  25.3 kg
+  63020S1     3.0 m × 2  =  6.0 m   ×  5.78 kg/m  =  34.7 kg
+  63020       6.5 m × 2  = 13.0 m   ×  5.21 kg/m  =  67.7 kg
+                                            Total = 127.7 kg
+```
+
+Implementation:
+
+- `CFS_Section` already has section properties; mass per metre is derived from `area_mm2 × 7850 kg/m³ × 1e-6` if not directly provided by the XML library. If `MassPerLength` is present in the XML, use it; otherwise compute.
+- A helper `compute_section_usage(topology) -> dict[str, SectionUsage]` aggregates per-section length and mass across all sub-members.
+- Same helper is reused by a new "Mass summary" line in the SpaceGass header comment, so the export captures the cost picture too.
+
+This is a small panel (~50 lines of GUI) and gives engineers an immediate sense of cost vs. capacity tradeoffs as they edit.
+
 #### Validation feedback
 
 - Family check: if the chosen base section has no stiffener variants in the span table, attempting to add a segment with a different section name shows a warning banner above the segment table: *"Section {name} has no stiffener family — segments will use unrelated sections, which may not be intended."*
@@ -192,7 +213,8 @@ Missing fields default to `None` / `True`, preserving back-compat with existing 
 |---|---|---|
 | `models/stiffeners.py` (new) | `StiffenerLayout`, `StiffenerSegment` dataclasses; pure data | nothing |
 | `models/geometry.py` | `_apply_stiffener_segments()` topology pass; section ID allocation; `section_assignments` map | `models/stiffeners.py` |
-| `gui/stiffener_editor.py` (new) | Visual + table editor widget; drag, snap, sync, validation | tk, layout dataclass |
+| `gui/stiffener_editor.py` (new) | Visual + table editor widget; drag, snap, sync, validation; mass readout panel | tk, layout dataclass, `compute_section_usage` |
+| `analysis/section_usage.py` (new) | `compute_section_usage(topology)` — per-section length + mass aggregator | topology, `CFS_Section` |
 | `gui/tabs/frame_tab.py` | Hosts stiffener editor under Sections; tab reorg | `gui/stiffener_editor.py` |
 | `gui/tabs/gravity_load_tab.py` (new) | Holds current Load inputs | `models/loads.py` |
 | `gui/tabs/deflection_limits_tab.py` (new) | Holds apex + drift limit inputs | `standards/serviceability.py` |
@@ -211,6 +233,7 @@ Unit tests:
 - `tests/test_partial_fixity_stiffeners.py` — kθ computed with weakest-Iz section.
 - `tests/test_spacegass_writer_stiffeners.py` — output contains one section row per unique section, all sub-members listed.
 - `tests/test_config_stiffeners.py` — JSON config back-compat (missing fields), round-trip with stiffeners.
+- `tests/test_section_usage.py` — `compute_section_usage()` aggregates lengths + mass correctly across mirrored and asymmetric layouts.
 
 GUI smoke test:
 
@@ -228,7 +251,8 @@ Commit checkpoints (one PR-worthy commit each):
 4. GUI: stiffener editor widget (visual bar + table + mirror).
 5. GUI: Frame tab integration + tab reorg (Gravity Load, Deflection Limits).
 6. Canvas segment colouring overlay.
-7. Persistence + back-compat tests.
+7. Section usage helper + mass readout panel.
+8. Persistence + back-compat tests.
 
 Steps 1–3 are headless and can be merged behind feature use (no GUI exposure yet). Steps 4–7 light up the user-facing flow.
 
