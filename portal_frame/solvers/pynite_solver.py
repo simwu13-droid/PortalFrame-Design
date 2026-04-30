@@ -125,11 +125,17 @@ class PyNiteSolver(AnalysisSolver):
         # Material: CFS steel (units: kN/m^2 for E and G)
         model.add_material("Steel", 200e6, 80e6, 0.3, 7850)
 
-        # Sections
-        col = r.column_section
-        raf = r.rafter_section
-        model.add_section("Col", col.Ax_m, col.Iy_m, col.Iz_m, col.J_m)
-        model.add_section("Raf", raf.Ax_m, raf.Iy_m, raf.Iz_m, raf.J_m)
+        # Sections — one entry per unique section_id in topology.section_assignments.
+        # Falls back to {1: column, 2: rafter} for legacy topologies.
+        sec_assignments = (r.topology.section_assignments
+                           or {1: r.column_section.name,
+                               2: r.rafter_section.name})
+        section_lookup = self._build_section_lookup(r, sec_assignments)
+        for sid, sec_name in sec_assignments.items():
+            sec = section_lookup[sec_name]
+            model.add_section(
+                f"S{sid}", sec.Ax_m, sec.Iy_m, sec.Iz_m, sec.J_m,
+            )
 
         # Nodes
         for nid, node in r.topology.nodes.items():
@@ -152,11 +158,12 @@ class PyNiteSolver(AnalysisSolver):
             self._apply_support(model, base_nodes[0], left_cond)
             self._apply_support(model, base_nodes[-1], right_cond)
 
-        # Members
+        # Members — section named by section_id
         for mid, mem in r.topology.members.items():
-            sec_name = "Col" if mem.section_id == 1 else "Raf"
-            model.add_member(f"M{mid}", f"N{mem.node_start}",
-                             f"N{mem.node_end}", "Steel", sec_name)
+            model.add_member(
+                f"M{mid}", f"N{mem.node_start}", f"N{mem.node_end}",
+                "Steel", f"S{mem.section_id}",
+            )
 
         return model
 
@@ -203,6 +210,38 @@ class PyNiteSolver(AnalysisSolver):
         L = max(ys_above) - base_node.y
 
         return alpha * 4.0 * E * Iz / L
+
+    def _build_section_lookup(self, r, sec_assignments):
+        """Resolve every section name in sec_assignments to a CFS_Section.
+
+        Section objects come from r.column_section / r.rafter_section first,
+        then fall back to the loaded XML library. Built once per solve.
+
+        Placeholder names ("<column>", "<rafter>") produced by to_topology()
+        are mapped to the request's column/rafter section by convention
+        (section_id 1 -> column, 2 -> rafter) without a library lookup.
+        """
+        from portal_frame.io.section_library import load_all_sections, get_section
+        # Seed with placeholder names and real names for the two primary sections.
+        # Placeholder convention: id 1 -> column, id 2 -> rafter.
+        lookup = {
+            r.column_section.name: r.column_section,
+            r.rafter_section.name: r.rafter_section,
+        }
+        # Map any placeholder names to the appropriate section by convention.
+        for sid, name in sec_assignments.items():
+            if name not in lookup:
+                if sid == 1:
+                    lookup[name] = r.column_section
+                elif sid == 2:
+                    lookup[name] = r.rafter_section
+        # Remaining unknowns (stiffener section names) come from the library.
+        missing = {n for n in sec_assignments.values() if n not in lookup}
+        if missing:
+            library = load_all_sections()
+            for name in missing:
+                lookup[name] = get_section(name, library)
+        return lookup
 
     # ── Case map ──
 
@@ -270,8 +309,13 @@ class PyNiteSolver(AnalysisSolver):
                                    -r.load_input.dead_load_wall * bay, case_name)
         # Self-weight
         if r.load_input.include_self_weight:
+            sec_assignments = (r.topology.section_assignments
+                               or {1: r.column_section.name,
+                                   2: r.rafter_section.name})
+            sec_lookup = self._build_section_lookup(r, sec_assignments)
             for mid, mem in r.topology.members.items():
-                sec = r.column_section if mem.section_id == 1 else r.rafter_section
+                sec_name = sec_assignments.get(mem.section_id, r.column_section.name)
+                sec = sec_lookup.get(sec_name, r.column_section)
                 w_sw = -STEEL_DENSITY * 9.81 / 1000 * sec.Ax_m  # kN/m
                 model.add_member_dist_load(f"M{mid}", "FY", w_sw, w_sw,
                                            case=case_name)
