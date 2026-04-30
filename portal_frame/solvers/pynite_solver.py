@@ -127,9 +127,7 @@ class PyNiteSolver(AnalysisSolver):
 
         # Sections — one entry per unique section_id in topology.section_assignments.
         # Falls back to {1: column, 2: rafter} for legacy topologies.
-        sec_assignments = (r.topology.section_assignments
-                           or {1: r.column_section.name,
-                               2: r.rafter_section.name})
+        sec_assignments = self._get_sec_assignments(r)
         section_lookup = self._build_section_lookup(r, sec_assignments)
         for sid, sec_name in sec_assignments.items():
             sec = section_lookup[sec_name]
@@ -211,6 +209,11 @@ class PyNiteSolver(AnalysisSolver):
 
         return alpha * 4.0 * E * Iz / L
 
+    def _get_sec_assignments(self, r):
+        """Return topology.section_assignments or fallback {1: col, 2: raf}."""
+        return (r.topology.section_assignments
+                or {1: r.column_section.name, 2: r.rafter_section.name})
+
     def _build_section_lookup(self, r, sec_assignments):
         """Resolve every section name in sec_assignments to a CFS_Section.
 
@@ -269,8 +272,14 @@ class PyNiteSolver(AnalysisSolver):
         bay = r.bay_spacing
         topo = r.topology
 
-        rafter_ids = sorted(m.id for m in topo.members.values() if m.section_id == 2)
-        column_ids = sorted(m.id for m in topo.members.values() if m.section_id == 1)
+        rafter_ids = sorted(
+            m.id for m in topo.members.values()
+            if abs(topo.nodes[m.node_start].x - topo.nodes[m.node_end].x) >= 1e-6
+        )
+        column_ids = sorted(
+            m.id for m in topo.members.values()
+            if abs(topo.nodes[m.node_start].x - topo.nodes[m.node_end].x) < 1e-6
+        )
 
         if case_name == "G":
             self._apply_dead_loads(model, case_name, rafter_ids, column_ids, bay)
@@ -309,9 +318,7 @@ class PyNiteSolver(AnalysisSolver):
                                    -r.load_input.dead_load_wall * bay, case_name)
         # Self-weight
         if r.load_input.include_self_weight:
-            sec_assignments = (r.topology.section_assignments
-                               or {1: r.column_section.name,
-                                   2: r.rafter_section.name})
+            sec_assignments = self._get_sec_assignments(r)
             sec_lookup = self._build_section_lookup(r, sec_assignments)
             for mid, mem in r.topology.members.items():
                 sec_name = sec_assignments.get(mem.section_id, r.column_section.name)
