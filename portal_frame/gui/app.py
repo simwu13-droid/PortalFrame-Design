@@ -17,6 +17,7 @@ from portal_frame.gui.tabs.frame_tab import (
     on_design_input_change, on_roof_type_change, on_pitch_change,
 )
 from portal_frame.gui.tabs.gravity_load_tab import build_gravity_load_tab
+from portal_frame.gui.tabs.deflection_limits_tab import build_deflection_limits_tab
 from portal_frame.gui.tabs.wind_tab import (
     build_wind_tab, on_wind_table_change, on_wind_case_select,
 )
@@ -126,7 +127,7 @@ class PortalFrameApp(tk.Tk):
         self._tab_container = tk.Frame(left_outer, bg=COLORS["bg_panel"])
         self._tab_container.pack(fill="both", expand=True)
 
-        tab_names = ["Frame", "Gravity Load", "Wind", "Earthquake", "Crane", "Combos"]
+        tab_names = ["Frame", "Gravity Load", "Wind", "Earthquake", "Crane", "Deflection Limits", "Combos"]
         for name in tab_names:
             self._create_tab_page(name)
 
@@ -135,6 +136,7 @@ class PortalFrameApp(tk.Tk):
         build_wind_tab(self, self._tab_pages["Wind"])
         build_earthquake_tab(self, self._tab_pages["Earthquake"])
         build_crane_tab(self, self._tab_pages["Crane"])
+        build_deflection_limits_tab(self, self._tab_pages["Deflection Limits"])
         build_combos_tab(self, self._tab_pages["Combos"])
 
         self._select_tab("Frame")
