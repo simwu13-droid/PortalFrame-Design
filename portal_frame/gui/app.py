@@ -67,6 +67,8 @@ class PortalFrameApp(tk.Tk):
         self._analysis_output = None
         self._analysis_topology = None
         self._diagram_display_to_name = {"(none)": None}
+        self._column_stiffener_layout = None
+        self._rafter_stiffener_layout = None
 
         # Auto-generate default wind cases
         self._auto_generate_wind_cases()
@@ -362,6 +364,22 @@ class PortalFrameApp(tk.Tk):
 
     def _build_geometry(self):
         return build_geometry(self)
+
+    def _compute_rafter_length(self) -> float:
+        import math
+        try:
+            span = float(self.span.get())
+            apex_x = span / 2.0
+            pitch = float(self.pitch.get())
+        except (ValueError, AttributeError):
+            return 6.0
+        return math.hypot(apex_x, apex_x * math.tan(math.radians(pitch)))
+
+    def _on_stiffener_change(self, which: str, layout) -> None:
+        if which == "column":
+            self._column_stiffener_layout = layout
+        else:
+            self._rafter_stiffener_layout = layout
 
     def _on_eq_toggle(self, *args):
         on_eq_toggle(self, *args)

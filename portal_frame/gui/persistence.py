@@ -5,6 +5,7 @@ import os
 from tkinter import filedialog, messagebox
 
 from portal_frame.gui.theme import COLORS
+from portal_frame.io.config import _layout_to_dict, _layout_from_dict
 
 
 _APP_DIR = os.path.join(os.path.expanduser("~"), ".portal_frame")
@@ -24,6 +25,20 @@ def collect_config(app) -> dict:
         "bay_spacing": app.bay.get(),
         "roof_type": app.roof_type_var.get(),
         "building_depth": app.building_depth.get(),
+        "column_stiffeners": _layout_to_dict(
+            getattr(app, "_column_stiffener_layout", None)
+        ),
+        "rafter_stiffeners": _layout_to_dict(
+            getattr(app, "_rafter_stiffener_layout", None)
+        ),
+        "mirror_columns": (
+            app._column_stiffener_editor.mirror
+            if hasattr(app, "_column_stiffener_editor") else True
+        ),
+        "mirror_rafters": (
+            app._rafter_stiffener_editor.mirror
+            if hasattr(app, "_rafter_stiffener_editor") else True
+        ),
     }
     cfg["sections"] = {
         "column": app.col_section.get(),
@@ -132,6 +147,17 @@ def apply_config(app, cfg: dict):
     app.col_Le.set(sec.get("col_Le", 4.5))
     app.raf_Le.set(sec.get("raf_Le", 6.0))
     app._update_section_info()
+
+    # Stiffener layouts
+    g = cfg.get("geometry", {})
+    col_layout = _layout_from_dict(g.get("column_stiffeners"))
+    raf_layout = _layout_from_dict(g.get("rafter_stiffeners"))
+    app._column_stiffener_layout = col_layout
+    app._rafter_stiffener_layout = raf_layout
+    if col_layout is not None and hasattr(app, "_column_stiffener_editor"):
+        app._column_stiffener_editor.set_layout(col_layout)
+    if raf_layout is not None and hasattr(app, "_rafter_stiffener_editor"):
+        app._rafter_stiffener_editor.set_layout(raf_layout)
 
     # Serviceability limits
     slsc = cfg.get("serviceability", {})
