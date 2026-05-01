@@ -432,11 +432,16 @@ def build_diagram_data(app):
             if cr is None:
                 return None
             reactions = cr.reactions
+        section_assignments = {}
+        if app._analysis_topology:
+            section_assignments = app._analysis_topology.section_assignments or {}
+
         return {
             "type": "R",
             "reactions": reactions,
             "topology_nodes": topology_nodes,
             "members": members_map,
+            "section_assignments": section_assignments,
         }
     # --- /Reactions branch ---
 
@@ -448,10 +453,15 @@ def build_diagram_data(app):
             for mid, mr in cr.members.items()
         }
 
+    section_assignments = {}
+    if app._analysis_topology:
+        section_assignments = app._analysis_topology.section_assignments or {}
+
     base = {
         "type": dtype,
         "members": members_map,
         "topology_nodes": topology_nodes,
+        "section_assignments": section_assignments,
     }
 
     # Envelope selections return both max and min curves

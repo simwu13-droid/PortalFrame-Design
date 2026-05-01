@@ -21,6 +21,28 @@ DIAGRAM_COLORS = {
     "δ": "#61afef",   # Blue for deflection
 }
 
+SECTION_COLORS = {
+    "base": "#7eb6ff",
+    "S1": "#5a8fd1",
+    "S2": "#2f5b9b",
+    "fallback": "#ababab",
+}
+
+
+def _color_for_section(name: str, base_name: str) -> str:
+    """Map section name to colour per stiffener type.
+
+    Matches the colour scheme in gui/stiffener_editor.py so canvas
+    section colouring is visually consistent with the editor.
+    """
+    if name.endswith("S2"):
+        return SECTION_COLORS["S2"]
+    if name.endswith("S1"):
+        return SECTION_COLORS["S1"]
+    if name == base_name:
+        return SECTION_COLORS["base"]
+    return SECTION_COLORS["fallback"]
+
 
 # ---------------------------------------------------------------------------
 # fit_to_window
@@ -187,6 +209,18 @@ def update_frame(canvas, geom: dict, supports: tuple, loads: dict = None, diagra
             if nid not in ns:
                 ns[nid] = canvas.tx(wx, wy)
 
+    # Section assignments — read from diagram payload if available,
+    # otherwise empty. When section_assignments is non-empty, member
+    # colours are remapped per section (stiffener layout).
+    sec_assignments = {}
+    base_col_name = ""
+    base_raf_name = ""
+    if diagram and "section_assignments" in diagram:
+        sec_assignments = diagram["section_assignments"]
+        if sec_assignments:
+            base_col_name = sec_assignments.get(1, "")
+            base_raf_name = sec_assignments.get(2, "")
+
     # Members — when δ diagram is active, draw the undeformed frame as
     # thin dimmed outline so small column deflections (only a few pixels
     # wide) aren't hidden behind a thick structural member line.
@@ -216,7 +250,15 @@ def update_frame(canvas, geom: dict, supports: tuple, loads: dict = None, diagra
             color = sls_color
             width = 4
         else:
-            color = base_color
+            # Apply section-based colouring if stiffener layout is active
+            # (sec_assignments non-empty). When no stiffeners are active,
+            # use the default role-based colour.
+            if sec_assignments and mid is not None and mid in sec_assignments:
+                sec_name = sec_assignments[mid]
+                base_name = base_col_name if role == "col" else base_raf_name
+                color = _color_for_section(sec_name, base_name)
+            else:
+                color = base_color
             width = member_width
         tags = ("member", f"member_{mid}") if mid is not None else ()
         canvas.create_line(*pt_a, *pt_b, fill=color, width=width, tags=tags)
