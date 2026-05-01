@@ -6,6 +6,7 @@ Public API:
 
 Properties:
     .layout -> StiffenerLayout (current state)
+    .mirror -> bool (True = mirror left/right sides)
     .set_layout(layout)
     .set_total_length(L)
     .set_available_sections(names)
@@ -42,6 +43,7 @@ class StiffenerEditor(ttk.Frame):
         self.available_sections = list(available_sections)
         self.total_length_m = total_length_m
         self.on_change = on_change or (lambda layout: None)
+        self._fetch_lookup = lambda: {}
         self._show_all = tk.BooleanVar(value=False)
 
         if initial_layout is None:
@@ -53,12 +55,16 @@ class StiffenerEditor(ttk.Frame):
         self._layout = initial_layout
 
         self._build_ui()
-        self._refresh()
+        self.after_idle(self._refresh)  # defer until canvas is mapped and has real width
 
     # ── public API ──
     @property
     def layout(self) -> StiffenerLayout:
         return self._layout
+
+    @property
+    def mirror(self) -> bool:
+        return self._mirror_var.get()
 
     def set_layout(self, layout: StiffenerLayout) -> None:
         self._layout = layout
@@ -81,6 +87,11 @@ class StiffenerEditor(ttk.Frame):
 
     def set_available_sections(self, names: list[str]) -> None:
         self.available_sections = list(names)
+        self._refresh()
+
+    def set_mass_lookup(self, fetch_section_lookup) -> None:
+        """Provide a `fetch_section_lookup() -> dict[str, CFS_Section]` callable."""
+        self._fetch_lookup = fetch_section_lookup
         self._refresh()
 
     # ── UI build ──
@@ -111,6 +122,7 @@ class StiffenerEditor(ttk.Frame):
         )
         self._canvas.grid(row=1, column=0, sticky="ew", pady=(6, 4))
         self._canvas.bind("<Configure>", lambda e: self._refresh())
+        self._canvas.bind("<Button-1>", self._on_press)
         self._canvas.bind("<B1-Motion>", self._on_drag)
         self._canvas.bind("<ButtonRelease-1>", self._on_release)
         self._dragging_handle = None
@@ -130,11 +142,17 @@ class StiffenerEditor(ttk.Frame):
                         variable=self._show_all,
                         command=self._refresh).pack(side="right")
 
+        # Mass readout label
+        self._mass_label = ttk.Label(self, text="", font=("Consolas", 8),
+                                     foreground="#bbbbbb", justify="left")
+        self._mass_label.grid(row=4, column=0, sticky="w", pady=(2, 0))
+
     # ── refresh & paint ──
     def _refresh(self):
         self._draw_bar()
         self._draw_table()
         self.on_change(self._layout)
+        self._update_mass_readout()
 
     def _draw_bar(self):
         self._canvas.delete("all")
@@ -207,6 +225,19 @@ class StiffenerEditor(ttk.Frame):
             cumulative += s.length_m
 
     # ── event handlers ──
+    def _on_press(self, e):
+        # Identify which handle (if any) was clicked; use find_overlapping so
+        # text labels above handle rects don't shadow the hit test.
+        items = self._canvas.find_overlapping(
+            e.x - HANDLE_W, e.y - HANDLE_W, e.x + HANDLE_W, e.y + HANDLE_W
+        )
+        self._dragging_handle = None
+        for iid in items:
+            for t in self._canvas.gettags(iid):
+                if t.startswith("handle:"):
+                    self._dragging_handle = int(t.split(":", 1)[1])
+                    return
+
     def _on_base_change(self, _e):
         new_base = self._base_var.get()
         old_base = self._layout.base_section
@@ -226,15 +257,7 @@ class StiffenerEditor(ttk.Frame):
         self._refresh()
 
     def _on_drag(self, e):
-        item = self._canvas.find_closest(e.x, e.y)
-        if not item:
-            return
-        tags = self._canvas.gettags(item[0])
-        for t in tags:
-            if t.startswith("handle:"):
-                self._dragging_handle = int(t.split(":", 1)[1])
-                self._move_handle_to(e.x)
-                return
+        self._move_handle_to(e.x)
 
     def _on_release(self, _e):
         self._dragging_handle = None
@@ -302,3 +325,23 @@ class StiffenerEditor(ttk.Frame):
 
     def _fire(self):
         self.on_change(self._layout)
+
+    def _update_mass_readout(self):
+        try:
+            lookup = self._fetch_lookup()
+        except Exception:
+            lookup = {}
+        DENSITY = 7850.0
+        total = 0.0
+        lines = []
+        for s in self._layout.segments:
+            sec = lookup.get(s.section_name)
+            kg_m = (DENSITY * sec.Ax * 1e-6) if sec else 0.0
+            mass = s.length_m * kg_m
+            total += mass
+            lines.append(
+                f"  {s.section_name:>12s}  "
+                f"{s.length_m:5.2f} m  ×  {kg_m:5.2f} kg/m  =  {mass:6.2f} kg"
+            )
+        lines.append(f"{'Total':>50}  {total:6.2f} kg")
+        self._mass_label.config(text="\n".join(lines))

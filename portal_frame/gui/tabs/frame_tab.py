@@ -89,13 +89,11 @@ def build_frame_tab(app, parent):
     )
     stif_box_frame.pack(fill="x", padx=10, pady=(8, 0))
 
-    _eave_h = float(app.eave.get() or 4.0) if hasattr(app, "eave") else 4.0
-
     app._column_stiffener_editor = StiffenerEditor(
         stif_box_frame,
         member_label="Column",
         available_sections=list(app.section_names),
-        total_length_m=_eave_h,
+        total_length_m=float(app.eave.get() or 4.0),
         initial_layout=None,
         on_change=lambda layout: app._on_stiffener_change("column", layout),
     )
@@ -105,11 +103,18 @@ def build_frame_tab(app, parent):
         stif_box_frame,
         member_label="Rafter",
         available_sections=list(app.section_names),
-        total_length_m=app._compute_rafter_length() if hasattr(app, "_compute_rafter_length") else 6.0,
+        total_length_m=app._compute_rafter_length(),
         initial_layout=None,
         on_change=lambda layout: app._on_stiffener_change("rafter", layout),
     )
     app._rafter_stiffener_editor.pack(fill="x", padx=4)
+
+    def _section_lookup():
+        from portal_frame.io.section_library import load_all_sections
+        return load_all_sections()
+
+    app._column_stiffener_editor.set_mass_lookup(_section_lookup)
+    app._rafter_stiffener_editor.set_mass_lookup(_section_lookup)
 
     app._section_header(parent, "EFFECTIVE LENGTHS  (ULS Capacity Check)")
 
@@ -286,14 +291,8 @@ def build_geometry(app) -> PortalFrameGeometry:
             crane_rail_height=crane_rail_height,
         )
 
-    geometry.column_stiffeners = getattr(app, "_column_stiffener_layout", None)
-    geometry.rafter_stiffeners = getattr(app, "_rafter_stiffener_layout", None)
-    geometry.mirror_columns = (
-        app._column_stiffener_editor.mirror
-        if hasattr(app, "_column_stiffener_editor") else True
-    )
-    geometry.mirror_rafters = (
-        app._rafter_stiffener_editor.mirror
-        if hasattr(app, "_rafter_stiffener_editor") else True
-    )
+    geometry.column_stiffeners = app._column_stiffener_layout
+    geometry.rafter_stiffeners = app._rafter_stiffener_layout
+    geometry.mirror_columns = app._column_stiffener_editor.mirror
+    geometry.mirror_rafters = app._rafter_stiffener_editor.mirror
     return geometry
