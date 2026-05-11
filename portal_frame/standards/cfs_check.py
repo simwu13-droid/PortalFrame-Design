@@ -18,6 +18,8 @@ amplification factor αn is intentionally omitted for v1.
 Shear is deferred until Formsteel provides the corresponding table.
 """
 
+import math
+
 from portal_frame.analysis.results import MemberDesignCheck
 from portal_frame.models.geometry import FrameTopology
 from portal_frame.models.sections import CFS_Section
@@ -305,7 +307,6 @@ def _is_column_member(topology, member) -> bool:
 
 def _member_length(topology, member) -> float:
     """Geometric length of a member in metres."""
-    import math
     n1 = topology.nodes[member.node_start]
     n2 = topology.nodes[member.node_end]
     return math.hypot(n2.x - n1.x, n2.y - n1.y)
