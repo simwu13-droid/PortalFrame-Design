@@ -177,7 +177,8 @@ def check_all_members(
         # so stiffener sub-members (section_id >= 3) are classified correctly.
         is_column = _is_column_member(topology, member)
         role = "col" if is_column else "raf"
-        L_eff = L_col if is_column else L_raf
+        user_L = L_col if is_column else L_raf
+        L_eff = min(user_L, _member_length(topology, member))
 
         if mid not in max_cr.members or mid not in min_cr.members:
             continue
@@ -300,3 +301,11 @@ def _is_column_member(topology, member) -> bool:
     n1 = topology.nodes[member.node_start]
     n2 = topology.nodes[member.node_end]
     return abs(n1.x - n2.x) < 1e-6
+
+
+def _member_length(topology, member) -> float:
+    """Geometric length of a member in metres."""
+    import math
+    n1 = topology.nodes[member.node_start]
+    n2 = topology.nodes[member.node_end]
+    return math.hypot(n2.x - n1.x, n2.y - n1.y)

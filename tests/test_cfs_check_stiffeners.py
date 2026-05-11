@@ -78,8 +78,11 @@ def test_check_all_members_per_subsegment():
     assert by_id[1].section_name == "63020"
     # Upper column segment (section_id=3): name should be "63020S2"
     assert by_id[2].section_name == "63020S2"
-    # All column sub-members use L_col = 4.0
-    assert by_id[1].L_eff == 4.0
-    assert by_id[2].L_eff == 4.0
-    # Rafter uses L_raf = 5.5
-    assert by_id[3].L_eff == 5.5
+    # Column sub-members clamp L_eff to their geometric length:
+    # Member 1 spans 0.0→1.5 m, so L_eff = min(4.0, 1.5) = 1.5
+    assert by_id[1].L_eff == 1.5
+    # Member 2 spans 1.5→4.0 m (length 2.5), so L_eff = min(4.0, 2.5) = 2.5
+    assert by_id[2].L_eff == 2.5
+    # Rafter spans ~5.39 m, so L_eff = min(5.5, 5.39) ≈ 5.39
+    import math
+    assert math.isclose(by_id[3].L_eff, math.hypot(5.0, 0.4), abs_tol=1e-6)
