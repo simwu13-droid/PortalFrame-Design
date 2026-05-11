@@ -223,6 +223,7 @@ class PortalFrameGeometry:
         for m in columns_to_split:
             n_start = topo.nodes[m.node_start]
             n_end = topo.nodes[m.node_end]
+            parent_sid = m.section_id  # inherit so stiffener segments survive
 
             # Bracket node at same x as the column, at crane_rail_height
             bracket_node = Node(next_node_id, n_start.x, h)
@@ -237,10 +238,15 @@ class PortalFrameGeometry:
             # Remove original column member
             del topo.members[m.id]
 
-            # Add two new segments: base-to-bracket and bracket-to-top
-            topo.members[next_member_id] = Member(next_member_id, bot_id, next_node_id, 1)
+            # Add two new segments: base-to-bracket and bracket-to-top.
+            # Both keep the parent's section_id — if the parent was a stiffener
+            # sub-member (section_id >= 3), that section assignment must
+            # propagate to BOTH new sub-members, not be replaced by 1.
+            topo.members[next_member_id] = Member(
+                next_member_id, bot_id, next_node_id, parent_sid)
             next_member_id += 1
-            topo.members[next_member_id] = Member(next_member_id, next_node_id, top_id, 1)
+            topo.members[next_member_id] = Member(
+                next_member_id, next_node_id, top_id, parent_sid)
             next_member_id += 1
             next_node_id += 1
 
