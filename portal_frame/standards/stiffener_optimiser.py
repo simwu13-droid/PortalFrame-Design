@@ -7,8 +7,9 @@ that still passes ULS (CFS capacity) and SLS (apex deflection + eave drift).
 from __future__ import annotations
 
 import copy
+import math
 from dataclasses import dataclass
-from typing import Iterator
+from typing import Callable, Iterator, Optional
 
 from portal_frame.analysis.section_usage import compute_section_usage
 from portal_frame.models.geometry import PortalFrameGeometry
@@ -197,3 +198,79 @@ def enumerate_candidates(
                         for L, name in zip(lengths, names)
                     ],
                 )
+
+
+@dataclass
+class OptimiserResult:
+    column_layout: StiffenerLayout | None
+    rafter_layout: StiffenerLayout | None
+    mass_kg: float
+
+
+def find_lightest_layout(
+    inputs: OptimiserInputs,
+    *,
+    column_family: list[str],
+    rafter_family: list[str],
+    column_max_segments: int = 2,
+    rafter_max_segments: int = 2,
+    snap_m: float = 0.5,
+    min_seg_m: float = 0.5,
+    progress: Optional[Callable[[int, int], bool]] = None,
+) -> OptimiserResult | None:
+    """Grid-search column x rafter layouts, return the lightest passing pair.
+
+    `progress(done, total)` is called after each candidate. Return False to cancel.
+    Both None layouts (no stiffener) are included in the search.
+    """
+    geom = inputs.geometry
+    L_col = geom.eave_height
+    rise = geom.ridge_height - geom.eave_height
+    if geom.roof_type == "mono":
+        L_raf = math.hypot(geom.span, rise)
+    else:
+        L_raf = math.hypot(geom.apex_x, rise)
+
+    column_candidates: list[StiffenerLayout | None] = [None]
+    column_candidates.extend(enumerate_candidates(
+        member_length_m=L_col,
+        section_names=column_family,
+        max_segments=column_max_segments,
+        snap_m=snap_m,
+        min_seg_m=min_seg_m,
+    ))
+
+    rafter_candidates: list[StiffenerLayout | None] = [None]
+    rafter_candidates.extend(enumerate_candidates(
+        member_length_m=L_raf,
+        section_names=rafter_family,
+        max_segments=rafter_max_segments,
+        snap_m=snap_m,
+        min_seg_m=min_seg_m,
+    ))
+
+    total = len(column_candidates) * len(rafter_candidates)
+    MAX_CANDIDATES = 2000
+    if total > MAX_CANDIDATES:
+        raise ValueError(
+            f"Search space too large: {total} candidates "
+            f"(max {MAX_CANDIDATES}). Reduce section family, max_segments, "
+            f"or coarsen snap_m."
+        )
+
+    best: OptimiserResult | None = None
+    done = 0
+
+    for cl in column_candidates:
+        for rl in rafter_candidates:
+            mass = score_layout(inputs, column_layout=cl, rafter_layout=rl)
+            done += 1
+            if mass is not None:
+                if best is None or mass < best.mass_kg:
+                    best = OptimiserResult(
+                        column_layout=cl, rafter_layout=rl, mass_kg=mass)
+            if progress is not None:
+                cont = progress(done, total)
+                if cont is False:
+                    return best
+    return best
