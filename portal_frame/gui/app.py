@@ -411,8 +411,8 @@ class PortalFrameApp(tk.Tk):
             fresh = not self._stiffeners_ever_enabled
             self._sync_stiffener_editors(fresh_init=fresh)
             self._stiffeners_ever_enabled = True
-            self._column_stiffener_editor.pack(fill="x", padx=4, pady=(4, 8))
-            self._rafter_stiffener_editor.pack(fill="x", padx=4, pady=(0, 4))
+            self._col_stif_wrap.pack(fill="x", padx=4, pady=(4, 8))
+            self._raf_stif_wrap.pack(fill="x", padx=4, pady=(0, 4))
             self._stiffener_body.pack(fill="x", padx=10, pady=(2, 4),
                                       after=self._stif_header)
         else:

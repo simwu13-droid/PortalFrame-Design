@@ -1,6 +1,7 @@
 """Frame tab — geometry, sections, loads, design-check inputs."""
 
 import tkinter as tk
+from tkinter import ttk
 
 from portal_frame.gui.theme import COLORS, FONT, FONT_BOLD, FONT_SMALL
 from portal_frame.gui.widgets import LabeledEntry, LabeledCombo
@@ -107,29 +108,38 @@ def build_frame_tab(app, parent):
     )
     # Body is packed/unpacked by _on_stiffeners_enabled_change.
 
+    app._col_stif_wrap = tk.Frame(app._stiffener_body, bg=COLORS["bg_panel"])
     app._column_stiffener_editor = StiffenerEditor(
-        app._stiffener_body,
+        app._col_stif_wrap,
         member_label="Column",
         available_sections=list(app.section_names),
         total_length_m=float(app.eave.get() or 4.0),
         initial_layout=None,
         on_change=lambda layout: app._on_stiffener_change("column", layout),
     )
+    app._column_stiffener_editor.pack(fill="x")
+    ttk.Button(
+        app._col_stif_wrap, text="Suggest...",
+        command=lambda: _open_optimiser(app, target="column"),
+    ).pack(anchor="e", padx=4, pady=(2, 4))
+
+    app._raf_stif_wrap = tk.Frame(app._stiffener_body, bg=COLORS["bg_panel"])
     app._rafter_stiffener_editor = StiffenerEditor(
-        app._stiffener_body,
+        app._raf_stif_wrap,
         member_label="Rafter",
         available_sections=list(app.section_names),
         total_length_m=app._compute_rafter_length(),
         initial_layout=None,
         on_change=lambda layout: app._on_stiffener_change("rafter", layout),
     )
+    app._rafter_stiffener_editor.pack(fill="x")
+    ttk.Button(
+        app._raf_stif_wrap, text="Suggest...",
+        command=lambda: _open_optimiser(app, target="rafter"),
+    ).pack(anchor="e", padx=4, pady=(2, 4))
 
-    def _section_lookup():
-        from portal_frame.io.section_library import load_all_sections
-        return load_all_sections()
-
-    app._column_stiffener_editor.set_mass_lookup(_section_lookup)
-    app._rafter_stiffener_editor.set_mass_lookup(_section_lookup)
+    app._column_stiffener_editor.set_mass_lookup(lambda: app.section_library)
+    app._rafter_stiffener_editor.set_mass_lookup(lambda: app.section_library)
 
     # Apply initial visibility (disabled by default)
     app._on_stiffeners_enabled_change()
@@ -286,6 +296,61 @@ def check_pitch_warnings(app):
         app.pitch_warning_label.config(text="\n".join(warnings))
     else:
         app.pitch_warning_label.config(text="")
+
+
+def _open_optimiser(app, *, target: str):
+    """Open the optimiser dialog for 'column' or 'rafter'."""
+    from portal_frame.gui.dialogs.optimiser_dialog import OptimiserDialog
+
+    try:
+        inputs = _build_optimiser_inputs(app)
+    except Exception as exc:
+        from tkinter import messagebox
+        messagebox.showerror("Optimiser", str(exc))
+        return
+
+    available = list(app.section_library.keys())
+
+    def _on_result(result):
+        if result is None:
+            return
+        if target == "column" and result.column_layout is not None:
+            app._column_stiffener_editor.set_layout(result.column_layout)
+            app._column_stiffener_layout = result.column_layout
+        elif target == "rafter" and result.rafter_layout is not None:
+            app._rafter_stiffener_editor.set_layout(result.rafter_layout)
+            app._rafter_stiffener_layout = result.rafter_layout
+        from portal_frame.gui.analysis_runner import invalidate_analysis
+        invalidate_analysis(app)
+
+    OptimiserDialog(app, inputs=inputs,
+                    available_sections=available,
+                    on_result=_on_result)
+
+
+def _build_optimiser_inputs(app):
+    """Collect OptimiserInputs by reusing build_analysis_request to avoid drift."""
+    from portal_frame.gui.analysis_runner import build_analysis_request
+    from portal_frame.standards.stiffener_optimiser import OptimiserInputs
+
+    req = build_analysis_request(app)
+    return OptimiserInputs(
+        geometry=app._build_geometry(),
+        loads=req.load_input,
+        supports=req.supports,
+        column_section_name=app.col_section.get(),
+        rafter_section_name=app.raf_section.get(),
+        section_library=app.section_library,
+        L_col=float(app.col_Le.get()),
+        L_raf=float(app.raf_Le.get()),
+        sls_apex_ratio_wind=int(round(app.apex_limit_wind.get())),
+        sls_apex_ratio_eq=int(round(app.apex_limit_eq.get())),
+        sls_apex_ratio_dead=int(round(app.apex_limit_dead.get())),
+        sls_drift_ratio_wind=int(round(app.drift_limit_wind.get())),
+        sls_drift_ratio_eq=int(round(app.drift_limit_eq.get())),
+        sls_drift_ratio_eq_uls=int(round(app.drift_limit_eq_uls.get())),
+        drift_kdm=float(app.drift_kdm.get()),
+    )
 
 
 def build_geometry(app) -> PortalFrameGeometry:
