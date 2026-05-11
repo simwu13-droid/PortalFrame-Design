@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import copy
 from dataclasses import dataclass
+from typing import Iterator
 
 from portal_frame.analysis.section_usage import compute_section_usage
 from portal_frame.models.geometry import PortalFrameGeometry
 from portal_frame.models.loads import LoadInput
-from portal_frame.models.stiffeners import StiffenerLayout
+from portal_frame.models.stiffeners import StiffenerLayout, StiffenerSegment
 from portal_frame.models.supports import SupportCondition
 from portal_frame.solvers.base import AnalysisRequest
 from portal_frame.solvers.pynite_solver import PyNiteSolver
@@ -133,3 +134,66 @@ def score_layout(
     # Compute and return total steel mass
     usage = compute_section_usage(topo, inputs.section_library)
     return sum(u.mass_kg for u in usage.values())
+
+
+def enumerate_candidates(
+    *,
+    member_length_m: float,
+    section_names: list[str],
+    max_segments: int,
+    snap_m: float = 0.5,
+    min_seg_m: float = 0.5,
+) -> Iterator[StiffenerLayout]:
+    """Yield candidate StiffenerLayouts for one member.
+
+    Uniform 1-segment layout for each section, then mixed layouts up to
+    max_segments. Segments shorter than min_seg_m are excluded. All-same-section
+    multi-segment layouts are skipped (already emitted as uniform 1-segment).
+    """
+    if member_length_m <= 0 or not section_names:
+        return
+
+    # Uniform 1-segment layouts
+    for name in section_names:
+        yield StiffenerLayout(
+            base_section=name,
+            segments=[StiffenerSegment(member_length_m, name)],
+        )
+
+    if max_segments < 2:
+        return
+
+    def _split_lengths(n_segs: int) -> Iterator[list[float]]:
+        def _rec(remaining: float, segs_left: int) -> Iterator[list[float]]:
+            if segs_left == 1:
+                if remaining + 1e-9 >= min_seg_m:
+                    yield [remaining]
+                return
+            L = min_seg_m
+            while L <= remaining - min_seg_m + 1e-9:
+                for rest in _rec(remaining - L, segs_left - 1):
+                    yield [L, *rest]
+                L += snap_m
+        yield from _rec(member_length_m, n_segs)
+
+    def _section_tuples(n_segs: int) -> Iterator[tuple[str, ...]]:
+        def _rec(prefix: tuple[str, ...]) -> Iterator[tuple[str, ...]]:
+            if len(prefix) == n_segs:
+                yield prefix
+                return
+            for n in section_names:
+                yield from _rec(prefix + (n,))
+        for combo in _rec(()):
+            if len(set(combo)) > 1:  # skip all-same → already emitted as uniform
+                yield combo
+
+    for n_segs in range(2, max_segments + 1):
+        for lengths in _split_lengths(n_segs):
+            for names in _section_tuples(n_segs):
+                yield StiffenerLayout(
+                    base_section=names[0],
+                    segments=[
+                        StiffenerSegment(L, name)
+                        for L, name in zip(lengths, names)
+                    ],
+                )
