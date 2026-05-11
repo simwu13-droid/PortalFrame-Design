@@ -25,20 +25,11 @@ def collect_config(app) -> dict:
         "bay_spacing": app.bay.get(),
         "roof_type": app.roof_type_var.get(),
         "building_depth": app.building_depth.get(),
-        "column_stiffeners": _layout_to_dict(
-            getattr(app, "_column_stiffener_layout", None)
-        ),
-        "rafter_stiffeners": _layout_to_dict(
-            getattr(app, "_rafter_stiffener_layout", None)
-        ),
-        "mirror_columns": (
-            app._column_stiffener_editor.mirror
-            if hasattr(app, "_column_stiffener_editor") else True
-        ),
-        "mirror_rafters": (
-            app._rafter_stiffener_editor.mirror
-            if hasattr(app, "_rafter_stiffener_editor") else True
-        ),
+        "column_stiffeners": _layout_to_dict(app._column_stiffener_layout),
+        "rafter_stiffeners": _layout_to_dict(app._rafter_stiffener_layout),
+        "mirror_columns": app._column_stiffener_editor.mirror,
+        "mirror_rafters": app._rafter_stiffener_editor.mirror,
+        "stiffeners_enabled": app.stiffeners_enabled.get(),
     }
     cfg["sections"] = {
         "column": app.col_section.get(),
@@ -76,6 +67,7 @@ def collect_config(app) -> dict:
         "cpi_uplift": float(app.cpi_uplift_var.get()),
         "cpi_downward": float(app.cpi_downward_var.get()),
         "windward_wall_cpe": float(app.cp_vars["cp_ww"].get()),
+        "surface_editor": app.wind_table.get_editor_state(),
     }
     cfg["earthquake"] = {
         "enabled": app.eq_enabled_var.get(),
@@ -158,6 +150,9 @@ def apply_config(app, cfg: dict):
         app._column_stiffener_editor.set_layout(col_layout)
     if raf_layout is not None and hasattr(app, "_rafter_stiffener_editor"):
         app._rafter_stiffener_editor.set_layout(raf_layout)
+    if "stiffeners_enabled" in g and hasattr(app, "stiffeners_enabled"):
+        app.stiffeners_enabled.set(bool(g["stiffeners_enabled"]))
+        app._on_stiffeners_enabled_change()
 
     # Serviceability limits
     slsc = cfg.get("serviceability", {})
@@ -256,8 +251,11 @@ def apply_config(app, cfg: dict):
 
     app._on_crane_toggle()
 
-    # Regenerate wind cases and update preview
+    # Regenerate wind cases, then restore any user edits to the surface table
     app._auto_generate_wind_cases()
+    surface_editor = w.get("surface_editor")
+    if surface_editor:
+        app.wind_table.set_editor_state(surface_editor)
     app._update_preview()
 
 

@@ -60,6 +60,7 @@ def build_frame_tab(app, parent):
 
     app.building_depth = LabeledEntry(parent, "Building Depth (d)", 24.0, "m")
     app.building_depth.pack(fill="x", **pad)
+    app.building_depth.bind_change(app._on_frame_change)
 
     app._section_header(parent, "SECTIONS  (from SpaceGass Library)")
 
@@ -82,32 +83,46 @@ def build_frame_tab(app, parent):
     app.raf_section.bind_change(app._on_section_change)
     app._update_section_info()
 
-    stif_box_frame = tk.LabelFrame(
-        parent, text="Stiffeners (optional)",
-        font=FONT, fg=COLORS["fg"], bg=COLORS["bg_panel"],
-        bd=1, relief="groove",
+    # Stiffener section: header row (toggle + title, always visible) +
+    # body container (editors, hidden when disabled).
+    stif_header = tk.Frame(parent, bg=COLORS["bg_panel"])
+    stif_header.pack(fill="x", padx=10, pady=(8, 0))
+    app._stif_header = stif_header
+
+    app.stiffeners_enabled = tk.BooleanVar(value=False)
+    tk.Checkbutton(
+        stif_header, variable=app.stiffeners_enabled,
+        bg=COLORS["bg_panel"], activebackground=COLORS["bg_panel"],
+        selectcolor=COLORS["bg_input"], highlightthickness=0, bd=0,
+        command=lambda: app._on_stiffeners_enabled_change(),
+    ).pack(side="left")
+    tk.Label(
+        stif_header, text="Stiffeners", font=FONT_BOLD,
+        fg=COLORS["accent"], bg=COLORS["bg_panel"],
+    ).pack(side="left", padx=(2, 0))
+
+    app._stiffener_body = tk.Frame(
+        parent, bg=COLORS["bg_panel"], bd=1, relief="solid",
+        highlightbackground=COLORS["border"],
     )
-    stif_box_frame.pack(fill="x", padx=10, pady=(8, 0))
+    # Body is packed/unpacked by _on_stiffeners_enabled_change.
 
     app._column_stiffener_editor = StiffenerEditor(
-        stif_box_frame,
+        app._stiffener_body,
         member_label="Column",
         available_sections=list(app.section_names),
         total_length_m=float(app.eave.get() or 4.0),
         initial_layout=None,
         on_change=lambda layout: app._on_stiffener_change("column", layout),
     )
-    app._column_stiffener_editor.pack(fill="x", padx=4, pady=(4, 8))
-
     app._rafter_stiffener_editor = StiffenerEditor(
-        stif_box_frame,
+        app._stiffener_body,
         member_label="Rafter",
         available_sections=list(app.section_names),
         total_length_m=app._compute_rafter_length(),
         initial_layout=None,
         on_change=lambda layout: app._on_stiffener_change("rafter", layout),
     )
-    app._rafter_stiffener_editor.pack(fill="x", padx=4)
 
     def _section_lookup():
         from portal_frame.io.section_library import load_all_sections
@@ -115,6 +130,9 @@ def build_frame_tab(app, parent):
 
     app._column_stiffener_editor.set_mass_lookup(_section_lookup)
     app._rafter_stiffener_editor.set_mass_lookup(_section_lookup)
+
+    # Apply initial visibility (disabled by default)
+    app._on_stiffeners_enabled_change()
 
     app._section_header(parent, "EFFECTIVE LENGTHS  (ULS Capacity Check)")
 
@@ -221,6 +239,8 @@ def build_frame_tab(app, parent):
 
 def on_frame_change(app, *args):
     """Geometry or dead load changed — update preview and EQ results."""
+    if app.stiffeners_enabled.get():
+        app._sync_stiffener_editors(fresh_init=False)
     app._update_preview()
     app._update_eq_results()
 
@@ -252,6 +272,8 @@ def on_roof_type_change(app, *args):
 
 def on_pitch_change(app, *args):
     check_pitch_warnings(app)
+    if app.stiffeners_enabled.get():
+        app._sync_stiffener_editors(fresh_init=False)
     app._update_preview()
     app._update_eq_results()
 
@@ -291,8 +313,12 @@ def build_geometry(app) -> PortalFrameGeometry:
             crane_rail_height=crane_rail_height,
         )
 
-    geometry.column_stiffeners = app._column_stiffener_layout
-    geometry.rafter_stiffeners = app._rafter_stiffener_layout
-    geometry.mirror_columns = app._column_stiffener_editor.mirror
-    geometry.mirror_rafters = app._rafter_stiffener_editor.mirror
+    if app.stiffeners_enabled.get():
+        geometry.column_stiffeners = app._column_stiffener_layout
+        geometry.rafter_stiffeners = app._rafter_stiffener_layout
+        geometry.mirror_columns = app._column_stiffener_editor.mirror
+        geometry.mirror_rafters = app._rafter_stiffener_editor.mirror
+    else:
+        geometry.column_stiffeners = None
+        geometry.rafter_stiffeners = None
     return geometry

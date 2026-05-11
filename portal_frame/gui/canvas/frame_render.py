@@ -22,9 +22,9 @@ DIAGRAM_COLORS = {
 }
 
 SECTION_COLORS = {
-    "base": "#7eb6ff",
-    "S1": "#5a8fd1",
-    "S2": "#2f5b9b",
+    "base": "#7eb6ff",   # blue
+    "S1":   "#98c379",   # green
+    "S2":   "#e5c07b",   # amber
     "fallback": "#ababab",
 }
 
@@ -47,6 +47,69 @@ def _color_for_section(name: str, base_name: str) -> str:
 # ---------------------------------------------------------------------------
 # fit_to_window
 # ---------------------------------------------------------------------------
+
+def _draw_stiffener_preview(canvas, geom, ns, roof_type, member_width):
+    """Draw stiffener sub-segment colours from the layout (no analysis needed).
+
+    Segments are always walked from the low-y end to the high-y end, matching
+    the analysis convention in geometry._apply_stiffener_segments().
+    For mirrored rafters: same segment order, start from eave on each side —
+    so seg[0] is always near the eave and seg[-1] near the apex on both sides.
+    """
+    col_info = geom.get("col_stiffener") or {}
+    raf_info = geom.get("raf_stiffener") or {}
+    col_layout = col_info.get("layout")
+    col_mirror = col_info.get("mirror", True)
+    raf_layout = raf_info.get("layout")
+    raf_mirror = raf_info.get("mirror", True)
+
+    if not col_layout and not raf_layout:
+        return
+
+    col_base = col_layout.base_section if col_layout else ""
+    raf_base = raf_layout.base_section if raf_layout else ""
+
+    joint_pts = []  # collect intermediate segment boundary screen points
+
+    def _draw_segs(p_start, p_end, layout, base_name):
+        if layout is None:
+            return
+        segs = list(layout.segments)
+        total = layout.total_length
+        if total <= 0:
+            return
+        cumulative = 0.0
+        for i, seg in enumerate(segs):
+            frac_s = cumulative / total
+            frac_e = (cumulative + seg.length_m) / total
+            sx = p_start[0] + frac_s * (p_end[0] - p_start[0])
+            sy = p_start[1] + frac_s * (p_end[1] - p_start[1])
+            ex = p_start[0] + frac_e * (p_end[0] - p_start[0])
+            ey = p_start[1] + frac_e * (p_end[1] - p_start[1])
+            color = _color_for_section(seg.section_name, base_name)
+            canvas.create_line(sx, sy, ex, ey, fill=color, width=member_width)
+            if i > 0:
+                joint_pts.append((sx, sy))
+            cumulative += seg.length_m
+
+    # For the right rafter, walk from ns[4] (right eave, low y) toward ns[3]
+    # (apex, high y) without reversing — matches analysis convention.
+    if roof_type == "mono":
+        _draw_segs(ns[1], ns[2], col_layout, col_base)
+        _draw_segs(ns[4], ns[3], col_layout if col_mirror else None, col_base)
+        _draw_segs(ns[2], ns[3], raf_layout, raf_base)
+    else:
+        _draw_segs(ns[1], ns[2], col_layout, col_base)
+        _draw_segs(ns[5], ns[4], col_layout if col_mirror else None, col_base)
+        _draw_segs(ns[2], ns[3], raf_layout, raf_base)
+        _draw_segs(ns[4], ns[3], raf_layout if raf_mirror else None, raf_base)
+
+    # Draw small dots at segment joints (like knee-node markers)
+    jr = 3
+    for jx, jy in joint_pts:
+        canvas.create_oval(jx - jr, jy - jr, jx + jr, jy + jr,
+                           fill=COLORS["frame_node"], outline="")
+
 
 def fit_to_window(canvas, geom, loads=None):
     """Compute view_cx, view_cy, view_zoom to fit the frame in the canvas.
@@ -209,14 +272,15 @@ def update_frame(canvas, geom: dict, supports: tuple, loads: dict = None, diagra
             if nid not in ns:
                 ns[nid] = canvas.tx(wx, wy)
 
-    # Section assignments — read from diagram payload if available,
-    # otherwise empty. When section_assignments is non-empty, member
-    # colours are remapped per section (stiffener layout).
+    # Section assignments — read from diagram payload if available.
+    # member_section_names maps mid→section_name for dynamic colouring.
     sec_assignments = {}
+    member_section_names = {}
     base_col_name = ""
     base_raf_name = ""
     if diagram and "section_assignments" in diagram:
-        sec_assignments = diagram["section_assignments"]
+        sec_assignments = diagram["section_assignments"] or {}
+        member_section_names = diagram.get("member_section_names") or {}
         if sec_assignments:
             base_col_name = sec_assignments.get(1, "")
             base_raf_name = sec_assignments.get(2, "")
@@ -250,11 +314,9 @@ def update_frame(canvas, geom: dict, supports: tuple, loads: dict = None, diagra
             color = sls_color
             width = 4
         else:
-            # Apply section-based colouring if stiffener layout is active
-            # (sec_assignments non-empty). When no stiffeners are active,
-            # use the default role-based colour.
-            if sec_assignments and mid is not None and mid in sec_assignments:
-                sec_name = sec_assignments[mid]
+            # Apply section-based colouring when stiffener layout is active.
+            sec_name = member_section_names.get(mid, "") if mid is not None else ""
+            if sec_name:
                 base_name = base_col_name if role == "col" else base_raf_name
                 color = _color_for_section(sec_name, base_name)
             else:
@@ -274,6 +336,24 @@ def update_frame(canvas, geom: dict, supports: tuple, loads: dict = None, diagra
         _line(ns[5], ns[4], col_color, "col", "col_R", mid=4)
         _line(ns[2], ns[3], raf_color, "raf", "raf_L", mid=2)
         _line(ns[3], ns[4], raf_color, "raf", "raf_R", mid=3)
+
+    # When stiffeners are active, redraw sub-members on top using per-member
+    # section colours. With analysis results the topology members are used;
+    # without analysis results the stiffener layout is used directly.
+    if member_section_names and diagram:
+        members_map = diagram.get("members", {})
+        topo_nodes_w = diagram.get("topology_nodes", {})
+        for mid, (n_start, n_end) in members_map.items():
+            if n_start not in ns or n_end not in ns:
+                continue
+            # Determine role by x-position (same x = column)
+            wx1, wy1 = topo_nodes_w.get(n_start, (0, 0))
+            wx2, wy2 = topo_nodes_w.get(n_end, (0, 0))
+            role = "col" if abs(wx1 - wx2) < 1e-6 else "raf"
+            base_color_dyn = col_color if role == "col" else raf_color
+            _line(ns[n_start], ns[n_end], base_color_dyn, role, "", mid=mid)
+    elif not uls_on and not sls_on and not is_deflection:
+        _draw_stiffener_preview(canvas, geom, ns, roof_type, member_width)
 
     # ULS midpoint utilisation labels — two lines: util ratio on top,
     # dominant combo name on the bottom so the user can see which

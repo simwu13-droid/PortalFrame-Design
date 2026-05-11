@@ -81,6 +81,42 @@ def build_roof_header_row(tbl):
                  ).grid(row=1, column=c, padx=1, pady=(0, 2), sticky="ew")
 
 
+def _add_fill_down_row(panel, tbl, row, columns_keys):
+    """Add a row of fill-down buttons under the zone table.
+
+    Each button copies the first cell's value down to every other cell in
+    its column. ``columns_keys`` is a list of (grid_column, [var_keys]).
+    """
+    def _make_handler(keys):
+        def _fill():
+            if len(keys) < 2:
+                return
+            first_var = panel._roof_vars.get(keys[0])
+            if first_var is None:
+                return
+            value = first_var.get()
+            for k in keys[1:]:
+                v = panel._roof_vars.get(k)
+                if v is not None:
+                    v.set(value)
+        return _fill
+
+    for col, keys in columns_keys:
+        btn = tk.Button(
+            tbl, text="↓", font=FONT_BOLD,
+            fg=COLORS["fg_dim"], bg=COLORS["bg_input"],
+            activebackground=COLORS["accent"],
+            activeforeground=COLORS["fg_bright"],
+            relief="flat", bd=0, cursor="hand2",
+            padx=2, pady=0,
+            command=_make_handler(keys),
+        )
+        btn.grid(row=row, column=col, padx=1, pady=(2, 0), sticky="ew")
+        # Subtle hover feedback so buttons feel interactive
+        btn.bind("<Enter>", lambda e, b=btn: b.config(fg=COLORS["accent"]))
+        btn.bind("<Leave>", lambda e, b=btn: b.config(fg=COLORS["fg_dim"]))
+
+
 def build_roof_crosswind_per_rafter(panel, tbl, is_LR=True):
     """Build crosswind roof rows per-rafter based on pitch and wind direction.
 
@@ -91,6 +127,12 @@ def build_roof_crosswind_per_rafter(panel, tbl, is_LR=True):
     """
     build_roof_header_row(tbl)
     row = 2
+
+    # Collect zone-mode keys per column so we can add fill-down buttons
+    # at the bottom that propagate the first cell to the rest.
+    zone_ka_keys = []
+    zone_up_keys = []
+    zone_dn_keys = []
 
     left_uni = panel._roof_uniform.get("left_uniform")
     right_uni = panel._roof_uniform.get("right_uniform")
@@ -191,14 +233,17 @@ def build_roof_crosswind_per_rafter(panel, tbl, is_LR=True):
                 ka_var = tk.StringVar(value="1.0")
                 styled_entry(tbl, ka_var, 5, row, 2)
                 panel._roof_vars[f"{key}_ka"] = ka_var
+                zone_ka_keys.append(f"{key}_ka")
 
                 cpe_up_var = tk.StringVar(value=str(cpe_up))
                 styled_entry(tbl, cpe_up_var, 6, row, 3)
                 panel._roof_vars[f"{key}_cpe_up"] = cpe_up_var
+                zone_up_keys.append(f"{key}_cpe_up")
 
                 cpe_dn_var = tk.StringVar(value=str(cpe_dn))
                 styled_entry(tbl, cpe_dn_var, 6, row, 4)
                 panel._roof_vars[f"{key}_cpe_dn"] = cpe_dn_var
+                zone_dn_keys.append(f"{key}_cpe_dn")
 
                 for j, env in enumerate(("uplift", "downward")):
                     lbl = tk.Label(tbl, text="--", font=FONT_MONO,
@@ -218,6 +263,13 @@ def build_roof_crosswind_per_rafter(panel, tbl, is_LR=True):
                 cpe_dn_var.trace_add("write", panel._schedule_recalc)
                 row += 1
 
+    if zone_ka_keys:
+        _add_fill_down_row(panel, tbl, row, [
+            (2, zone_ka_keys),
+            (3, zone_up_keys),
+            (4, zone_dn_keys),
+        ])
+
 
 def build_roof_transverse(panel, tbl):
     """Build Table 5.3B/C uniform roof rows for transverse wind."""
@@ -236,6 +288,10 @@ def build_roof_transverse(panel, tbl):
         ("roof_downwind", "Downwind (5.3C)", "0-span", downwind_cpe, downwind_cpe),
     ]
 
+    ka_keys = []
+    up_keys = []
+    dn_keys = []
+
     for key, surface_name, dist_text, cpe_up_val, cpe_dn_val in surfaces:
         tk.Label(tbl, text=surface_name, font=FONT_MONO,
                  fg=COLORS["fg"], bg=COLORS["bg_panel"],
@@ -251,14 +307,17 @@ def build_roof_transverse(panel, tbl):
         ka_var = tk.StringVar(value="1.0")
         styled_entry(tbl, ka_var, 5, row, 2)
         panel._roof_vars[f"{key}_ka"] = ka_var
+        ka_keys.append(f"{key}_ka")
 
         cpe_up_var = tk.StringVar(value=str(cpe_up_val))
         styled_entry(tbl, cpe_up_var, 6, row, 3)
         panel._roof_vars[f"{key}_cpe_up"] = cpe_up_var
+        up_keys.append(f"{key}_cpe_up")
 
         cpe_dn_var = tk.StringVar(value=str(cpe_dn_val))
         styled_entry(tbl, cpe_dn_var, 6, row, 4)
         panel._roof_vars[f"{key}_cpe_dn"] = cpe_dn_var
+        dn_keys.append(f"{key}_cpe_dn")
 
         for j, env in enumerate(("uplift", "downward")):
             lbl = tk.Label(tbl, text="--", font=FONT_MONO,
@@ -278,3 +337,9 @@ def build_roof_transverse(panel, tbl):
         cpe_up_var.trace_add("write", panel._schedule_recalc)
         cpe_dn_var.trace_add("write", panel._schedule_recalc)
         row += 1
+
+    _add_fill_down_row(panel, tbl, row, [
+        (2, ka_keys),
+        (3, up_keys),
+        (4, dn_keys),
+    ])

@@ -1,7 +1,6 @@
 """Deflection Limits tab — apex deflection + eave drift limits (wind/EQ/dead)."""
 
 import tkinter as tk
-from tkinter import ttk
 
 from portal_frame.gui.widgets import LabeledEntry
 

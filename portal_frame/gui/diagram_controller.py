@@ -70,6 +70,15 @@ def draw_preview(app, *args):
     }
     if geom_obj.crane_rail_height is not None:
         geom["crane_rail_height"] = geom_obj.crane_rail_height
+    if app.stiffeners_enabled.get():
+        geom["col_stiffener"] = {
+            "layout": app._column_stiffener_layout,
+            "mirror": app._column_stiffener_editor.mirror,
+        }
+        geom["raf_stiffener"] = {
+            "layout": app._rafter_stiffener_layout,
+            "mirror": app._rafter_stiffener_editor.mirror,
+        }
     supports = (app.left_support.get(), app.right_support.get())
     loads = build_preview_loads(app)
 
@@ -433,8 +442,13 @@ def build_diagram_data(app):
                 return None
             reactions = cr.reactions
         section_assignments = {}
+        member_section_names = {}
         if app._analysis_topology:
             section_assignments = app._analysis_topology.section_assignments or {}
+            member_section_names = {
+                mid: section_assignments.get(mem.section_id, "")
+                for mid, mem in app._analysis_topology.members.items()
+            }
 
         return {
             "type": "R",
@@ -442,6 +456,7 @@ def build_diagram_data(app):
             "topology_nodes": topology_nodes,
             "members": members_map,
             "section_assignments": section_assignments,
+            "member_section_names": member_section_names,
         }
     # --- /Reactions branch ---
 
@@ -454,14 +469,20 @@ def build_diagram_data(app):
         }
 
     section_assignments = {}
+    member_section_names = {}
     if app._analysis_topology:
         section_assignments = app._analysis_topology.section_assignments or {}
+        member_section_names = {
+            mid: section_assignments.get(mem.section_id, "")
+            for mid, mem in app._analysis_topology.members.items()
+        }
 
     base = {
         "type": dtype,
         "members": members_map,
         "topology_nodes": topology_nodes,
         "section_assignments": section_assignments,
+        "member_section_names": member_section_names,
     }
 
     # Envelope selections return both max and min curves

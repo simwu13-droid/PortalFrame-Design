@@ -35,6 +35,9 @@ class WindSurfacePanel(tk.Frame):
         # Data storage — StringVars for editable cells
         self._wall_vars = {}
         self._roof_vars = {}
+        # Per-case cache of user edits to roof Cp,e/Ka values, keyed by
+        # case name (W1..W8). Survives case-switch rebuilds so edits stick.
+        self._roof_edits = {}
         self._pe_labels = {}
         self._pnet_labels = {}
         self._dist_labels = {}
@@ -143,8 +146,29 @@ class WindSurfacePanel(tk.Frame):
             "active_fg": active_fg,
         }
 
+    def _snapshot_roof_edits(self):
+        """Save current roof_vars StringVar values for the active case."""
+        if not self._active_case:
+            return
+        snap = {k: v.get() for k, v in self._roof_vars.items()}
+        if snap:
+            self._roof_edits[self._active_case] = snap
+
+    def _restore_roof_edits(self, case_name):
+        """Overlay cached edits for *case_name* onto the rebuilt _roof_vars."""
+        cached = self._roof_edits.get(case_name)
+        if not cached:
+            return
+        for k, v in cached.items():
+            var = self._roof_vars.get(k)
+            if var is not None:
+                var.set(v)
+
     def _select_case(self, name):
         """Select a wind case tab and notify the app for preview."""
+        # Save current case's edits before any rebuild.
+        self._snapshot_roof_edits()
+
         if self._active_case and self._active_case in self._case_btns:
             prev = self._case_btns[self._active_case]
             prev["widget"].config(bg=COLORS["bg"], fg=COLORS["fg_dim"])
@@ -172,6 +196,7 @@ class WindSurfacePanel(tk.Frame):
         case_group = next(
             (g for n, d, e, g in self._CASE_INFO if n == name), "crosswind")
         self._rebuild_roof_table(case_group, case_name=name)
+        self._restore_roof_edits(name)
 
         if self.on_case_select_fn:
             self.on_case_select_fn(name)
@@ -273,6 +298,10 @@ class WindSurfacePanel(tk.Frame):
         walls = surface_data.get("walls", {})
         roof = surface_data.get("roof", {})
 
+        # Auto-generate explicitly resets to defaults; drop any cached
+        # per-case user edits so the rebuild shows clean standards values.
+        self._roof_edits = {}
+
         self._roof_uniform = {
             "type": roof.get("type", "zones"),
             "left_uniform": roof.get("left_uniform"),
@@ -319,6 +348,30 @@ class WindSurfacePanel(tk.Frame):
             return float(var.get())
         except ValueError:
             return default
+
+    def get_editor_state(self) -> dict:
+        """Return serializable state of all user edits for persistence."""
+        return {
+            "wall_vars": {k: v.get() for k, v in self._wall_vars.items()},
+            "roof_edits": {
+                case: dict(edits)
+                for case, edits in self._roof_edits.items()
+            },
+        }
+
+    def set_editor_state(self, state: dict):
+        """Restore user edits from a previously saved editor state."""
+        for k, val in state.get("wall_vars", {}).items():
+            var = self._wall_vars.get(k)
+            if var is not None:
+                var.set(val)
+        self._roof_edits = {
+            case: dict(edits)
+            for case, edits in state.get("roof_edits", {}).items()
+        }
+        if self._active_case:
+            self._restore_roof_edits(self._active_case)
+        self._recalc_pressures()
 
     def get_surface_data(self) -> dict:
         """Return raw surface Cp,e data for case synthesis by the app."""

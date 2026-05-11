@@ -15,30 +15,55 @@ Properties:
 import tkinter as tk
 from tkinter import ttk
 
+from portal_frame.gui.theme import COLORS, FONT, FONT_BOLD, FONT_SMALL, FONT_MONO
 from portal_frame.models.stiffeners import StiffenerLayout, StiffenerSegment
 from portal_frame.gui.stiffener_editor_logic import (
     move_boundary, split_largest, delete_segment,
     snap_value, family_filter, MIN_SEG_M,
 )
 
+def _bind_tooltip(widget, text: str) -> None:
+    """Attach a hover tooltip to any tkinter widget."""
+    _tip = [None]
+
+    def _show(e):
+        _tip[0] = tk.Toplevel(widget)
+        _tip[0].wm_overrideredirect(True)
+        _tip[0].wm_geometry(f"+{e.x_root + 12}+{e.y_root + 16}")
+        tk.Label(_tip[0], text=text, bg="#2a2a2a", fg="#b0b0b0",
+                 relief="solid", borderwidth=1, padx=5, pady=3,
+                 font=FONT_SMALL, justify="left").pack()
+
+    def _hide(_e):
+        if _tip[0]:
+            _tip[0].destroy()
+            _tip[0] = None
+
+    widget.bind("<Enter>", _show, add="+")
+    widget.bind("<Leave>", _hide, add="+")
+
+
 BAR_HEIGHT = 28
 BAR_PAD = 4
 HANDLE_W = 6
 DEFAULT_SNAP = 0.1
 SECTION_COLORS = {
-    "base": "#7eb6ff",
-    "S1":   "#5a8fd1",
-    "S2":   "#2f5b9b",
+    "base": "#7eb6ff",   # blue
+    "S1":   "#98c379",   # green
+    "S2":   "#e5c07b",   # amber
     "fallback": "#888888",
 }
+HANDLE_FILL = "#cccccc"
+HANDLE_OUTLINE = COLORS["accent"]
+SEG_OUTLINE = COLORS["border"]
 
 
-class StiffenerEditor(ttk.Frame):
+class StiffenerEditor(tk.Frame):
     def __init__(self, parent, *, member_label: str,
                  available_sections: list[str], total_length_m: float,
                  initial_layout: StiffenerLayout | None,
                  on_change=None):
-        super().__init__(parent)
+        super().__init__(parent, bg=COLORS["bg_panel"])
         self.member_label = member_label
         self.available_sections = list(available_sections)
         self.total_length_m = total_length_m
@@ -94,31 +119,49 @@ class StiffenerEditor(ttk.Frame):
         self._fetch_lookup = fetch_section_lookup
         self._refresh()
 
+    def initialize_fresh(self, section_name: str, total_length_m: float) -> None:
+        """Reset to a single segment with the given section and length."""
+        self.total_length_m = max(0.1, total_length_m)
+        self._base_var.set(section_name)
+        self._layout = StiffenerLayout(
+            base_section=section_name,
+            segments=[StiffenerSegment(self.total_length_m, section_name)],
+        )
+        self._refresh()
+
     # ── UI build ──
     def _build_ui(self):
+        bg = COLORS["bg_panel"]
         self.columnconfigure(0, weight=1)
-        header = ttk.Frame(self)
-        header.grid(row=0, column=0, sticky="ew")
-        ttk.Label(header, text=self.member_label,
-                  font=("Segoe UI", 9, "bold")).pack(side="left")
 
-        ttk.Label(header, text="  Base section:").pack(side="left")
+        header = tk.Frame(self, bg=bg)
+        header.grid(row=0, column=0, sticky="ew")
+        tk.Label(header, text=self.member_label, font=FONT_BOLD,
+                 fg=COLORS["fg_bright"], bg=bg).pack(side="left")
+
+        tk.Label(header, text="  Base section:", font=FONT,
+                 fg=COLORS["fg"], bg=bg).pack(side="left")
         self._base_var = tk.StringVar(value=self._layout.base_section)
         self._base_combo = ttk.Combobox(
             header, textvariable=self._base_var, width=14,
-            values=self.available_sections, state="readonly",
+            values=self.available_sections, state="readonly", font=FONT_MONO,
         )
-        self._base_combo.pack(side="left", padx=(2, 8))
+        self._base_combo.pack(side="left", padx=(4, 10))
         self._base_combo.bind("<<ComboboxSelected>>", self._on_base_change)
 
         self._mirror_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(header, text="Mirror left/right",
-                        variable=self._mirror_var,
-                        command=self._fire).pack(side="left")
+        tk.Checkbutton(
+            header, text="Mirror left/right", variable=self._mirror_var,
+            font=FONT, fg=COLORS["fg"], bg=bg,
+            selectcolor=COLORS["bg_input"],
+            activebackground=bg, activeforeground=COLORS["fg"],
+            highlightthickness=0, bd=0,
+            command=self._fire,
+        ).pack(side="left")
 
         self._canvas = tk.Canvas(
-            self, height=BAR_HEIGHT + 2 * BAR_PAD, bg="#222831",
-            highlightthickness=0,
+            self, height=BAR_HEIGHT + 2 * BAR_PAD, bg=COLORS["canvas_bg"],
+            highlightthickness=1, highlightbackground=COLORS["border"],
         )
         self._canvas.grid(row=1, column=0, sticky="ew", pady=(6, 4))
         self._canvas.bind("<Configure>", lambda e: self._refresh())
@@ -128,23 +171,40 @@ class StiffenerEditor(ttk.Frame):
         self._dragging_handle = None
 
         # Table
-        self._table_frame = ttk.Frame(self)
+        self._table_frame = tk.Frame(self, bg=bg)
         self._table_frame.grid(row=2, column=0, sticky="ew", pady=(2, 4))
 
         # Buttons
-        btns = ttk.Frame(self)
+        btns = tk.Frame(self, bg=bg)
         btns.grid(row=3, column=0, sticky="ew")
-        ttk.Button(btns, text="+ Add segment",
-                   command=self._add_segment).pack(side="left")
-        ttk.Button(btns, text="Reset to base section",
-                   command=self._reset).pack(side="left", padx=(4, 0))
-        ttk.Checkbutton(btns, text="Show all sections",
-                        variable=self._show_all,
-                        command=self._refresh).pack(side="right")
+        btn_kw = dict(
+            font=FONT, fg=COLORS["fg"], bg=COLORS["bg_input"],
+            activebackground=COLORS["hud_bg_hover"], activeforeground=COLORS["fg_bright"],
+            relief="flat", bd=0, padx=8, pady=2, cursor="hand2",
+        )
+        tk.Button(btns, text="+ Add segment",
+                  command=self._add_segment, **btn_kw).pack(side="left")
+        tk.Button(btns, text="Reset to base section",
+                  command=self._reset, **btn_kw).pack(side="left", padx=(4, 0))
+        show_all_cb = tk.Checkbutton(
+            btns, text="Show all sections", variable=self._show_all,
+            font=FONT, fg=COLORS["fg"], bg=bg,
+            selectcolor=COLORS["bg_input"],
+            activebackground=bg, activeforeground=COLORS["fg"],
+            highlightthickness=0, bd=0,
+            command=self._refresh,
+        )
+        show_all_cb.pack(side="right")
+        _bind_tooltip(show_all_cb,
+                      "Unchecked: show only sections in the same family as\n"
+                      "the base section (e.g. 63020N / S1 / S2 only).\n"
+                      "Checked: show every CFS section in the library.")
 
         # Mass readout label
-        self._mass_label = ttk.Label(self, text="", font=("Consolas", 8),
-                                     foreground="#bbbbbb", justify="left")
+        self._mass_label = tk.Label(
+            self, text="", font=FONT_MONO, fg=COLORS["fg_dim"], bg=bg,
+            justify="left", anchor="w",
+        )
         self._mass_label.grid(row=4, column=0, sticky="w", pady=(2, 0))
 
     # ── refresh & paint ──
@@ -166,12 +226,12 @@ class StiffenerEditor(ttk.Frame):
             color = self._color_for(s.section_name)
             self._canvas.create_rectangle(
                 x, BAR_PAD, x + seg_w, BAR_PAD + BAR_HEIGHT,
-                fill=color, outline="#111", width=1, tags=("seg",),
+                fill=color, outline=SEG_OUTLINE, width=1, tags=("seg",),
             )
             self._canvas.create_text(
                 x + seg_w / 2, BAR_PAD + BAR_HEIGHT / 2,
-                text=s.section_name, fill="white",
-                font=("Segoe UI", 8),
+                text=s.section_name, fill=COLORS["fg_bright"],
+                font=FONT_SMALL,
             )
             x += seg_w
         # Handles
@@ -180,7 +240,8 @@ class StiffenerEditor(ttk.Frame):
             x += (s.length_m / self.total_length_m) * (w - 2 * BAR_PAD)
             self._canvas.create_rectangle(
                 x - HANDLE_W / 2, 0, x + HANDLE_W / 2, h,
-                fill="#ddd", outline="#000", tags=(f"handle:{i}",),
+                fill=HANDLE_FILL, outline=HANDLE_OUTLINE,
+                tags=(f"handle:{i}",),
             )
 
     def _color_for(self, name: str) -> str:
@@ -193,35 +254,55 @@ class StiffenerEditor(ttk.Frame):
         return SECTION_COLORS["fallback"]
 
     def _draw_table(self):
+        bg = COLORS["bg_panel"]
         for w in self._table_frame.winfo_children():
             w.destroy()
         for col, hdr in enumerate(("From (m)", "To (m)", "Section", "")):
-            ttk.Label(self._table_frame, text=hdr,
-                      font=("Segoe UI", 8, "bold")).grid(
+            tk.Label(self._table_frame, text=hdr, font=FONT_BOLD,
+                     fg=COLORS["fg_dim"], bg=bg).grid(
                 row=0, column=col, sticky="w", padx=2)
         cumulative = 0.0
         names = (self.available_sections if self._show_all.get()
                  else family_filter(self.available_sections,
                                     self._layout.base_section))
+
+        def _entry(parent, var, width):
+            return tk.Entry(
+                parent, textvariable=var, width=width, font=FONT_MONO,
+                bg=COLORS["bg_input"], fg=COLORS["fg_bright"],
+                insertbackground=COLORS["fg_bright"],
+                relief="flat", borderwidth=0,
+                highlightthickness=1, highlightcolor=COLORS["accent"],
+                highlightbackground=COLORS["border"],
+            )
+
         for i, s in enumerate(self._layout.segments):
             row = i + 1
             from_v = tk.StringVar(value=f"{cumulative:.2f}")
             to_v = tk.StringVar(value=f"{cumulative + s.length_m:.2f}")
-            ttk.Entry(self._table_frame, textvariable=from_v, width=8).grid(
-                row=row, column=0, padx=2)
-            entry_to = ttk.Entry(self._table_frame, textvariable=to_v, width=8)
-            entry_to.grid(row=row, column=1, padx=2)
+            from_entry = _entry(self._table_frame, from_v, 8)
+            from_entry.configure(state="readonly", readonlybackground=bg,
+                                 fg=COLORS["fg_dim"])
+            from_entry.grid(row=row, column=0, padx=2, pady=1)
+            entry_to = _entry(self._table_frame, to_v, 8)
+            entry_to.grid(row=row, column=1, padx=2, pady=1)
             entry_to.bind("<Return>",
                           lambda e, idx=i, v=to_v: self._on_to_edit(idx, v))
             sec_var = tk.StringVar(value=s.section_name)
             cb = ttk.Combobox(self._table_frame, textvariable=sec_var,
-                              values=names, width=14, state="readonly")
-            cb.grid(row=row, column=2, padx=2)
+                              values=names, width=14, state="readonly",
+                              font=FONT_MONO)
+            cb.grid(row=row, column=2, padx=2, pady=1)
             cb.bind("<<ComboboxSelected>>",
                     lambda e, idx=i, v=sec_var: self._on_section_edit(idx, v))
-            ttk.Button(self._table_frame, text="×", width=2,
-                       command=lambda idx=i: self._on_delete(idx)).grid(
-                row=row, column=3, padx=2)
+            tk.Button(
+                self._table_frame, text="×", width=2,
+                font=FONT_BOLD, fg=COLORS["error"], bg=COLORS["bg_input"],
+                activebackground=COLORS["hud_bg_hover"],
+                activeforeground=COLORS["fg_bright"],
+                relief="flat", bd=0, cursor="hand2",
+                command=lambda idx=i: self._on_delete(idx),
+            ).grid(row=row, column=3, padx=2, pady=1)
             cumulative += s.length_m
 
     # ── event handlers ──

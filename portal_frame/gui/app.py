@@ -1,5 +1,6 @@
 """Main application window — tab orchestration and generate flow."""
 
+import math
 import tkinter as tk
 from tkinter import ttk
 
@@ -69,6 +70,7 @@ class PortalFrameApp(tk.Tk):
         self._diagram_display_to_name = {"(none)": None}
         self._column_stiffener_layout = None
         self._rafter_stiffener_layout = None
+        self._stiffeners_ever_enabled = False
 
         # Auto-generate default wind cases
         self._auto_generate_wind_cases()
@@ -366,20 +368,58 @@ class PortalFrameApp(tk.Tk):
         return build_geometry(self)
 
     def _compute_rafter_length(self) -> float:
-        import math
         try:
             span = float(self.span.get())
-            apex_x = span / 2.0
-            pitch = float(self.pitch.get())
+            p1 = math.radians(float(self.pitch.get()))
+            if self.roof_type_var.get() == "gable":
+                p2 = math.radians(float(self.pitch2.get()))
+            else:
+                p2 = p1
+            t1, t2 = math.tan(p1), math.tan(p2)
+            apex_x = span * t2 / (t1 + t2) if (t1 + t2) != 0 else span / 2.0
         except (ValueError, AttributeError):
             return 6.0
-        return math.hypot(apex_x, apex_x * math.tan(math.radians(pitch)))
+        return math.hypot(apex_x, apex_x * math.tan(p1))
 
     def _on_stiffener_change(self, which: str, layout) -> None:
         if which == "column":
             self._column_stiffener_layout = layout
         else:
             self._rafter_stiffener_layout = layout
+        if hasattr(self, "left_support"):
+            self._update_preview()
+
+    def _sync_stiffener_editors(self, fresh_init: bool = False) -> None:
+        """Sync stiffener editor lengths (and base sections on first enable)."""
+        try:
+            col_len = max(0.1, float(self.eave.get() or 4.0))
+        except (ValueError, AttributeError):
+            col_len = 4.0
+        raf_len = self._compute_rafter_length()
+        if fresh_init:
+            col_sec = self.col_section.get() or (self.section_names[0] if self.section_names else "63020N")
+            raf_sec = self.raf_section.get() or col_sec
+            self._column_stiffener_editor.initialize_fresh(col_sec, col_len)
+            self._rafter_stiffener_editor.initialize_fresh(raf_sec, raf_len)
+        else:
+            self._column_stiffener_editor.set_total_length(col_len)
+            self._rafter_stiffener_editor.set_total_length(raf_len)
+
+    def _on_stiffeners_enabled_change(self) -> None:
+        """Show/hide the stiffener editor body based on the enable toggle."""
+        if self.stiffeners_enabled.get():
+            fresh = not self._stiffeners_ever_enabled
+            self._sync_stiffener_editors(fresh_init=fresh)
+            self._stiffeners_ever_enabled = True
+            self._column_stiffener_editor.pack(fill="x", padx=4, pady=(4, 8))
+            self._rafter_stiffener_editor.pack(fill="x", padx=4, pady=(0, 4))
+            self._stiffener_body.pack(fill="x", padx=10, pady=(2, 4),
+                                      after=self._stif_header)
+        else:
+            self._stiffener_body.pack_forget()
+        # Skip preview update during initial UI build (supports tab not yet wired).
+        if hasattr(self, "left_support"):
+            self._update_preview()
 
     def _on_eq_toggle(self, *args):
         on_eq_toggle(self, *args)

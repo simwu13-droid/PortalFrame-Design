@@ -305,15 +305,17 @@ class PortalFrameGeometry:
             topo.section_assignments[sid] = name
             return sid
 
-        def split_member(m, layout, *, reverse: bool):
+        def split_member(m, layout, *, reverse: bool,
+                         preserve_direction: bool = False):
             nonlocal next_node_id, next_member_id
 
             n_start = topo.nodes[m.node_start]
             n_end = topo.nodes[m.node_end]
 
-            # Walk from the lower-y end for columns (base->knee),
-            # and from lower-y end for rafters (knee->apex).
-            if n_start.y > n_end.y:
+            # For columns walk from lower-y (base→knee) by reordering when needed.
+            # preserve_direction=True keeps the original node_start→node_end order
+            # — required for rafters so PyNite's local-y axis is not flipped.
+            if not preserve_direction and n_start.y > n_end.y:
                 n_start, n_end = n_end, n_start
                 a_id, b_id = m.node_end, m.node_start
             else:
@@ -350,27 +352,41 @@ class PortalFrameGeometry:
                 next_member_id += 1
                 prev_id = end_id
 
-        # Apply column layouts
+        # Apply column layouts.
+        # Right columns use preserve_direction=True so sub-members inherit the
+        # original I→J direction (eave→base).  Reversing the I/J of a column
+        # flips PyNite's local-y/-z and therefore the SIGN of Mz at every
+        # station — which corrupts asymmetric-wind envelopes.  reverse=True
+        # then places layout.segments[0] (the base-end segment) adjacent to
+        # the base node despite the eave→base traversal.
         if col_layout is not None:
             for m in columns_left:
                 split_member(m, col_layout, reverse=False)
         if self.mirror_columns and col_layout is not None:
             for m in columns_right:
-                split_member(m, col_layout, reverse=False)
+                split_member(m, col_layout, reverse=True,
+                             preserve_direction=True)
         elif not self.mirror_columns and col_layout_r is not None:
             for m in columns_right:
-                split_member(m, col_layout_r, reverse=False)
+                split_member(m, col_layout_r, reverse=True,
+                             preserve_direction=True)
 
-        # Apply rafter layouts
+        # Apply rafter layouts.
+        # Right rafters use preserve_direction=True so sub-members inherit the
+        # original I→J direction (apex→eave), keeping PyNite's local-y axis
+        # consistent with the original unsplit member.  reverse=True places
+        # layout.segments[0] (the knee/eave-end segment) at the eave end.
         if raf_layout is not None:
             for m in rafters_left:
                 split_member(m, raf_layout, reverse=False)
         if self.mirror_rafters and raf_layout is not None:
             for m in rafters_right:
-                split_member(m, raf_layout, reverse=False)
+                split_member(m, raf_layout, reverse=True,
+                             preserve_direction=True)
         elif not self.mirror_rafters and raf_layout_r is not None:
             for m in rafters_right:
-                split_member(m, raf_layout_r, reverse=False)
+                split_member(m, raf_layout_r, reverse=True,
+                             preserve_direction=True)
 
         return topo
 

@@ -403,34 +403,98 @@ class PyNiteSolver(AnalysisSolver):
             for mid in right_col_ids:
                 model.add_member_dist_load(f"M{mid}", "FX", w, w, case=case_name)
 
-        # Rafter loads — local y (normal to surface)
-        if len(rafter_ids) >= 2:
-            rafter_data = [
-                (rafter_ids[0], wc.left_rafter_zones, wc.left_rafter),
-                (rafter_ids[1], wc.right_rafter_zones, wc.right_rafter),
-            ]
-        else:
-            rafter_data = [
-                (rafter_ids[0], wc.left_rafter_zones, wc.left_rafter),
-            ]
+        # Rafter loads — local y (normal to surface).
+        # With stiffener sub-members there are more than 2 rafter IDs, so we
+        # must group by side (left / right of apex) rather than assuming
+        # rafter_ids[0] = left and rafter_ids[1] = right.
+        apex_x = max(topo.nodes.values(), key=lambda n: n.y).x
 
-        for mid, zones, uniform in rafter_data:
+        left_raf_ids = []
+        right_raf_ids = []
+        for mid in rafter_ids:
             mem = topo.members[mid]
-            n1 = topo.nodes[mem.node_start]
-            n2 = topo.nodes[mem.node_end]
-            mem_len = math.hypot(n2.x - n1.x, n2.y - n1.y)
+            n1, n2 = topo.nodes[mem.node_start], topo.nodes[mem.node_end]
+            if 0.5 * (n1.x + n2.x) < apex_x:
+                left_raf_ids.append(mid)
+            else:
+                right_raf_ids.append(mid)
 
+        # Left rafter sub-members go eave→apex; sort eave-first so zone 0%=eave
+        # maps to cumulative fraction 0.
+        # Right rafter sub-members go apex→eave (preserve_direction in geometry);
+        # sort apex-first (ascending x) so zone 0%=apex maps to fraction 0.
+        def _eave_first(mid):
+            mem = topo.members[mid]
+            return min(topo.nodes[mem.node_start].y, topo.nodes[mem.node_end].y)
+
+        def _apex_first_right(mid):
+            mem = topo.members[mid]
+            return min(topo.nodes[mem.node_start].x, topo.nodes[mem.node_end].x)
+
+        left_raf_ids.sort(key=_eave_first)
+        right_raf_ids.sort(key=_apex_first_right)
+
+        rafter_data = [(left_raf_ids, wc.left_rafter_zones, wc.left_rafter)]
+        if right_raf_ids:
+            rafter_data.append(
+                (right_raf_ids, wc.right_rafter_zones, wc.right_rafter))
+
+        for sub_ids, zones, uniform in rafter_data:
+            if not sub_ids:
+                continue
             if wc.is_crosswind and zones:
-                for zone in zones:
-                    if zone.pressure != 0:
-                        w = -zone.pressure * bay  # into surface = -local y
-                        x1 = zone.start_pct / 100.0 * mem_len
-                        x2 = zone.end_pct / 100.0 * mem_len
-                        model.add_member_dist_load(
-                            f"M{mid}", "Fy", w, w, x1, x2, case=case_name)
+                self._apply_zone_loads_to_sub_members(
+                    model, case_name, sub_ids, zones, bay)
             elif uniform != 0:
                 w = -uniform * bay
-                model.add_member_dist_load(f"M{mid}", "Fy", w, w, case=case_name)
+                for mid in sub_ids:
+                    model.add_member_dist_load(
+                        f"M{mid}", "Fy", w, w, case=case_name)
+
+    def _apply_zone_loads_to_sub_members(self, model, case_name, sub_ids, zones, bay):
+        """Apply crosswind zone loads across multiple sub-member IDs.
+
+        sub_ids must be pre-sorted so that cumulative fraction 0 aligns with
+        zone percentage 0:
+          - Left rafter: eave-first (zone 0% = eave)
+          - Right rafter: apex-first (zone 0% = apex), sorted by ascending x
+            in _apply_wind_loads because right rafter sub-members go apex→eave.
+        """
+        topo = self._request.topology
+        sub_info = []
+        for mid in sub_ids:
+            mem = topo.members[mid]
+            n1, n2 = topo.nodes[mem.node_start], topo.nodes[mem.node_end]
+            sub_info.append((mid, math.hypot(n2.x - n1.x, n2.y - n1.y)))
+
+        total_len = sum(L for _, L in sub_info)
+        if total_len <= 0:
+            return
+
+        active_zones = [(zone, -zone.pressure * bay) for zone in zones
+                        if zone.pressure != 0]
+        if not active_zones:
+            return
+
+        cumulative = 0.0
+        for mid, seg_len in sub_info:
+            seg_frac_s = cumulative / total_len
+            seg_frac_e = (cumulative + seg_len) / total_len
+
+            for zone, w in active_zones:
+                z_s = zone.start_pct / 100.0
+                z_e = zone.end_pct / 100.0
+                ov_s = max(seg_frac_s, z_s)
+                ov_e = min(seg_frac_e, z_e)
+                if ov_s >= ov_e:
+                    continue
+                span_frac = seg_frac_e - seg_frac_s
+                x1 = (ov_s - seg_frac_s) / span_frac * seg_len
+                x2 = (ov_e - seg_frac_s) / span_frac * seg_len
+                model.add_member_dist_load(
+                    f"M{mid}", "Fy", w, w, x1, x2, case=case_name)
+
+            cumulative += seg_len
 
     def _compute_earthquake_forces(self):
         """Run NZS 1170.5 equivalent static calc using current request inputs."""

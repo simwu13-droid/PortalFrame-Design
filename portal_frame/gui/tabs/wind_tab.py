@@ -115,6 +115,11 @@ def build_wind_tab(app, parent):
     app.cpi_uplift_var.trace_add("write", lambda *_: _trigger_recalc())
     app.cpi_downward_var.trace_add("write", lambda *_: _trigger_recalc())
 
+    # Editing the Windward Wall Cp,e at the top requires re-populating the
+    # surface table so the new value flows into W1-W4 case synthesis.
+    for var in app.cp_vars.values():
+        var.trace_add("write", lambda *_: app._auto_generate_wind_cases())
+
 
 def on_wind_table_change(app):
     """Called when user edits any Cp,e or Ka value in the surface table."""

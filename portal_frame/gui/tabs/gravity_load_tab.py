@@ -1,16 +1,15 @@
-"""Gravity Load tab — DL / LL / SDL / bay spacing / building depth."""
+"""Gravity Load tab — dead load (roof/wall), live load (roof), self-weight toggle."""
 
 import tkinter as tk
 
 from portal_frame.gui.theme import COLORS, FONT
+from portal_frame.gui.widgets import LabeledEntry
 
 
 def build_gravity_load_tab(app, parent):
     pad = {"padx": 10, "pady": (0, 2)}
 
     app._section_header(parent, "LOADS  (unfactored, kPa)")
-
-    from portal_frame.gui.widgets import LabeledEntry
 
     app.dead_roof = LabeledEntry(parent, "Dead Load - Roof (SDL)", 0.15, "kPa")
     app.dead_roof.pack(fill="x", **pad)
