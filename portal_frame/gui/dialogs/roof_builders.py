@@ -2,8 +2,9 @@
 import tkinter as tk
 
 from portal_frame.gui.theme import COLORS, FONT_BOLD, FONT_SMALL, FONT_MONO
-from portal_frame.standards.wind_nzs1170_2 import TABLE_5_3A_ZONES
-from portal_frame.gui.dialogs.helpers import styled_entry
+from portal_frame.standards.wind_nzs1170_2 import TABLE_5_3A_ZONES, roof_cpe_zones
+from portal_frame.gui.dialogs.helpers import styled_entry, attach_tooltip
+from portal_frame.gui.dialogs.wall_builders import CFIG_TOOLTIP, PNET_TOOLTIP
 
 
 def build_roof_page(panel, parent):
@@ -30,9 +31,9 @@ def rebuild_roof_table(panel, direction, case_name=None):
     """
     for key in list(panel._roof_vars.keys()):
         del panel._roof_vars[key]
-    for key in list(panel._pe_labels.keys()):
+    for key in list(panel._cfig_labels.keys()):
         if key.startswith("roof_"):
-            del panel._pe_labels[key]
+            del panel._cfig_labels[key]
     for key in list(panel._pnet_labels.keys()):
         if key.startswith("roof_"):
             del panel._pnet_labels[key]
@@ -52,7 +53,7 @@ def rebuild_roof_table(panel, direction, case_name=None):
         build_roof_crosswind_per_rafter(panel, tbl, is_LR)
     else:
         panel._roof_header_lbl.config(
-            text="EXTERNAL \u2014 Transverse (Tables 5.3B / 5.3C)")
+            text="EXTERNAL \u2014 Transverse (Table 5.3A \u2014 zones along building length)")
         build_roof_transverse(panel, tbl)
 
     panel._roof_table = tbl
@@ -62,15 +63,18 @@ def rebuild_roof_table(panel, direction, case_name=None):
 def build_roof_header_row(tbl):
     """Build the standard multi-level header for roof tables."""
     headers_row0 = [
-        ("Surface", 10, 1), ("Distance", 12, 1), ("Ka", 5, 1),
-        ("Cp,e", 12, 2), ("pe", 12, 2), ("pnet", 12, 2),
+        ("Surface", 10, 1, None), ("Distance", 12, 1, None), ("Ka", 5, 1, None),
+        ("Cp,e", 12, 2, None),
+        ("Cfig", 12, 2, CFIG_TOOLTIP), ("pnet", 12, 2, PNET_TOOLTIP),
     ]
     col = 0
-    for text, w, span in headers_row0:
-        tk.Label(tbl, text=text, font=FONT_BOLD, fg=COLORS["fg_dim"],
-                 bg=COLORS["bg"], width=w, anchor="center"
-                 ).grid(row=0, column=col, columnspan=span, padx=1,
-                        pady=(2, 0), sticky="ew")
+    for text, w, span, tip in headers_row0:
+        lbl = tk.Label(tbl, text=text, font=FONT_BOLD, fg=COLORS["fg_dim"],
+                       bg=COLORS["bg"], width=w, anchor="center")
+        lbl.grid(row=0, column=col, columnspan=span, padx=1,
+                 pady=(2, 0), sticky="ew")
+        if tip:
+            attach_tooltip(lbl, tip)
         col += span
     sub_cols = [(3, "uplift", 6), (4, "downward", 6),
                 (5, "uplift", 6), (6, "downward", 6),
@@ -127,6 +131,16 @@ def build_roof_crosswind_per_rafter(panel, tbl, is_LR=True):
     """
     build_roof_header_row(tbl)
     row = 2
+
+    # Building height h (zone multiplier) and span d, used to label zone
+    # distances in metres (consistent with the transverse table).
+    h_ref = span_ref = None
+    if getattr(panel, "get_geometry_fn", None):
+        try:
+            g = panel.get_geometry_fn()
+            h_ref, span_ref = g["h"], g["span"]
+        except Exception:
+            h_ref = span_ref = None
 
     # Collect zone-mode keys per column so we can add fill-down buttons
     # at the bottom that propagate the first cell to the rest.
@@ -198,7 +212,7 @@ def build_roof_crosswind_per_rafter(panel, tbl, is_LR=True):
                                fg=COLORS["warning"], bg=COLORS["bg_panel"],
                                width=6, anchor="e")
                 lbl.grid(row=row, column=5 + j, padx=1, sticky="e")
-                panel._pe_labels[f"roof_{key}_{env}"] = lbl
+                panel._cfig_labels[f"roof_{key}_{env}"] = lbl
             for j, env in enumerate(("uplift", "downward")):
                 lbl = tk.Label(tbl, text="--", font=FONT_MONO,
                                fg=COLORS["success"], bg=COLORS["bg_panel"],
@@ -214,8 +228,18 @@ def build_roof_crosswind_per_rafter(panel, tbl, is_LR=True):
         else:
             side_lower = side.lower()
             for i, (s_mult, e_mult, cpe_up, cpe_dn) in enumerate(TABLE_5_3A_ZONES):
-                zone_label = f"{s_mult:.0f}h" + (
-                    "-end" if e_mult is None else f"-{e_mult:.0f}h")
+                # Skip zones beyond the span (a rafter's roof reaches at most
+                # `span` from the windward edge).
+                if h_ref and span_ref and s_mult * h_ref >= span_ref:
+                    continue
+                if h_ref and span_ref:
+                    start_m = s_mult * h_ref
+                    end_m = (span_ref if e_mult is None
+                             else min(e_mult * h_ref, span_ref))
+                    zone_label = f"{start_m:.1f}-{end_m:.1f}m"
+                else:
+                    zone_label = f"{s_mult:.0f}h" + (
+                        "-end" if e_mult is None else f"-{e_mult:.0f}h")
                 key = f"roof_{side_lower}_{i}"
 
                 if i == 0:
@@ -250,7 +274,7 @@ def build_roof_crosswind_per_rafter(panel, tbl, is_LR=True):
                                    fg=COLORS["warning"], bg=COLORS["bg_panel"],
                                    width=6, anchor="e")
                     lbl.grid(row=row, column=5 + j, padx=1, sticky="e")
-                    panel._pe_labels[f"roof_{key}_{env}"] = lbl
+                    panel._cfig_labels[f"roof_{key}_{env}"] = lbl
                 for j, env in enumerate(("uplift", "downward")):
                     lbl = tk.Label(tbl, text="--", font=FONT_MONO,
                                    fg=COLORS["success"], bg=COLORS["bg_panel"],
@@ -272,33 +296,58 @@ def build_roof_crosswind_per_rafter(panel, tbl, is_LR=True):
 
 
 def build_roof_transverse(panel, tbl):
-    """Build Table 5.3B/C uniform roof rows for transverse wind."""
+    """Build Table 5.3(A) roof zone rows for transverse wind.
+
+    For wind blowing parallel to the ridge, NZS 1170.2 Table 5.3(A) applies
+    (the "R" rows — independent of roof pitch). The Cp,e zones run *along the
+    building length* (the wind direction), so a single 2D portal frame sees an
+    effectively uniform roof pressure depending on which distance band it sits
+    in. Tables 5.3(B)/(C) (upwind/downwind slope) do NOT apply here — those are
+    only for crosswind. Only the zones that fit within the building length are
+    shown; the load synthesis conservatively uses the worst of them.
+    """
     build_roof_header_row(tbl)
     row = 2
 
-    left_uni = panel._roof_uniform.get("left_uniform")
-    right_uni = panel._roof_uniform.get("right_uniform")
+    # Building height h (zone multiplier) and length d along the ridge.
+    h_ref = depth = None
+    if getattr(panel, "get_geometry_fn", None):
+        try:
+            g = panel.get_geometry_fn()
+            h_ref, depth = g["h"], g["length"]
+        except Exception:
+            h_ref = depth = None
 
-    upwind_up = left_uni[0] if left_uni and len(left_uni) >= 1 else -0.9
-    upwind_dn = left_uni[1] if left_uni and len(left_uni) >= 2 else -0.4
-    downwind_cpe = right_uni[0] if right_uni else -0.5
+    # Cp,e zone table for the transverse direction (h/d with d = building length,
+    # falling back to the static Table 5.3(A) bands if geometry is unavailable).
+    if h_ref and depth and depth > 0:
+        zones = roof_cpe_zones(h_ref / depth)
+    else:
+        zones = list(TABLE_5_3A_ZONES)
 
-    surfaces = [
-        ("roof_upwind", "Upwind (5.3B)", "0-span", upwind_up, upwind_dn),
-        ("roof_downwind", "Downwind (5.3C)", "0-span", downwind_cpe, downwind_cpe),
-    ]
+    tk.Label(tbl, text="Roof", font=FONT_MONO,
+             fg=COLORS["fg"], bg=COLORS["bg_panel"],
+             width=14, anchor="w"
+             ).grid(row=row, column=0, padx=1, sticky="w")
 
     ka_keys = []
     up_keys = []
     dn_keys = []
 
-    for key, surface_name, dist_text, cpe_up_val, cpe_dn_val in surfaces:
-        tk.Label(tbl, text=surface_name, font=FONT_MONO,
-                 fg=COLORS["fg"], bg=COLORS["bg_panel"],
-                 width=14, anchor="w"
-                 ).grid(row=row, column=0, padx=1, sticky="w")
+    for i, (s_mult, e_mult, cpe_up, cpe_dn) in enumerate(zones):
+        # Skip zones that start beyond the building length.
+        if h_ref and depth and s_mult * h_ref >= depth:
+            continue
+        if h_ref and depth:
+            start_m = s_mult * h_ref
+            end_m = depth if e_mult is None else min(e_mult * h_ref, depth)
+            zone_label = f"{start_m:.1f}-{end_m:.1f}m"
+        else:
+            zone_label = f"{s_mult:.0f}h" + (
+                "-end" if e_mult is None else f"-{e_mult:.0f}h")
+        key = f"roof_trans_{i}"
 
-        dist_lbl = tk.Label(tbl, text=dist_text, font=FONT_MONO,
+        dist_lbl = tk.Label(tbl, text=zone_label, font=FONT_MONO,
                             fg=COLORS["fg_dim"], bg=COLORS["bg_panel"],
                             width=12, anchor="w")
         dist_lbl.grid(row=row, column=1, padx=1, sticky="w")
@@ -309,12 +358,12 @@ def build_roof_transverse(panel, tbl):
         panel._roof_vars[f"{key}_ka"] = ka_var
         ka_keys.append(f"{key}_ka")
 
-        cpe_up_var = tk.StringVar(value=str(cpe_up_val))
+        cpe_up_var = tk.StringVar(value=str(cpe_up))
         styled_entry(tbl, cpe_up_var, 6, row, 3)
         panel._roof_vars[f"{key}_cpe_up"] = cpe_up_var
         up_keys.append(f"{key}_cpe_up")
 
-        cpe_dn_var = tk.StringVar(value=str(cpe_dn_val))
+        cpe_dn_var = tk.StringVar(value=str(cpe_dn))
         styled_entry(tbl, cpe_dn_var, 6, row, 4)
         panel._roof_vars[f"{key}_cpe_dn"] = cpe_dn_var
         dn_keys.append(f"{key}_cpe_dn")
@@ -324,7 +373,7 @@ def build_roof_transverse(panel, tbl):
                            fg=COLORS["warning"], bg=COLORS["bg_panel"],
                            width=6, anchor="e")
             lbl.grid(row=row, column=5 + j, padx=1, sticky="e")
-            panel._pe_labels[f"roof_{key}_{env}"] = lbl
+            panel._cfig_labels[f"roof_{key}_{env}"] = lbl
 
         for j, env in enumerate(("uplift", "downward")):
             lbl = tk.Label(tbl, text="--", font=FONT_MONO,

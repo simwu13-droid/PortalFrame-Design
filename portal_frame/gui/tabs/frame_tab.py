@@ -63,67 +63,32 @@ def build_frame_tab(app, parent):
     app.building_depth.pack(fill="x", **pad)
     app.building_depth.bind_change(app._on_frame_change)
 
-    app._section_header(parent, "SECTIONS  (from SpaceGass Library)")
+    app._section_header(parent, "MEMBER SECTIONS")
 
-    app.col_section = LabeledCombo(
-        parent, "Column", values=app.section_names, default="63020S2", width=24
-    )
-    app.col_section.pack(fill="x", **pad)
+    # Top toggle — when ON, each member shows the segment editor; when OFF,
+    # each member shows a single base-section combo. Existing state variable
+    # name retained so all downstream code keeps working.
+    member_toggle_row = tk.Frame(parent, bg=COLORS["bg_panel"])
+    member_toggle_row.pack(fill="x", padx=10, pady=(2, 4))
+    app._stif_header = member_toggle_row
+    app.stiffeners_enabled = tk.BooleanVar(value=False)
+    tk.Checkbutton(
+        member_toggle_row, variable=app.stiffeners_enabled,
+        text="Member varies along beam", font=FONT,
+        bg=COLORS["bg_panel"], fg=COLORS["fg"],
+        activebackground=COLORS["bg_panel"],
+        selectcolor=COLORS["bg_input"], highlightthickness=0, bd=0,
+        command=lambda: app._on_stiffeners_enabled_change(),
+    ).pack(side="left")
 
+    # Rafter sub-panel — combo (simple) + editor wrapper (advanced).
     app.raf_section = LabeledCombo(
         parent, "Rafter", values=app.section_names, default="650180295S2", width=24
     )
     app.raf_section.pack(fill="x", **pad)
-
-    app.sec_info = tk.Label(parent, text="", font=FONT_SMALL,
-                            fg=COLORS["fg_dim"], bg=COLORS["bg_panel"],
-                            anchor="w", justify="left")
-    app.sec_info.pack(fill="x", padx=10, pady=(0, 4))
-
-    app.col_section.bind_change(app._on_section_change)
     app.raf_section.bind_change(app._on_section_change)
-    app._update_section_info()
 
-    # Stiffener section: header row (toggle + title, always visible) +
-    # body container (editors, hidden when disabled).
-    stif_header = tk.Frame(parent, bg=COLORS["bg_panel"])
-    stif_header.pack(fill="x", padx=10, pady=(8, 0))
-    app._stif_header = stif_header
-
-    app.stiffeners_enabled = tk.BooleanVar(value=False)
-    tk.Checkbutton(
-        stif_header, variable=app.stiffeners_enabled,
-        bg=COLORS["bg_panel"], activebackground=COLORS["bg_panel"],
-        selectcolor=COLORS["bg_input"], highlightthickness=0, bd=0,
-        command=lambda: app._on_stiffeners_enabled_change(),
-    ).pack(side="left")
-    tk.Label(
-        stif_header, text="Stiffeners", font=FONT_BOLD,
-        fg=COLORS["accent"], bg=COLORS["bg_panel"],
-    ).pack(side="left", padx=(2, 0))
-
-    app._stiffener_body = tk.Frame(
-        parent, bg=COLORS["bg_panel"], bd=1, relief="solid",
-        highlightbackground=COLORS["border"],
-    )
-    # Body is packed/unpacked by _on_stiffeners_enabled_change.
-
-    app._col_stif_wrap = tk.Frame(app._stiffener_body, bg=COLORS["bg_panel"])
-    app._column_stiffener_editor = StiffenerEditor(
-        app._col_stif_wrap,
-        member_label="Column",
-        available_sections=list(app.section_names),
-        total_length_m=float(app.eave.get() or 4.0),
-        initial_layout=None,
-        on_change=lambda layout: app._on_stiffener_change("column", layout),
-    )
-    app._column_stiffener_editor.pack(fill="x")
-    ttk.Button(
-        app._col_stif_wrap, text="Suggest...",
-        command=lambda: _open_optimiser(app, target="column"),
-    ).pack(anchor="e", padx=4, pady=(2, 4))
-
-    app._raf_stif_wrap = tk.Frame(app._stiffener_body, bg=COLORS["bg_panel"])
+    app._raf_stif_wrap = tk.Frame(parent, bg=COLORS["bg_panel"])
     app._rafter_stiffener_editor = StiffenerEditor(
         app._raf_stif_wrap,
         member_label="Rafter",
@@ -133,15 +98,48 @@ def build_frame_tab(app, parent):
         on_change=lambda layout: app._on_stiffener_change("rafter", layout),
     )
     app._rafter_stiffener_editor.pack(fill="x")
+
+    # Column sub-panel — combo + editor wrapper.
+    app.col_section = LabeledCombo(
+        parent, "Column", values=app.section_names, default="63020S2", width=24
+    )
+    app.col_section.pack(fill="x", **pad)
+    app.col_section.bind_change(app._on_section_change)
+
+    app._col_stif_wrap = tk.Frame(parent, bg=COLORS["bg_panel"])
+    app._column_stiffener_editor = StiffenerEditor(
+        app._col_stif_wrap,
+        member_label="Column",
+        available_sections=list(app.section_names),
+        total_length_m=float(app.eave.get() or 4.0),
+        initial_layout=None,
+        on_change=lambda layout: app._on_stiffener_change("column", layout),
+    )
+    app._column_stiffener_editor.pack(fill="x")
+
+    app.sec_info = tk.Label(parent, text="", font=FONT_SMALL,
+                            fg=COLORS["fg_dim"], bg=COLORS["bg_panel"],
+                            anchor="w", justify="left")
+    app.sec_info.pack(fill="x", padx=10, pady=(0, 4))
+    app._update_section_info()
+
+    # Single shared optimisation entry point — always visible. Works for both
+    # the split ("varies along beam") and non-split cases (see _open_optimiser).
+    app._suggest_wrap = tk.Frame(parent, bg=COLORS["bg_panel"])
+    app._suggest_wrap.pack(fill="x", padx=10, pady=(2, 6))
     ttk.Button(
-        app._raf_stif_wrap, text="Suggest...",
-        command=lambda: _open_optimiser(app, target="rafter"),
+        app._suggest_wrap, text="Member Optimization",
+        command=lambda: _open_optimiser(app),
     ).pack(anchor="e", padx=4, pady=(2, 4))
+
+    # The `_stiffener_body` reference is kept for backward compat with code
+    # that checks for its existence; it's now a no-op container.
+    app._stiffener_body = tk.Frame(parent, bg=COLORS["bg_panel"])
 
     app._column_stiffener_editor.set_mass_lookup(lambda: app.section_library)
     app._rafter_stiffener_editor.set_mass_lookup(lambda: app.section_library)
 
-    # Apply initial visibility (disabled by default)
+    # Apply initial visibility (toggle OFF → combos shown, editors hidden).
     app._on_stiffeners_enabled_change()
 
     app._section_header(parent, "EFFECTIVE LENGTHS  (ULS Capacity Check)")
@@ -278,6 +276,7 @@ def on_roof_type_change(app, *args):
     check_pitch_warnings(app)
     app._update_preview()
     app._update_eq_results()
+    app._schedule_wind_geometry_refresh()
 
 
 def on_pitch_change(app, *args):
@@ -286,6 +285,7 @@ def on_pitch_change(app, *args):
         app._sync_stiffener_editors(fresh_init=False)
     app._update_preview()
     app._update_eq_results()
+    app._schedule_wind_geometry_refresh()
 
 
 def check_pitch_warnings(app):
@@ -298,8 +298,8 @@ def check_pitch_warnings(app):
         app.pitch_warning_label.config(text="")
 
 
-def _open_optimiser(app, *, target: str):
-    """Open the optimiser dialog for 'column' or 'rafter'."""
+def _open_optimiser(app):
+    """Open the shared optimiser dialog — picks members + settings inside."""
     from portal_frame.gui.dialogs.optimiser_dialog import OptimiserDialog
 
     try:
@@ -310,22 +310,57 @@ def _open_optimiser(app, *, target: str):
         return
 
     available = list(app.section_library.keys())
+    held_col = getattr(app, "_column_stiffener_layout", None)
+    held_raf = getattr(app, "_rafter_stiffener_layout", None)
+    # When "Member varies along beam" is OFF, force the optimiser to consider
+    # only uniform single-section layouts (no splits).
+    allow_splits = bool(app.stiffeners_enabled.get())
 
-    def _on_result(result):
+    def _apply_single_section(layout, set_combo):
+        """Pull the section name out of a uniform 1-segment layout and set it
+        on the base combo. No-op if the result is multi-segment.
+        """
+        if layout is None or not layout.segments:
+            return False
+        if len(layout.segments) != 1:
+            return False
+        set_combo(layout.segments[0].section_name)
+        return True
+
+    def _on_result(result, *, apply_column: bool, apply_rafter: bool):
         if result is None:
             return
-        if target == "column" and result.column_layout is not None:
-            app._column_stiffener_editor.set_layout(result.column_layout)
-            app._column_stiffener_layout = result.column_layout
-        elif target == "rafter" and result.rafter_layout is not None:
-            app._rafter_stiffener_editor.set_layout(result.rafter_layout)
-            app._rafter_stiffener_layout = result.rafter_layout
-        from portal_frame.gui.analysis_runner import invalidate_analysis
-        invalidate_analysis(app)
+        changed = False
+        if apply_column and result.column_layout is not None:
+            if allow_splits:
+                app._column_stiffener_editor.set_layout(result.column_layout)
+                app._column_stiffener_layout = result.column_layout
+                changed = True
+            else:
+                if _apply_single_section(
+                        result.column_layout, app.col_section.set):
+                    changed = True
+        if apply_rafter and result.rafter_layout is not None:
+            if allow_splits:
+                app._rafter_stiffener_editor.set_layout(result.rafter_layout)
+                app._rafter_stiffener_layout = result.rafter_layout
+                changed = True
+            else:
+                if _apply_single_section(
+                        result.rafter_layout, app.raf_section.set):
+                    changed = True
+        if changed:
+            from portal_frame.gui.analysis_runner import invalidate_analysis
+            invalidate_analysis(app)
 
     OptimiserDialog(app, inputs=inputs,
                     available_sections=available,
-                    on_result=_on_result)
+                    on_result=_on_result,
+                    column_base_name=app.col_section.get(),
+                    rafter_base_name=app.raf_section.get(),
+                    held_column_layout=held_col,
+                    held_rafter_layout=held_raf,
+                    allow_splits=allow_splits)
 
 
 def _build_optimiser_inputs(app):

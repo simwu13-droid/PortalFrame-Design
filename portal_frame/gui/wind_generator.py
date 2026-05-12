@@ -10,10 +10,17 @@ from portal_frame.standards.wind_nzs1170_2 import (
 
 
 def get_h_and_depth(app):
+    """Return building geometry relevant to wind: average roof height h, the
+    portal span (across-wind for crosswind), and the building length along the
+    ridge (along-wind for transverse).
+    """
     geom = app._build_geometry()
     h = (geom.eave_height + geom.ridge_height) / 2.0
-    depth = app.building_depth.get()
-    return h, depth
+    try:
+        length = float(app.building_depth.get())
+    except (ValueError, AttributeError):
+        length = geom.span
+    return {"h": h, "span": geom.span, "length": length}
 
 
 def get_wind_params(app):
@@ -36,46 +43,53 @@ def get_wind_params(app):
     }
 
 
+def compute_surface_data(app):
+    """Run the NZS 1170.2 surface-coefficient lookup for the current geometry."""
+    def cpf(key):
+        try:
+            return float(app.cp_vars[key].get())
+        except ValueError:
+            return 0.0
+
+    geom = app._build_geometry()
+    pitch_2 = geom.right_pitch if geom.roof_type == "gable" else None
+    return get_surface_coefficients(
+        span=app.span.get(), eave_height=app.eave.get(),
+        roof_pitch=app.pitch.get(), building_depth=app.building_depth.get(),
+        windward_wall_cpe=cpf("cp_ww"),
+        roof_type=app.roof_type_var.get(),
+        roof_pitch_2=pitch_2,
+    )
+
+
 def auto_generate_wind_cases(app):
     """Populate the surface table with Cp,e values from NZS 1170.2 lookup."""
     try:
-        span = app.span.get()
-        eave = app.eave.get()
-        pitch = app.pitch.get()
-        depth = app.building_depth.get()
-
-        def cpf(key):
-            try:
-                return float(app.cp_vars[key].get())
-            except ValueError:
-                return 0.0
-
-        geom = app._build_geometry()
-        pitch_2 = geom.right_pitch if geom.roof_type == "gable" else None
-
-        surface_data = get_surface_coefficients(
-            span=span, eave_height=eave, roof_pitch=pitch,
-            building_depth=depth,
-            windward_wall_cpe=cpf("cp_ww"),
-            roof_type=app.roof_type_var.get(),
-            roof_pitch_2=pitch_2,
-        )
-        h = surface_data["h"]
-        d_over_b = surface_data["d_over_b"]
-        h_over_d = surface_data["h_over_d"]
-        lw_cpe = surface_data["walls"]["leeward_cpe"]
-
-        app.wind_ratios_label.config(
-            text=f"h={h:.2f}m  d/b={d_over_b:.3f}  h/d={h_over_d:.3f}  "
-                 f"Leeward Cp,e={lw_cpe:.2f}"
-        )
-
-        app.wind_table.populate(surface_data)
+        app.wind_table.populate(compute_surface_data(app))
         app.refresh_load_case_list()
         app._update_preview()
-
     except Exception as e:
         messagebox.showerror("Wind Generation Error", str(e))
+
+
+def refresh_wind_geometry(app):
+    """Re-run the surface lookup after a geometry change, preserving user edits.
+
+    Geometry changes can flip which NZS table a rafter uses (e.g. crossing the
+    10 deg pitch threshold switches crosswind roof rows between Table 5.3(A)
+    zones and 5.3(B)/(C) uniform) and shift zone distances — so the surface
+    table must rebuild, but any Cp,e/Ka the user typed should survive.
+    """
+    table = getattr(app, "wind_table", None)
+    if table is None:
+        return
+    try:
+        sd = compute_surface_data(app)
+    except Exception:
+        return  # geometry mid-edit / invalid — leave the table as-is
+    state = table.get_editor_state()
+    table.populate(sd)
+    table.set_editor_state(state)
 
 
 def synthesize_wind_cases(app):
@@ -110,8 +124,18 @@ def synthesize_wind_cases(app):
     h_over_d = h / span if span > 0 else 0.5
     split_pct = (geom.apex_x / span * 100.0) if span > 0 else 50.0
 
+    # Building length along the ridge — the along-wind dimension for the
+    # transverse cases (W5-W8). The "Building Depth (d)" Frame-tab field.
+    try:
+        bldg_length = float(app.building_depth.get())
+    except (ValueError, AttributeError):
+        bldg_length = span
+
     # Standard Table 5.3(A) zone lookup; serves as positions + fallback Cp values.
+    # Crosswind uses h/d with d = span; transverse uses d = building length.
     std_zone_table = roof_cpe_zones(h_over_d)
+    h_over_d_trans = h / bldg_length if bldg_length > 0 else h_over_d
+    trans_zone_table_full = roof_cpe_zones(h_over_d_trans)
 
     # Active case override: when the user has the surface table open on a
     # crosswind case, propagate their edited per-zone Cp,e values through to
@@ -175,10 +199,40 @@ def synthesize_wind_cases(app):
             result.append((s_mult, e_mult, std_up, std_dn))
         return result
 
-    # Transverse worst-case: use the standard lookup (transverse cases have
-    # their own edits in a separate table, not shown here)
-    roof_worst_up = std_zone_table[0][2]
-    roof_worst_dn = std_zone_table[0][3]
+    # Transverse worst-case (W5-W8): walk only the Table 5.3(A) zones that fit
+    # within the building length (a frame somewhere in the building can sit in
+    # any of them, so take the worst — most-negative Cp,e for uplift, most-
+    # positive for downward — but a short building never reaches the far, low-
+    # suction zones). Honour edits in the transverse roof table (roof_trans_{i}_*,
+    # i = position in the roof_cpe_zones list) where present, live or cached.
+    def _transverse_worst():
+        cached_t = {}
+        for cn in ("W5", "W6", "W7", "W8"):
+            cached_t = roof_edits.get(cn) or cached_t
+        ups, dns = [], []
+        for i, (s_mult, e_mult, std_up, std_dn) in enumerate(trans_zone_table_full):
+            if bldg_length > 0 and s_mult * h >= bldg_length:
+                continue
+            ka_v = roof_vars.get(f"roof_trans_{i}_ka")
+            up_v = roof_vars.get(f"roof_trans_{i}_cpe_up")
+            dn_v = roof_vars.get(f"roof_trans_{i}_cpe_dn")
+            ka_s = ka_v.get() if ka_v else cached_t.get(f"roof_trans_{i}_ka")
+            up_s = up_v.get() if up_v else cached_t.get(f"roof_trans_{i}_cpe_up")
+            dn_s = dn_v.get() if dn_v else cached_t.get(f"roof_trans_{i}_cpe_dn")
+            cpe_up, cpe_dn = std_up, std_dn
+            if ka_s is not None and up_s is not None and dn_s is not None:
+                try:
+                    ka_f = float(ka_s)
+                    cpe_up, cpe_dn = float(up_s) * ka_f, float(dn_s) * ka_f
+                except ValueError:
+                    pass
+            ups.append(cpe_up)
+            dns.append(cpe_dn)
+        if not ups:  # building shorter than the first zone start — use zone 0
+            ups, dns = [trans_zone_table_full[0][2]], [trans_zone_table_full[0][3]]
+        return min(ups), max(dns)
+
+    roof_worst_up, roof_worst_dn = _transverse_worst()
 
     def _build_full_zones(cpi_val, use_uplift, zone_table):
         """Build full-span RafterZoneLoad list from Table 5.3(A) Cp,e values."""

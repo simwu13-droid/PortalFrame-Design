@@ -44,6 +44,7 @@ portal_frame/
     cfs_span_table.py           Formsteel span table loader (CFS_Span_Table.xlsx)
     cfs_check.py                AS/NZS 4600 ULS member capacity checks
     serviceability.py           SLS apex deflection + eave drift checks
+    stiffener_optimiser.py      Hybrid decoupled + pruned-coupled lightest-layout search
   io/              File I/O — reading and writing
     section_library.py   XML library parsing (find, parse, load, get)
     spacegass_writer.py  SpaceGass v14 text output (SpaceGassWriter class)
@@ -71,6 +72,7 @@ portal_frame/
       wall_builders.py build_walls_page, add_wall_row (free functions, panel as first arg)
       roof_builders.py build_roof_page, rebuild_roof_table, build_roof_header_row, build_roof_crosswind_per_rafter, build_roof_transverse
       wind_surface_panel.py WindSurfacePanel class — state, event handlers, recalc, public API (populate, get_surface_data)
+      optimiser_dialog.py    OptimiserDialog — modal Member Optimization dialog (per-member Optimise checkboxes, section family, per-member max-segments, snap, CPU cores, solver mode, live elapsed timer, layout preview, Accept/Cancel)
     preview.py       (~240 lines) FramePreview shell — composes canvas/* modules; double-click dispatches to member_dblclick_handler
     app.py           (~440 lines) PortalFrameApp main window, tab orchestration; EXPORT REACTIONS button; _open_member_popout
     wind_generator.py  _auto_generate_wind_cases, _synthesize_wind_cases
@@ -122,6 +124,7 @@ docs/
 | New capacity check | Add lookup in `standards/cfs_span_table.py`, add check in `standards/cfs_check.py` |
 | New SLS metric | Add check function in `standards/serviceability.py`, wire in `gui/analysis_runner.py::_run_design_checks()` |
 | New span table section | Add entry to `LIBRARY_TO_SPANTABLE` dict in `cfs_span_table.py` |
+| New optimiser scoring criterion | Extend `score_layout()` checks in `standards/stiffener_optimiser.py` (currently ULS + SLS apex + SLS drift) |
 
 ## Critical Domain Knowledge
 
@@ -155,7 +158,7 @@ docs/
 - Cfig = Cp,e * Kc,e - Cp,i * Kc,i (Eq 5.2(1) & 5.2(2)); Wu = Cfig * qu
 - 8 wind cases: W1-W4 crosswind (theta=0/180 x uplift/downward), W5-W8 transverse (theta=90/270 x uplift/downward)
 - Crosswind (W1-W4): roof zones from Table 5.3(A) vary ACROSS the span — must split at ridge into L/R rafter zones with remapped 0-100% percentages
-- Transverse (W5-W8): roof zones vary along BUILDING LENGTH (ridge direction), NOT across the span — 2D frame sees UNIFORM roof pressure (use worst-case zone for conservative envelope)
+- Transverse (W5-W8): roof zones vary along BUILDING LENGTH (ridge direction), NOT across the span — 2D frame sees UNIFORM roof pressure. Uses Table 5.3(A) with h/d where **d = building length** (`app.building_depth`), NOT the span; only the zones that fit within the building length apply, and the worst of those is used (a frame can sit anywhere along the length; a short building never reaches the far low-suction zones). NOT Table 5.3(B)/(C) — those are upwind/downwind slopes, crosswind-only. `WindSurfacePanel`'s transverse roof table displays these depth-clipped 5.3(A) zones; a per-case h/d hint sits under the case title (crosswind hint uses d = span).
 - Leeward Cp,e is NOT hardcoded — looked up from Table 5.2(B) by d/b ratio and roof pitch
 - Cp,i differs by envelope: +0.2 (max uplift), -0.3 (max downward) per Table 5.1(A)
 - Key functions in `standards/wind_nzs1170_2.py`: `leeward_cpe_lookup()`, `roof_cpe_zones()`, `_split_zones_to_rafters()`, `generate_standard_wind_cases()`
@@ -275,6 +278,52 @@ Separate envelope group (`sls_wind_only_envelope_curves`) containing only the `W
 - `ratio`: user's design limit (the X in L/X or h/X)
 - `actual_ratio`: what the frame actually deformed to (reference_length / |deflection|, capped at 9999)
 - `reference_symbol`: `"L"` for span, `"h"` for column height
+
+## Member Sections & Stiffener Layout Optimiser
+
+### MEMBER SECTIONS panel (`gui/tabs/frame_tab.py`)
+The Frame tab's section UI is unified under one **MEMBER SECTIONS** header:
+- Top toggle **"Member varies along beam"** (state var still named `app.stiffeners_enabled` for backward compat). OFF → each member shows a single `LabeledCombo` base-section picker. ON → the combos hide and the per-member `StiffenerEditor` widgets (segment bar canvas + From/To/Section table + "Show all sections" checkbox + base-section combo + drag handles) take over.
+- Order is **Rafter then Column** (matching the redesign mockup). `_on_stiffeners_enabled_change` re-packs combos/editors `before=app.sec_info` so insertion order stays correct.
+- A single **"Member Optimization"** button (`app._suggest_wrap`) is always visible regardless of toggle state.
+- `app._stiffener_body` is now a vestigial empty Frame kept only because some code checks `hasattr(app, "_stiffener_body")`.
+
+**Status: IMPLEMENTED** — the **Member Optimization** button opens a modal dialog that searches for the lightest passing layout. Per-member checkboxes (`Optimise: [ ] Column [ ] Rafter`) pick which sides to optimise; an unchecked side is held at its current layout. Max-segments is configurable per member. When **"Member varies along beam"** is OFF, the dialog receives `allow_splits=False` → segment selectors are forced to 1 and disabled, so the optimiser only considers uniform single-section layouts and a winning result is applied straight to the base combo via `_apply_single_section` (multi-segment results are ignored in that mode).
+
+### Algorithm (`standards/stiffener_optimiser.py`)
+Hybrid two-phase search returning the provable global mass minimum:
+1. **Phase 1 — iterative coordinate descent (≤ 5 × (N+M) FEM solves, typically 2 iters)**: start by pinning the rafter to the strongest uniform section, walk column candidates in mass-ascending order until one passes. With that column held, walk rafter candidates. With that rafter held, walk column candidates again. Alternate until total mass stops dropping (within 0.1 kg) or hit `max_phase1_iters` (default 5). Each iteration's final rafter walk verifies the coupled `(col, raf)` pair, so cross-coupling is honoured at every step.
+2. **Phase 2 — pruned coupled verifier (typically 0 extra solves)**: walk all (col × raf) pairs in mass-ascending order, but break as soon as predicted mass ≥ the Phase 1 upper bound. First PASS in this walk replaces the bound (sorted ascending → optimal).
+
+Predicted mass equals actual mass for passing layouts (both call `compute_section_usage`), so sorting by predicted mass and stopping at the first PASS is exact, not heuristic. Iterative coordinate descent in Phase 1 makes the upper bound tight enough that Phase 2 usually prunes its entire search space without any FEM solve.
+
+### Solver modes (`mode` parameter, `SOLVER_MODES` tuple)
+User-selectable accuracy/speed trade-off via the Frame tab dialog:
+
+| Mode | Phase 1 iters | Phase 2 verifier | Accuracy | Relative speed |
+|------|---------------|------------------|----------|----------------|
+| `"optimal"` (default) | up to 5 (converged) | yes | Provably optimal | 1× |
+| `"fast"` | up to 5 (converged) | **skipped** | ≥99% (rare loose-coupling cases miss by <2%) | ~2× |
+| `"quickest"` | **1 only** (single-pass decoupled) | **skipped** | ~90–95% (typically 5–10% heavier than optimum) | ~5–10× |
+
+Why metaheuristics (GA, simulated annealing, surrogate models) are intentionally NOT exposed: the search space is small enough (~10k discrete candidates) that direct enumeration with smart bounds dominates population-based methods. GA/SA shine on 10⁶+ continuous spaces, not ours.
+
+### Parallelism
+`find_lightest_layout(..., workers=N)` uses `ProcessPoolExecutor` to evaluate chunks of `N` candidates concurrently when `N > 1`. Within each chunk, all pairs are scored — the lightest passing one in the first chunk that produces any PASS is the global optimum (chunks are sorted ascending). Pool is shut down via `try/finally`. Cancellation is best-effort: in-flight chunk completes, no further chunks submitted.
+
+**Note**: on Windows, process-pool spawn costs ~1 s. For small/easy searches where the unstiffened layout passes immediately, `workers=1` is fastest. Parallel pays off on heavy frames where many candidates fail before one passes.
+
+### MAX_CANDIDATES soft cap
+`MAX_CANDIDATES = 50000` — bounds the size of the predicted-mass sort key precomputation, not the number of FEM solves. The hybrid algorithm short-circuits well before evaluating the whole space.
+
+### GUI (`gui/dialogs/optimiser_dialog.py`)
+- **Default-tick related sections**: `_related_to_base(base_name, all_names)` extracts the leading numeric stem (regex `^\d+`) and matches any section starting with that stem followed by a non-digit (or end). So base `63020N` ticks `63020N, 63020S1, 63020S2`; `50020` does not match `500200`.
+- **CPU cores combobox**: populated `1..os.cpu_count()` with `(machine has N)` hint. Default `min(4, cpu_count)`.
+- **Live elapsed timer**: right-aligned label updated every 100 ms via `self.after(100, _tick_elapsed)`. Stopped on finish/cancel/error via `_stop_timer`. Final elapsed locks in next to the result message.
+- **Accept/Cancel flow**: after a successful run, the Run button relabels to **Accept** and the dialog stays open. Result is only applied via `_on_accept` calling `on_result(result)`. Cancel discards without applying. If no layout passed, Run stays as Run so the user can retune and re-run.
+
+### Wiring (`gui/tabs/frame_tab.py`)
+`_open_optimiser(app)` takes no target — the dialog handles member selection internally. It passes `allow_splits=bool(app.stiffeners_enabled.get())`. The dialog callback signature is `on_result(result, *, apply_column, apply_rafter)`; when `allow_splits` is True the layout is written to the `StiffenerEditor`, otherwise `_apply_single_section` sets the `LabeledCombo` base section. `_build_optimiser_inputs` reuses `analysis_runner.build_analysis_request` so optimiser inputs stay in sync with the main analysis path. `find_lightest_layout` also accepts `optimise_column` / `optimise_rafter` (False → that side's candidate list collapses to `[held_layout]`) and `held_column_layout` / `held_rafter_layout`.
 
 ## HUD Controls
 

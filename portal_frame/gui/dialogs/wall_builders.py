@@ -3,7 +3,19 @@ import tkinter as tk
 
 from portal_frame.gui.theme import COLORS, FONT_BOLD, FONT_SMALL, FONT_MONO
 from portal_frame.standards.wind_nzs1170_2 import SIDE_WALL_CPE_ZONES
-from portal_frame.gui.dialogs.helpers import styled_entry
+from portal_frame.gui.dialogs.helpers import styled_entry, attach_tooltip
+
+
+CFIG_TOOLTIP = (
+    "Cfig = Cp,e × Ka × Kc,e  −  Cp,i × Kc,i\n"
+    "  (NZS 1170.2:2021 Cl 5.2)\n"
+    "  uplift   uses Cp,i = +0.2 (max uplift envelope)\n"
+    "  downward uses Cp,i = −0.3 (max downward envelope)"
+)
+PNET_TOOLTIP = (
+    "pnet = Cfig × qu        (kPa)\n"
+    "Frame line load = pnet × bay spacing  (kN/m)"
+)
 
 
 def build_walls_page(panel, parent):
@@ -16,15 +28,18 @@ def build_walls_page(panel, parent):
     tbl.pack(fill="x", padx=2, pady=2)
 
     headers_row0 = [
-        ("Surface", 10, 1), ("Distance", 12, 1), ("Ka", 5, 1),
-        ("Cp,e", 6, 1), ("pe", 12, 2), ("pnet", 12, 2),
+        ("Surface", 10, 1, None), ("Distance", 12, 1, None), ("Ka", 5, 1, None),
+        ("Cp,e", 6, 1, None),
+        ("Cfig", 12, 2, CFIG_TOOLTIP), ("pnet", 12, 2, PNET_TOOLTIP),
     ]
     col = 0
-    for text, w, span in headers_row0:
+    for text, w, span, tip in headers_row0:
         lbl = tk.Label(tbl, text=text, font=FONT_BOLD, fg=COLORS["fg_dim"],
                        bg=COLORS["bg"], width=w, anchor="center")
         lbl.grid(row=0, column=col, columnspan=span, padx=1, pady=(2, 0),
                  sticky="ew")
+        if tip:
+            attach_tooltip(lbl, tip)
         col += span
 
     sub_cols = [(4, "uplift", 6), (5, "downward", 6),
@@ -84,7 +99,7 @@ def add_wall_row(panel, tbl, row, key, surface, dist_text,
         lbl = tk.Label(tbl, text="\u2014", font=FONT_MONO, fg=COLORS["warning"],
                        bg=COLORS["bg_panel"], width=6, anchor="e")
         lbl.grid(row=row, column=4 + j, padx=1, sticky="e")
-        panel._pe_labels[f"wall_{key}_{env}"] = lbl
+        panel._cfig_labels[f"wall_{key}_{env}"] = lbl
 
     for j, env in enumerate(("uplift", "downward")):
         lbl = tk.Label(tbl, text="\u2014", font=FONT_MONO, fg=COLORS["success"],

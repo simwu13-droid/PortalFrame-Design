@@ -81,13 +81,6 @@ def build_wind_tab(app, parent):
              font=FONT_SMALL, fg=COLORS["fg_dim"], bg=COLORS["bg_panel"],
              anchor="w", justify="left").pack(fill="x", pady=(2, 4))
 
-    app.wind_ratios_label = tk.Label(
-        wind_param_frame, text="", font=FONT_MONO,
-        fg=COLORS["fg"], bg=COLORS["bg_panel"],
-        anchor="w", justify="left",
-    )
-    app.wind_ratios_label.pack(fill="x", pady=(0, 4))
-
     tk.Button(
         wind_param_frame, text="  AUTO GENERATE 8 CASES  ", font=FONT_BOLD,
         fg=COLORS["fg_bright"], bg="#2d7d46",

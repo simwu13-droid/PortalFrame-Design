@@ -30,7 +30,7 @@ from portal_frame.gui.tabs.earthquake_tab import (
 from portal_frame.io.section_library import load_all_sections
 from portal_frame.gui.wind_generator import (
     auto_generate_wind_cases, synthesize_wind_cases,
-    get_h_and_depth, get_wind_params,
+    get_h_and_depth, get_wind_params, refresh_wind_geometry,
 )
 from portal_frame.gui.persistence import (
     save_config, load_config, open_recent, update_recent_menu,
@@ -351,6 +351,19 @@ class PortalFrameApp(tk.Tk):
 
     def _on_frame_change(self, *args):
         on_frame_change(self, *args)
+        self._schedule_wind_geometry_refresh()
+
+    def _schedule_wind_geometry_refresh(self):
+        """Debounced refresh of the wind surface table after a geometry edit."""
+        if getattr(self, "_wind_geom_refresh_pending", False):
+            return
+        self._wind_geom_refresh_pending = True
+
+        def _run():
+            self._wind_geom_refresh_pending = False
+            refresh_wind_geometry(self)
+
+        self.after(250, _run)
 
     def _on_section_change(self, *args):
         on_section_change(self, *args)
@@ -406,18 +419,33 @@ class PortalFrameApp(tk.Tk):
             self._rafter_stiffener_editor.set_total_length(raf_len)
 
     def _on_stiffeners_enabled_change(self) -> None:
-        """Show/hide the stiffener editor body based on the enable toggle."""
+        """Swap between simple section combos (off) and segmented editors (on).
+
+        When "Member varies along beam" is OFF, both members show a single
+        LabeledCombo for the base section. When ON, the combos hide and the
+        StiffenerEditor widgets (with segment bar, table, show-all-sections)
+        take over for each member. The `Member Optimization` button is
+        always visible regardless.
+        """
         if self.stiffeners_enabled.get():
             fresh = not self._stiffeners_ever_enabled
             self._sync_stiffener_editors(fresh_init=fresh)
             self._stiffeners_ever_enabled = True
-            self._col_stif_wrap.pack(fill="x", padx=4, pady=(4, 8))
-            self._raf_stif_wrap.pack(fill="x", padx=4, pady=(0, 4))
-            self._stiffener_body.pack(fill="x", padx=10, pady=(2, 4),
-                                      after=self._stif_header)
+            # Hide simple combos, show segmented editors in Rafter-then-Column order.
+            self.raf_section.pack_forget()
+            self.col_section.pack_forget()
+            self._raf_stif_wrap.pack(fill="x", padx=10, pady=(2, 6),
+                                     before=self.sec_info)
+            self._col_stif_wrap.pack(fill="x", padx=10, pady=(0, 6),
+                                     before=self.sec_info)
         else:
-            self._stiffener_body.pack_forget()
-        # Skip preview update during initial UI build (supports tab not yet wired).
+            self._raf_stif_wrap.pack_forget()
+            self._col_stif_wrap.pack_forget()
+            # Restore simple combos in Rafter-then-Column order.
+            pad = {"padx": 10, "pady": (0, 2)}
+            self.raf_section.pack(fill="x", before=self.sec_info, **pad)
+            self.col_section.pack(fill="x", before=self.sec_info, **pad)
+        # Skip preview update during initial UI build.
         if hasattr(self, "left_support"):
             self._update_preview()
 

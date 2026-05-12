@@ -38,7 +38,7 @@ class WindSurfacePanel(tk.Frame):
         # Per-case cache of user edits to roof Cp,e/Ka values, keyed by
         # case name (W1..W8). Survives case-switch rebuilds so edits stick.
         self._roof_edits = {}
-        self._pe_labels = {}
+        self._cfig_labels = {}
         self._pnet_labels = {}
         self._dist_labels = {}
         self._recalc_scheduled = False
@@ -77,7 +77,15 @@ class WindSurfacePanel(tk.Frame):
         self._case_desc = tk.Label(
             self, text="", font=FONT_SMALL,
             fg=COLORS["fg_dim"], bg=COLORS["bg_panel"], anchor="w")
-        self._case_desc.pack(fill="x", padx=4, pady=(0, 2))
+        self._case_desc.pack(fill="x", padx=4, pady=(0, 0))
+
+        # h/d hint — direction-dependent (crosswind uses d = span, transverse
+        # uses d = building length), so it lives next to the active case rather
+        # than in the Wind Parameters panel.
+        self._geom_hint = tk.Label(
+            self, text="", font=FONT_SMALL,
+            fg=COLORS["fg_dim"], bg=COLORS["bg_panel"], anchor="w")
+        self._geom_hint.pack(fill="x", padx=4, pady=(0, 2))
 
         tab_bar = tk.Frame(self, bg=COLORS["bg"])
         tab_bar.pack(fill="x")
@@ -176,6 +184,7 @@ class WindSurfacePanel(tk.Frame):
         if self._active_case == name:
             self._active_case = None
             self._case_desc.config(text="")
+            self._update_geom_hint(None)
             if self.on_case_select_fn:
                 self.on_case_select_fn(None)
             return
@@ -197,9 +206,35 @@ class WindSurfacePanel(tk.Frame):
             (g for n, d, e, g in self._CASE_INFO if n == name), "crosswind")
         self._rebuild_roof_table(case_group, case_name=name)
         self._restore_roof_edits(name)
+        self._update_geom_hint(case_group)
 
         if self.on_case_select_fn:
             self.on_case_select_fn(name)
+
+    def _update_geom_hint(self, group):
+        """Refresh the h/d hint for the active wind direction.
+
+        Crosswind uses d = portal span; transverse uses d = building length.
+        """
+        if not group or not getattr(self, "_geom_hint", None):
+            if getattr(self, "_geom_hint", None):
+                self._geom_hint.config(text="")
+            return
+        if not self.get_geometry_fn:
+            self._geom_hint.config(text="")
+            return
+        try:
+            g = self.get_geometry_fn()
+            h = float(g["h"])
+            d = float(g["span"] if group == "crosswind" else g["length"])
+        except Exception:
+            self._geom_hint.config(text="")
+            return
+        d_label = ("span, across ridge" if group == "crosswind"
+                   else "building length, along ridge")
+        hd = h / d if d > 0 else 0.0
+        self._geom_hint.config(
+            text=f"      h={h:.2f}m   d ({d_label})={d:.2f}m   h/d={hd:.3f}")
 
     def _select_sub(self, name):
         if self._active_sub == name:
@@ -231,6 +266,7 @@ class WindSurfacePanel(tk.Frame):
             return
 
         qu = p.get("qu", 0)
+        kc_e = p.get("kc_e", 0.8)
         kc_i = p.get("kc_i", 1.0)
         cpi_up = p.get("cpi_uplift", 0.2)
         cpi_dn = p.get("cpi_downward", -0.3)
@@ -251,13 +287,13 @@ class WindSurfacePanel(tk.Frame):
                 continue
 
             for env, cpi in [("uplift", cpi_up), ("downward", cpi_dn)]:
-                pe = round(cpe * ka * qu, 4)
-                pnet = round((cpe * ka - cpi * kc_i) * qu, 4)
+                cfig_val = round(cpe * ka * kc_e - cpi * kc_i, 4)
+                pnet = round(cfig_val * qu, 4)
 
-                pe_lbl = self._pe_labels.get(f"wall_{key}_{env}")
+                cfig_lbl = self._cfig_labels.get(f"wall_{key}_{env}")
                 pnet_lbl = self._pnet_labels.get(f"wall_{key}_{env}")
-                if pe_lbl:
-                    pe_lbl.config(text=_fmt(pe))
+                if cfig_lbl:
+                    cfig_lbl.config(text=_fmt(cfig_val))
                 if pnet_lbl:
                     pnet_lbl.config(text=_fmt(pnet))
 
@@ -280,13 +316,13 @@ class WindSurfacePanel(tk.Frame):
 
             for env, cpi, cpe in [("uplift", cpi_up, cpe_uplift),
                                    ("downward", cpi_dn, cpe_downward)]:
-                pe = round(cpe * ka * qu, 4)
-                pnet = round((cpe * ka - cpi * kc_i) * qu, 4)
+                cfig_val = round(cpe * ka * kc_e - cpi * kc_i, 4)
+                pnet = round(cfig_val * qu, 4)
 
-                pe_lbl = self._pe_labels.get(f"roof_{key}_{env}")
+                cfig_lbl = self._cfig_labels.get(f"roof_{key}_{env}")
                 pnet_lbl = self._pnet_labels.get(f"roof_{key}_{env}")
-                if pe_lbl:
-                    pe_lbl.config(text=_fmt(pe))
+                if cfig_lbl:
+                    cfig_lbl.config(text=_fmt(cfig_val))
                 if pnet_lbl:
                     pnet_lbl.config(text=_fmt(pnet))
 
@@ -335,8 +371,10 @@ class WindSurfacePanel(tk.Frame):
                 (g for n, d, e, g in self._CASE_INFO if n == self._active_case),
                 "crosswind")
             self._rebuild_roof_table(case_group, case_name=self._active_case)
+            self._update_geom_hint(case_group)
         else:
             self._rebuild_roof_table("crosswind")
+            self._update_geom_hint(None)
 
         self._recalc_pressures()
 
