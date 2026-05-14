@@ -99,9 +99,8 @@ def synthesize_wind_cases(app):
     crosswind cases (W1-W4) and uniform transverse cases (W5-W8).
     Returns list of WindCase objects with Wu pressures (kPa).
     """
-    # Canopy configs — passed through for future canopy load attachment
-    _canopy_left  = app._get_canopy_config("left")
-    _canopy_right = app._get_canopy_config("right")
+    canopy_left  = app._get_canopy_config("left")
+    canopy_right = app._get_canopy_config("right")
 
     p = get_wind_params(app)
     qu = p["qu"]
@@ -431,10 +430,10 @@ def synthesize_wind_cases(app):
         ))
 
     # Populate canopy loads on each wind case using §B.4 lookup
-    if _canopy_left is not None or _canopy_right is not None:
+    if canopy_left is not None or canopy_right is not None:
         from portal_frame.standards.wind_canopy import _compute_canopy_loads
         for wc in cases:
             wc.canopy_loads = _compute_canopy_loads(
-                wc.name, _canopy_left, _canopy_right, geom.eave_height, qu)
+                wc.name, canopy_left, canopy_right, geom.eave_height, qu)
 
     return cases
