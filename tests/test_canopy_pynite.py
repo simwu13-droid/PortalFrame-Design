@@ -44,7 +44,6 @@ def _canopy_request(pressure_kpa: float, side: str = "left"):
 
 
 def test_canopy_load_reactions_balance():
-    """Total vertical reaction must balance applied canopy UDL."""
     req = _canopy_request(pressure_kpa=1.0, side="left")
     solver = PyNiteSolver()
     solver.build_model(req)
@@ -56,7 +55,6 @@ def test_canopy_load_reactions_balance():
 
 
 def test_canopy_load_produces_deflection():
-    """Canopy tip should deflect when loaded."""
     req = _canopy_request(pressure_kpa=2.0, side="left")
     solver = PyNiteSolver()
     solver.build_model(req)

@@ -451,10 +451,7 @@ class PyNiteSolver(AnalysisSolver):
                     model.add_member_dist_load(
                         f"M{mid}", "Fy", w, w, case=case_name)
 
-        # Canopy distributed loads (net pressure, normal to canopy surface).
-        # Sign convention mirrors rafter loads: positive pressure_kpa = downward
-        # load; local-y for a horizontal member points upward, so downward load
-        # requires negative Fy (same as rafter: w = -pressure * bay).
+        # +ve pressure_kpa = downward; local-y up => negate (matches rafter)
         for cload in wc.canopy_loads:
             if not topo.has_canopy(cload.side):
                 continue
