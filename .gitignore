@@ -12,3 +12,4 @@ test_*.txt
 tests/_refactor_baseline/
 gui_err.log
 gui_out.log
+.superpowers/

@@ -155,20 +155,23 @@ def fit_to_window(canvas, geom, loads=None):
     pad_bot = 55
     total_h = ridge if ridge > 0 else 1.0
 
-    scale_x = (w - 2 * pad_side) / span if span > 0 else 1
+    # Extend x range to include canopy tips
+    x_min = 0.0
+    x_max = span
+    for pts in geom.get("canopies", {}).values():
+        tip_x = pts["tip"][0]
+        x_min = min(x_min, tip_x)
+        x_max = max(x_max, tip_x)
+    total_w = max(x_max - x_min, span, 0.001)
+
+    scale_x = (w - 2 * pad_side) / total_w if total_w > 0 else 1
     scale_y = (h - pad_top - pad_bot) / total_h if total_h > 0 else 1
     zoom = min(scale_x, scale_y)
 
-    # Match the old ox/oy-based transform:
-    # Old: screen_x = ox + x*zoom, screen_y = oy - y*zoom
-    #   where ox = pad_side + (w - 2*pad_side - span*zoom)/2
-    #         oy = h - pad_bot
-    # New: screen_x = w/2 + (x - view_cx)*zoom
-    #      screen_y = h/2 - (y - view_cy)*zoom
-    # Solving for view_cx/cy that produce identical output:
-    ox = pad_side + (w - 2 * pad_side - span * zoom) / 2
     oy = h - pad_bot
-    canvas._view_cx = (w / 2.0 - ox) / zoom
+    # Center the world x range [x_min, x_max] in the canvas
+    world_center_x = (x_min + x_max) / 2.0
+    canvas._view_cx = world_center_x
     canvas._view_cy = (oy - h / 2.0) / zoom
 
     canvas._view_zoom = zoom
@@ -190,7 +193,8 @@ def update_frame(canvas, geom: dict, supports: tuple, loads: dict = None, diagra
     old_geom = canvas._geom
     if old_geom is not None and geom is not None:
         for key in ("span", "eave_height", "roof_pitch", "roof_pitch_2",
-                    "roof_type", "apex_x", "ridge_height", "crane_rail_height"):
+                    "roof_type", "apex_x", "ridge_height", "crane_rail_height",
+                    "canopies"):
             if geom.get(key) != old_geom.get(key):
                 canvas._view_dirty = True
                 # Roof type change is major topology change -> reset scales
@@ -260,15 +264,20 @@ def update_frame(canvas, geom: dict, supports: tuple, loads: dict = None, diagra
     if canvas._view_dirty:
         fit_to_window(canvas, geom, loads)
 
-    # Ground line — use tx(0,0) and tx(span,0) for endpoints
-    gx1, ground_sy = canvas.tx(0, 0)  # ground_sy = screen Y of world Y=0
+    # Ground line — extend to cover canopy tips if present
+    gx1, ground_sy = canvas.tx(0, 0)
     gx2 = canvas.tx(span, 0)[0]
+    for _cpts in geom.get("canopies", {}).values():
+        _tip_gx = canvas.tx(_cpts["tip"][0], 0)[0]
+        gx1 = min(gx1, _tip_gx)
+        gx2 = max(gx2, _tip_gx)
     gx1 -= 20
     gx2 += 20
     canvas.create_line(gx1, ground_sy, gx2, ground_sy, fill=COLORS["fg_dim"], width=1, dash=(4, 2))
 
     # Transform nodes
     ns = {k: canvas.tx(*v) for k, v in nodes.items()}
+
 
     # Merge any extra topology nodes supplied by the diagram payload
     # (e.g. crane bracket nodes with IDs outside the hardcoded 1-5 range).
@@ -519,6 +528,23 @@ def update_frame(canvas, geom: dict, supports: tuple, loads: dict = None, diagra
                     f"sls_canopy_tip_{_side}_badge",
                     fg=_color, outline=_color,
                     anchor=_banchor, bbox_pad=4)
+
+    # Canopy arms — drawn from geometry dict when no analysis data is active.
+    # When analysis is present, members are rendered via the topology path above.
+    if not member_section_names:
+        _r = 4
+        for _cside, _cpts in geom.get("canopies", {}).items():
+            _attach_s = canvas.tx(*_cpts["attach"])
+            _tip_s = canvas.tx(*_cpts["tip"])
+            _canopy_color = ROLE_COLORS.get("canopy", raf_color)
+            canvas.create_line(*_attach_s, *_tip_s,
+                               fill=_canopy_color, width=member_width,
+                               tags=("member",))
+            # Attach node (mid-column) and tip node
+            for _npt in (_attach_s, _tip_s):
+                canvas.create_oval(_npt[0] - _r, _npt[1] - _r,
+                                   _npt[0] + _r, _npt[1] + _r,
+                                   fill=COLORS["frame_node"], outline="")
 
     # Crane bracket nodes (if crane_rail_height is set)
     crane_h = geom.get("crane_rail_height")

@@ -106,6 +106,21 @@ def draw_preview(app, *args):
     }
     if geom_obj.crane_rail_height is not None:
         geom["crane_rail_height"] = geom_obj.crane_rail_height
+
+    # Canopy arm positions for pre-analysis canvas rendering
+    canopies = {}
+    for side in ("left", "right"):
+        cfg = getattr(geom_obj, f"canopy_{side}", None)
+        if cfg is not None and cfg.enabled:
+            x_col = 0.0 if side == "left" else geom_obj.span
+            tip_x = x_col - cfg.projection if side == "left" else x_col + cfg.projection
+            canopies[side] = {
+                "attach": (x_col, cfg.attach_height),
+                "tip": (tip_x, cfg.tip_height),
+            }
+    if canopies:
+        geom["canopies"] = canopies
+
     if app.stiffeners_enabled.get():
         geom["col_stiffener"] = {
             "layout": app._column_stiffener_layout,

@@ -2,7 +2,7 @@
 
 import tkinter as tk
 
-from portal_frame.gui.theme import COLORS, FONT_BOLD, FONT_SMALL, FONT_MONO
+from portal_frame.gui.theme import COLORS, FONT, FONT_BOLD, FONT_SMALL, FONT_MONO
 from portal_frame.gui.widgets import LabeledEntry
 from portal_frame.gui.dialogs import WindSurfacePanel
 
@@ -112,6 +112,55 @@ def build_wind_tab(app, parent):
     # surface table so the new value flows into W1-W4 case synthesis.
     for var in app.cp_vars.values():
         var.trace_add("write", lambda *_: app._auto_generate_wind_cases())
+
+    # ── CANOPY WIND  (§B.4) ───────────────────────────────────────────────
+    # Section header always visible; content frame shown/hidden by toggle.
+    app._section_header(parent, "CANOPY WIND  (NZS 1170.2 §B.4)")
+    canopy_wind_outer = tk.Frame(parent, bg=COLORS["bg_panel"])
+    canopy_wind_outer.pack(fill="x")
+    app._canopy_wind_frame = tk.Frame(canopy_wind_outer, bg=COLORS["bg_panel"])
+    # Not packed initially — _on_canopy_toggle shows it when any canopy is on.
+
+    cw_pad = {"padx": 10, "pady": (0, 2)}
+    for side in ("left", "right"):
+        prefix = f"canopy_{side}"
+        label = "Left" if side == "left" else "Right"
+
+        # Per-side outer always visible within the canopy wind frame.
+        side_outer = tk.Frame(app._canopy_wind_frame, bg=COLORS["bg_panel"])
+        side_outer.pack(fill="x")
+        # Per-side inner is registered in _canopy_detail_frames so toggle
+        # shows/hides it alongside the geometry/section/Le fields.
+        side_inner = tk.Frame(side_outer, bg=COLORS["bg_panel"])
+        if hasattr(app, "_canopy_detail_frames"):
+            app._canopy_detail_frames[side].append(side_inner)
+
+        mode_var = getattr(app, f"{prefix}_wind_mode", tk.StringVar(value="auto"))
+        mode_row = tk.Frame(side_inner, bg=COLORS["bg_panel"])
+        mode_row.pack(fill="x", padx=10, pady=(2, 2))
+        tk.Label(mode_row, text=f"{label} canopy", font=FONT, fg=COLORS["fg"],
+                 bg=COLORS["bg_panel"], width=14, anchor="w").pack(side="left")
+        for val, txt in [("auto", "Auto §B.4"), ("manual", "Manual")]:
+            tk.Radiobutton(
+                mode_row, text=txt, variable=mode_var, value=val,
+                font=FONT, fg=COLORS["fg"], bg=COLORS["bg_panel"],
+                selectcolor=COLORS["bg_input"], activebackground=COLORS["bg_panel"],
+                command=lambda s=side: app._on_wind_mode_change(s),
+            ).pack(side="left", padx=(0, 8))
+
+        manual_frame = tk.Frame(side_inner, bg=COLORS["bg_panel"])
+        setattr(app, f"{prefix}_manual_frame", manual_frame)
+
+        cpn_up_w = LabeledEntry(manual_frame, "Cp,n upper", 0.0, "")
+        cpn_up_w.pack(fill="x", **cw_pad)
+        setattr(app, f"{prefix}_cpn_upper", cpn_up_w)
+
+        cpn_lo_w = LabeledEntry(manual_frame, "Cp,n lower", 0.0, "")
+        cpn_lo_w.pack(fill="x", **cw_pad)
+        setattr(app, f"{prefix}_cpn_lower", cpn_lo_w)
+
+        for w in (cpn_up_w, cpn_lo_w):
+            w.var.trace_add("write", lambda *_: app._on_frame_change())
 
 
 def on_wind_table_change(app):
