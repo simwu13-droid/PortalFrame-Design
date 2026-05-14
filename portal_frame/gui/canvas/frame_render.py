@@ -371,13 +371,373 @@ def update_frame(canvas, geom: dict, supports: tuple, loads: dict = None, diagra
             """
             sigma = chk.util_combined
             v = chk.util_shear
+            mv = chk.util_mv
+            if mv >= sigma and mv >= v:
+                return (mv, f"MV={mv:.2f}", chk.controlling_combo_mv)
+            if v > sigma:
+                return (v, f"V/φV={v:.2f}", chk.controlling_combo_v)
+            return (sigma, f"Σ={sigma:.2f}", chk.controlling_combo_n)
+DIAGRAM_COLORS = {
+    "M": "#e06c75",   # Red-pink for moment
+    "V": "#c678dd",   # Purple for shear
+    "N": "#e5c07b",   # Gold for axial
+    "δ": "#61afef",   # Blue for deflection
+}
+
+SECTION_COLORS = {
+    "base": "#7eb6ff",   # blue
+    "S1":   "#98c379",   # green
+    "S2":   "#e5c07b",   # amber
+    "fallback": "#ababab",
+}
+
+
+def _color_for_section(name: str, base_name: str) -> str:
+    """Map section name to colour per stiffener type.
+
+    Matches the colour scheme in gui/stiffener_editor.py so canvas
+    section colouring is visually consistent with the editor.
+    """
+    if name.endswith("S2"):
+        return SECTION_COLORS["S2"]
+    if name.endswith("S1"):
+        return SECTION_COLORS["S1"]
+    if name == base_name:
+        return SECTION_COLORS["base"]
+    return SECTION_COLORS["fallback"]
+
+
+# ---------------------------------------------------------------------------
+# fit_to_window
+# ---------------------------------------------------------------------------
+
+def _draw_stiffener_preview(canvas, geom, ns, roof_type, member_width):
+    """Draw stiffener sub-segment colours from the layout (no analysis needed).
+
+    Segments are always walked from the low-y end to the high-y end, matching
+    the analysis convention in geometry._apply_stiffener_segments().
+    For mirrored rafters: same segment order, start from eave on each side —
+    so seg[0] is always near the eave and seg[-1] near the apex on both sides.
+    """
+    col_info = geom.get("col_stiffener") or {}
+    raf_info = geom.get("raf_stiffener") or {}
+    col_layout = col_info.get("layout")
+    col_mirror = col_info.get("mirror", True)
+    raf_layout = raf_info.get("layout")
+    raf_mirror = raf_info.get("mirror", True)
+
+    if not col_layout and not raf_layout:
+        return
+
+    col_base = col_layout.base_section if col_layout else ""
+    raf_base = raf_layout.base_section if raf_layout else ""
+
+    joint_pts = []  # collect intermediate segment boundary screen points
+
+    def _draw_segs(p_start, p_end, layout, base_name):
+        if layout is None:
+            return
+        segs = list(layout.segments)
+        total = layout.total_length
+        if total <= 0:
+            return
+        cumulative = 0.0
+        for i, seg in enumerate(segs):
+            frac_s = cumulative / total
+            frac_e = (cumulative + seg.length_m) / total
+            sx = p_start[0] + frac_s * (p_end[0] - p_start[0])
+            sy = p_start[1] + frac_s * (p_end[1] - p_start[1])
+            ex = p_start[0] + frac_e * (p_end[0] - p_start[0])
+            ey = p_start[1] + frac_e * (p_end[1] - p_start[1])
+            color = _color_for_section(seg.section_name, base_name)
+            canvas.create_line(sx, sy, ex, ey, fill=color, width=member_width)
+            if i > 0:
+                joint_pts.append((sx, sy))
+            cumulative += seg.length_m
+
+    # For the right rafter, walk from ns[4] (right eave, low y) toward ns[3]
+    # (apex, high y) without reversing — matches analysis convention.
+    if roof_type == "mono":
+        _draw_segs(ns[1], ns[2], col_layout, col_base)
+        _draw_segs(ns[4], ns[3], col_layout if col_mirror else None, col_base)
+        _draw_segs(ns[2], ns[3], raf_layout, raf_base)
+    else:
+        _draw_segs(ns[1], ns[2], col_layout, col_base)
+        _draw_segs(ns[5], ns[4], col_layout if col_mirror else None, col_base)
+        _draw_segs(ns[2], ns[3], raf_layout, raf_base)
+        _draw_segs(ns[4], ns[3], raf_layout if raf_mirror else None, raf_base)
+
+    # Draw small dots at segment joints (like knee-node markers)
+    jr = 3
+    for jx, jy in joint_pts:
+        canvas.create_oval(jx - jr, jy - jr, jx + jr, jy + jr,
+                           fill=COLORS["frame_node"], outline="")
+
+
+def fit_to_window(canvas, geom, loads=None):
+    """Compute view_cx, view_cy, view_zoom to fit the frame in the canvas.
+
+    Replaces the old inline scale/ox/oy computation in update_frame().
+    Stores result in _view_cx/cy/zoom so that tx() uses it.
+    """
+    w = canvas.winfo_width()
+    h = canvas.winfo_height()
+    if w < 50 or h < 50:
+        return
+
+    span = geom.get("span", 12)
+    eave = geom.get("eave_height", 4.5)
+    pitch = geom.get("roof_pitch", 5)
+    pitch2 = geom.get("roof_pitch_2", pitch)
+    roof_type = geom.get("roof_type", "gable")
+
+    ridge = geom.get("ridge_height", None)
+    apex_x = geom.get("apex_x", None)
+
+    if roof_type == "mono":
+        if ridge is None:
+            ridge = eave + span * math.tan(math.radians(pitch))
+    else:
+        if apex_x is None:
+            p1 = math.tan(math.radians(pitch))
+            p2 = math.tan(math.radians(pitch2))
+            apex_x = span * p2 / (p1 + p2) if (p1 + p2) > 0 else span / 2.0
+        if ridge is None:
+            ridge = eave + apex_x * math.tan(math.radians(pitch))
+
+    has_loads = bool(loads and loads.get("members"))
+    pad_side = 100 if has_loads else 55
+    pad_top = 80
+    pad_bot = 55
+    total_h = ridge if ridge > 0 else 1.0
+
+    scale_x = (w - 2 * pad_side) / span if span > 0 else 1
+    scale_y = (h - pad_top - pad_bot) / total_h if total_h > 0 else 1
+    zoom = min(scale_x, scale_y)
+
+    # Match the old ox/oy-based transform:
+    # Old: screen_x = ox + x*zoom, screen_y = oy - y*zoom
+    #   where ox = pad_side + (w - 2*pad_side - span*zoom)/2
+    #         oy = h - pad_bot
+    # New: screen_x = w/2 + (x - view_cx)*zoom
+    #      screen_y = h/2 - (y - view_cy)*zoom
+    # Solving for view_cx/cy that produce identical output:
+    ox = pad_side + (w - 2 * pad_side - span * zoom) / 2
+    oy = h - pad_bot
+    canvas._view_cx = (w / 2.0 - ox) / zoom
+    canvas._view_cy = (oy - h / 2.0) / zoom
+
+    canvas._view_zoom = zoom
+    canvas._view_zoom_base = zoom
+    canvas._view_dirty = False
+
+
+# ---------------------------------------------------------------------------
+# update_frame
+# ---------------------------------------------------------------------------
+
+def update_frame(canvas, geom: dict, supports: tuple, loads: dict = None, diagram: dict = None):
+    """Main frame draw — clears canvas and redraws everything.
+
+    This is the free-function body extracted from FramePreview.update_frame().
+    The class keeps a thin delegate stub that calls this function.
+    """
+    # Detect geometry change -> mark view dirty for auto-refit
+    old_geom = canvas._geom
+    if old_geom is not None and geom is not None:
+        for key in ("span", "eave_height", "roof_pitch", "roof_pitch_2",
+                    "roof_type", "apex_x", "ridge_height", "crane_rail_height"):
+            if geom.get(key) != old_geom.get(key):
+                canvas._view_dirty = True
+                # Roof type change is major topology change -> reset scales
+                if key == "roof_type":
+                    canvas._diagram_scales = {k: 1.0 for k in canvas._diagram_scales}
+                break
+
+    canvas._geom = geom
+    canvas._supports = supports
+    canvas._loads = loads
+    canvas._diagram = diagram
+    # Explicit tooltip cleanup before the global delete("all") — makes
+    # intent clear and avoids surprising future readers who don't
+    # realise delete("all") also clears tagged canvas items.
+    canvas._hide_tooltip()
+    canvas.delete("all")
+    canvas._label_items = []
+    canvas._label_positions = {}
+    canvas._item_to_key = {}
+    canvas._label_partners = {}
+
+    w = canvas.winfo_width()
+    h = canvas.winfo_height()
+    if w < 50 or h < 50:
+        return
+
+    span = geom.get("span", 12)
+    eave = geom.get("eave_height", 4.5)
+    pitch = geom.get("roof_pitch", 5)
+    pitch2 = geom.get("roof_pitch_2", pitch)
+    roof_type = geom.get("roof_type", "gable")
+
+    ridge = geom.get("ridge_height", None)
+    apex_x = geom.get("apex_x", None)
+
+    if roof_type == "mono":
+        if ridge is None:
+            ridge = eave + span * math.tan(math.radians(pitch))
+        nodes = {
+            1: (0, 0),
+            2: (0, eave),
+            3: (span, ridge),
+            4: (span, 0),
+        }
+    else:
+        if apex_x is None:
+            p1 = math.tan(math.radians(pitch))
+            p2 = math.tan(math.radians(pitch2))
+            apex_x = span * p2 / (p1 + p2) if (p1 + p2) > 0 else span / 2.0
+        if ridge is None:
+            ridge = eave + apex_x * math.tan(math.radians(pitch))
+        nodes = {
+            1: (0, 0),
+            2: (0, eave),
+            3: (apex_x, ridge),
+            4: (span, eave),
+            5: (span, 0),
+        }
+
+    # Draw grid
+    for i in range(0, w, 30):
+        canvas.create_line(i, 0, i, h, fill=COLORS["canvas_grid"], dash=(1, 4))
+    for i in range(0, h, 30):
+        canvas.create_line(0, i, w, i, fill=COLORS["canvas_grid"], dash=(1, 4))
+
+    # Refit view if dirty (first draw, geometry change, normalize)
+    if canvas._view_dirty:
+        fit_to_window(canvas, geom, loads)
+
+    # Ground line — use tx(0,0) and tx(span,0) for endpoints
+    gx1, ground_sy = canvas.tx(0, 0)  # ground_sy = screen Y of world Y=0
+    gx2 = canvas.tx(span, 0)[0]
+    gx1 -= 20
+    gx2 += 20
+    canvas.create_line(gx1, ground_sy, gx2, ground_sy, fill=COLORS["fg_dim"], width=1, dash=(4, 2))
+
+    # Transform nodes
+    ns = {k: canvas.tx(*v) for k, v in nodes.items()}
+
+    # Merge any extra topology nodes supplied by the diagram payload
+    # (e.g. crane bracket nodes with IDs outside the hardcoded 1-5 range).
+    # Without this, draw_force_diagram skips members whose endpoints
+    # aren't in ns — making column sub-members invisible on crane frames.
+    if diagram and "topology_nodes" in diagram:
+        for nid, (wx, wy) in diagram["topology_nodes"].items():
+            if nid not in ns:
+                ns[nid] = canvas.tx(wx, wy)
+
+    # Section assignments — read from diagram payload if available.
+    # member_section_names maps mid→section_name for dynamic colouring.
+    sec_assignments = {}
+    member_section_names = {}
+    base_col_name = ""
+    base_raf_name = ""
+    if diagram and "section_assignments" in diagram:
+        sec_assignments = diagram["section_assignments"] or {}
+        member_section_names = diagram.get("member_section_names") or {}
+        if sec_assignments:
+            base_col_name = sec_assignments.get(1, "")
+            base_raf_name = sec_assignments.get(2, "")
+
+    # Members — when δ diagram is active, draw the undeformed frame as
+    # thin dimmed outline so small column deflections (only a few pixels
+    # wide) aren't hidden behind a thick structural member line.
+    is_deflection = bool(diagram and diagram.get("type") == "δ")
+    col_color = COLORS["frame_col_dim"] if is_deflection else COLORS["frame_col"]
+    raf_color = COLORS["frame_raf_dim"] if is_deflection else COLORS["frame_raf"]
+    member_width = 1 if is_deflection else 3
+
+    # Overlay state — single-slot, mutually exclusive.
+    uls_on = canvas._overlay_mode == "uls" and bool(canvas._dc_groups)
+    sls_on = canvas._overlay_mode == "sls" and bool(canvas._sls_checks)
+
+    sls_color = None
+    if sls_on:
+        worst_util, worst_status = canvas._sls_worst_util()
+        sls_color = canvas._dc_color_for(worst_status, worst_util)
+
+    def _line(pt_a, pt_b, base_color, role, dc_key, mid=None):
+        if uls_on and dc_key in canvas._dc_groups and canvas._dc_groups[dc_key] is not None:
+            chk = canvas._dc_groups[dc_key]
+            # Use the worst of (combined, shear) for colouring so the
+            # member turns red if either check fails.
+            worst_util = max(chk.util_combined, chk.util_shear)
+            color = canvas._dc_color_for(chk.status, worst_util)
+            width = 4
+        elif sls_on and role == "raf":
+            color = sls_color
+            width = 4
+        else:
+            # Apply section-based colouring when stiffener layout is active.
+            sec_name = member_section_names.get(mid, "") if mid is not None else ""
+            if sec_name:
+                base_name = base_col_name if role == "col" else base_raf_name
+                color = _color_for_section(sec_name, base_name)
+            else:
+                color = base_color
+            width = member_width
+        tags = ("member", f"member_{mid}") if mid is not None else ()
+        canvas.create_line(*pt_a, *pt_b, fill=color, width=width, tags=tags)
+
+    if roof_type == "mono":
+        # Mono topology: 1=left col, 2=rafter, 3=right col
+        _line(ns[1], ns[2], col_color, "col", "col_L", mid=1)
+        _line(ns[2], ns[3], raf_color, "raf", "raf_L", mid=2)
+        _line(ns[3], ns[4], col_color, "col", "col_R", mid=3)
+    else:
+        # Gable topology: 1=left col, 2=left rafter, 3=right rafter, 4=right col
+        _line(ns[1], ns[2], col_color, "col", "col_L", mid=1)
+        _line(ns[5], ns[4], col_color, "col", "col_R", mid=4)
+        _line(ns[2], ns[3], raf_color, "raf", "raf_L", mid=2)
+        _line(ns[3], ns[4], raf_color, "raf", "raf_R", mid=3)
+
+    # When stiffeners are active, redraw sub-members on top using per-member
+    # section colours. With analysis results the topology members are used;
+    # without analysis results the stiffener layout is used directly.
+    if member_section_names and diagram:
+        members_map = diagram.get("members", {})
+        topo_nodes_w = diagram.get("topology_nodes", {})
+        for mid, (n_start, n_end) in members_map.items():
+            if n_start not in ns or n_end not in ns:
+                continue
+            # Determine role by x-position (same x = column)
+            wx1, wy1 = topo_nodes_w.get(n_start, (0, 0))
+            wx2, wy2 = topo_nodes_w.get(n_end, (0, 0))
+            role = "col" if abs(wx1 - wx2) < 1e-6 else "raf"
+            base_color_dyn = col_color if role == "col" else raf_color
+            _line(ns[n_start], ns[n_end], base_color_dyn, role, "", mid=mid)
+    elif not uls_on and not sls_on and not is_deflection:
+        _draw_stiffener_preview(canvas, geom, ns, roof_type, member_width)
+
+    # ULS midpoint utilisation labels — two lines: util ratio on top,
+    # dominant combo name on the bottom so the user can see which
+    # load case is driving the critical capacity check. Each label
+    # is draggable (text + background rect move together).
+    if uls_on:
+        def _dominant(chk) -> tuple[float, str, str]:
+            """Return (max_util, display_util_label, combo_name).
+
+            Picks the governing check — whichever of:
+            - combined bending+axial (the usual driver),
+            - pure shear (rare but possible for deep beams)
+            has the highest utilisation. Label shows that value and its
+            controlling combo.
+            """
+            sigma = chk.util_combined
+            v = chk.util_shear
             if v > sigma:
                 return (v, f"V/\u03c6V={v:.2f}", chk.controlling_combo_v)
             # Combined governs — pick the sub-combo for display
-            if chk.util_bending >= chk.util_axial:
-                combo = chk.controlling_combo_m or chk.controlling_combo_n
-            else:
-                combo = chk.controlling_combo_n or chk.controlling_combo_m
+            combo = chk.controlling_combo_n
             return (sigma, f"\u03a3={sigma:.2f}", combo)
 
         def _dc_label(pt_a, pt_b, dc_key):

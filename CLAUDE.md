@@ -78,7 +78,7 @@ portal_frame/
     wind_generator.py  _auto_generate_wind_cases, _synthesize_wind_cases
     persistence.py     _collect_config, _apply_config, recent files, auto-restore
     analysis_runner.py _generate, _analyse, _run_design_checks, _bucket_*; export_reactions(app)
-    diagram_controller.py _update_preview, _draw_preview, _build_diagram_data; synthesise_envelope_reactions(); "Reactions" → scale key "R"
+    diagram_controller.py _update_preview, _draw_preview, _build_diagram_data; synthesise_envelope_reactions(); synthesise_envelope_reactions_minmax(); "Reactions" → scale key "R"
     tabs/
       frame_tab.py     build_frame_tab + geometry/section handlers
       wind_tab.py      build_wind_tab + wind-case select
@@ -89,10 +89,10 @@ portal_frame/
       interaction.py   pan, wheel zoom, zoom-extents, key press/release, tooltip; SCALE_KEYMAP includes "r"→"R"
       labels.py        make_draggable, drag_*, create_label, resolve_overlaps
       hud.py           draw_hud, draw_axis_indicator
-      frame_render.py  update_frame, fit_to_window; defines DIAGRAM_COLORS, DIAGRAM_UNITS; tags member lines with "member_{mid}"
+      frame_render.py  update_frame, fit_to_window; defines DIAGRAM_COLORS, DIAGRAM_UNITS; tags member lines with "member_{mid}"; ULS/SLS overlay via _line() closure; draggable ULS util labels + SLS badges
       diagrams.py      draw_force_diagram, _draw_deflection_diagram; imports DIAGRAM_COLORS from frame_render
       loads.py         draw_loads, _draw_udl_segment (UDL arrows + point load arrows)
-      reactions.py     draw_reactions(canvas, payload) — FX/FY/MZ arrows at base support nodes; REACTION_COLOR "#98c379"
+      reactions.py     draw_reactions(canvas, payload) — single case or envelope (reactions_max/reactions_min); REACTION_COLOR "#98c379" (max), REACTION_COLOR_MIN "#e5c07b" (min)
   cli.py           CLI entry point
   run_gui.py       GUI entry point
 tests/             244 unit tests (standards, models, output, crane, PyNite solver, CFS checks incl. shear, serviceability, station_interp, reactions_csv, envelope_reactions)
@@ -234,14 +234,18 @@ SpaceGass library names differ from span table names. Static mapping in `LIBRARY
 The 63020 family uses convention: N = nested base, S1/S2 = stiffener variant. Sections without entries (100x1, 27075, etc.) return `None` -> `NO_DATA` status.
 
 ### Key Formulas
+Three interaction checks per member, each evaluated across every ULS combo (paired N*/M*/V* from the same combo):
 ```
-Tension:    phi_Nt = 0.85 * kt * An * fu  (kt=1, An=Ag, fu=550 MPa for G550)
-Axial util: max(|N*c|/phi_Nc, N*t/phi_Nt)
-Bending:    M*/phi_Mbx
-Shear:      V*/phi_Vy
-Combined:   util_axial + util_bending <= 1.0  (simple linear interaction)
+Tension:         phi_Nt = 0.85 * kt * An * fu  (kt=1, An=Ag, fu=550 MPa for G550)
+Axial util:      max(|N*c|/phi_Nc, N*t/phi_Nt)
+Cl 3.5.1 (N+M):  util_combined = N*/phi_N + M*/phi_Mbx  <= 1.0
+Cl 3.3.5 (M+V):  util_mv = (M*/phi_Ms)^2 + (V*/phi_Vy)^2  <= 1.0
+                 phi_Ms approximated as phi_Mbx at PHI_MS_LENGTH=1.0 m (section capacity)
+Shear alone:     util_shear = V*/phi_Vy  <= 1.0
 ```
-PASS if (combined <= 1.0) AND (shear <= 1.0). Shear is checked independently from combined — a member failing shear alone still triggers FAIL. Moment amplification (Cl 3.5.1 alpha_n) and combined moment+shear interaction (Cl 3.3.5) intentionally omitted — the current conservative separate checks are adequate for typical NZ portal frames.
+PASS if (Cl 3.5.1 <= 1.0) AND (Cl 3.3.5 <= 1.0) AND (shear <= 1.0). All three checks are independent.
+`MemberDesignCheck` fields: `util_combined` (Cl 3.5.1), `util_mv` (Cl 3.3.5), `util_shear`, `phi_Ms`, `controlling_combo_n`, `controlling_combo_v`, `controlling_combo_mv`.
+Moment amplification factor αn (Cl 3.5.1) intentionally omitted — conservative approach adequate for typical NZ portal frames.
 
 ### Canvas Overlay
 HUD `[ULS]` button toggles per-member colour overlay (green <= 0.85, amber <= 1.0, red > 1.0, grey = NO_DATA). Member stroke colour reflects `max(util_combined, util_shear)` so shear-dominated failures show red. Each member gets a draggable boxed label showing `util\nULS-X` where the displayed util is whichever dominates (`Σ=...` when combined leads, `V/φV=...` when shear leads), and ULS-X is the corresponding controlling combo. Mutually exclusive with SLS overlay.
