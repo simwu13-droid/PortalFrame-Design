@@ -6,6 +6,7 @@ within the project's 500–800 line target.
 """
 
 import math
+from collections import defaultdict
 
 from portal_frame.gui.theme import COLORS, FONT_SMALL
 from portal_frame.gui.canvas.labels import _envelope_label_parts
@@ -495,7 +496,6 @@ def update_frame(canvas, geom: dict, supports: tuple, loads: dict = None, diagra
         canopy_tip_checks = [c for c in canvas._sls_checks if c.metric == "canopy_tip_dy"]
         if _topo_sls is not None and canopy_tip_checks:
             # Group checks by side so each badge shows all categories.
-            from collections import defaultdict
             _side_checks = defaultdict(list)
             for _chk in canopy_tip_checks:
                 _side_checks[_chk.side].append(_chk)
