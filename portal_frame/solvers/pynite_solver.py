@@ -451,6 +451,20 @@ class PyNiteSolver(AnalysisSolver):
                     model.add_member_dist_load(
                         f"M{mid}", "Fy", w, w, case=case_name)
 
+        # Canopy distributed loads (net pressure, normal to canopy surface).
+        # Sign convention mirrors rafter loads: positive pressure_kpa = downward
+        # load; local-y for a horizontal member points upward, so downward load
+        # requires negative Fy (same as rafter: w = -pressure * bay).
+        for cload in wc.canopy_loads:
+            if not topo.has_canopy(cload.side):
+                continue
+            if cload.pressure_kpa == 0.0:
+                continue
+            canopy_mid = topo.canopy_member_ids[cload.side]
+            w_kNm = -cload.pressure_kpa * bay
+            model.add_member_dist_load(
+                f"M{canopy_mid}", "Fy", w_kNm, w_kNm, case=case_name)
+
     def _apply_zone_loads_to_sub_members(self, model, case_name, sub_ids, zones, bay):
         """Apply crosswind zone loads across multiple sub-member IDs.
 
