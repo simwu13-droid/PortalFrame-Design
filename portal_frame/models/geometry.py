@@ -201,6 +201,7 @@ class PortalFrameGeometry:
         topo.section_assignments = {1: "<column>", 2: "<rafter>"}
         topo = self._apply_stiffener_segments(topo)
         topo = self._insert_crane_brackets(topo)
+        topo = self._attach_canopies(topo)
         return topo
 
     def to_topology_with_sections(self, column_section_name: str,
@@ -220,7 +221,45 @@ class PortalFrameGeometry:
         }
         topo = self._apply_stiffener_segments(topo)
         topo = self._insert_crane_brackets(topo)
+        topo = self._attach_canopies(topo)
         return topo
+
+    def _split_vertical_member_at_y(
+        self,
+        topo: FrameTopology,
+        member: Member,
+        y: float,
+        next_node_id: int,
+        next_member_id: int,
+    ) -> tuple[int, int, int]:
+        """Split one vertical member at height y.
+
+        Returns (attach_node_id, updated_next_node_id, updated_next_member_id).
+        Removes the original member and inserts two sub-members.
+        """
+        n_s = topo.nodes[member.node_start]
+        parent_sid = member.section_id
+        parent_role = member.role
+
+        attach_node = Node(next_node_id, n_s.x, y)
+        topo.nodes[next_node_id] = attach_node
+        attach_nid = next_node_id
+        next_node_id += 1
+
+        if topo.nodes[member.node_start].y < topo.nodes[member.node_end].y:
+            bot_id, top_id = member.node_start, member.node_end
+        else:
+            bot_id, top_id = member.node_end, member.node_start
+
+        del topo.members[member.id]
+        topo.members[next_member_id] = Member(
+            next_member_id, bot_id, attach_nid, parent_sid, role=parent_role)
+        next_member_id += 1
+        topo.members[next_member_id] = Member(
+            next_member_id, attach_nid, top_id, parent_sid, role=parent_role)
+        next_member_id += 1
+
+        return attach_nid, next_node_id, next_member_id
 
     def _insert_crane_brackets(self, topo: FrameTopology) -> FrameTopology:
         """Insert crane bracket nodes into columns, splitting each column at the bracket height.
@@ -271,12 +310,101 @@ class PortalFrameGeometry:
             # sub-member (section_id >= 3), that section assignment must
             # propagate to BOTH new sub-members, not be replaced by 1.
             topo.members[next_member_id] = Member(
-                next_member_id, bot_id, next_node_id, parent_sid)
+                next_member_id, bot_id, next_node_id, parent_sid, role="column")
             next_member_id += 1
             topo.members[next_member_id] = Member(
-                next_member_id, next_node_id, top_id, parent_sid)
+                next_member_id, next_node_id, top_id, parent_sid, role="column")
             next_member_id += 1
             next_node_id += 1
+
+        return topo
+
+    def _attach_canopies(self, topo: FrameTopology) -> FrameTopology:
+        """Attach left and/or right cantilever canopy arms to the topology.
+
+        For each enabled canopy:
+          - If attach_height == eave_height: reuses existing eave node (no split).
+          - If attach_height < eave_height: splits the column member at that height.
+          - Creates a tip node and a canopy member with role="canopy".
+          - Populates topo.canopy_member_ids and topo.canopy_tip_node_ids.
+        """
+        sides = []
+        if self.canopy_left.enabled:
+            sides.append(("left", self.canopy_left, 0.0))
+        if self.canopy_right.enabled:
+            sides.append(("right", self.canopy_right, self.span))
+
+        if not sides:
+            return topo
+
+        next_node_id = max(topo.nodes) + 1
+        next_member_id = max(topo.members) + 1
+        # section_assignments may be None for legacy to_topology() callers
+        if topo.section_assignments is None:
+            topo.section_assignments = {}
+        next_sid = (max(topo.section_assignments) + 1
+                    if topo.section_assignments else 3)
+
+        for side, cfg, x_col in sides:
+            h = cfg.attach_height
+
+            # Find or create the attach node
+            attach_nid = None
+            if abs(h - self.eave_height) < 1e-6:
+                # Reuse existing eave node (same x and y)
+                for nid, n in topo.nodes.items():
+                    if abs(n.x - x_col) < 1e-6 and abs(n.y - h) < 1e-6:
+                        attach_nid = nid
+                        break
+            else:
+                # Find the column member spanning h and split it
+                for m in list(topo.members.values()):
+                    ns = topo.nodes[m.node_start]
+                    ne = topo.nodes[m.node_end]
+                    if abs(ns.x - x_col) >= 1e-3 or abs(ne.x - x_col) >= 1e-3:
+                        continue  # wrong x
+                    if abs(ns.x - ne.x) >= 1e-6:
+                        continue  # not vertical
+                    y_lo = min(ns.y, ne.y)
+                    y_hi = max(ns.y, ne.y)
+                    if y_lo < h < y_hi:
+                        attach_nid, next_node_id, next_member_id = (
+                            self._split_vertical_member_at_y(
+                                topo, m, h, next_node_id, next_member_id))
+                        break
+
+            if attach_nid is None:
+                continue  # shouldn't happen with validated geometry
+
+            # Tip node: project outward from building
+            tip_x = (x_col - cfg.projection if side == "left"
+                     else x_col + cfg.projection)
+            tip_y = cfg.tip_height
+            tip_node = Node(next_node_id, tip_x, tip_y)
+            topo.nodes[next_node_id] = tip_node
+            tip_nid = next_node_id
+            next_node_id += 1
+
+            # Canopy section assignment
+            if cfg.section_name and cfg.section_name not in topo.section_assignments.values():
+                topo.section_assignments[next_sid] = cfg.section_name
+                canopy_sid = next_sid
+                next_sid += 1
+            elif cfg.section_name:
+                canopy_sid = next(
+                    k for k, v in topo.section_assignments.items()
+                    if v == cfg.section_name)
+            else:
+                canopy_sid = 2  # fallback to rafter section_id
+
+            # Canopy member: attach → tip
+            canopy_mid = next_member_id
+            topo.members[canopy_mid] = Member(
+                canopy_mid, attach_nid, tip_nid, canopy_sid, role="canopy")
+            next_member_id += 1
+
+            topo.canopy_member_ids[side] = canopy_mid
+            topo.canopy_tip_node_ids[side] = tip_nid
 
         return topo
 
@@ -381,7 +509,7 @@ class PortalFrameGeometry:
                     next_node_id += 1
                 sid = section_id_for(seg.section_name)
                 topo.members[next_member_id] = Member(
-                    next_member_id, prev_id, end_id, sid,
+                    next_member_id, prev_id, end_id, sid, role=m.role,
                 )
                 next_member_id += 1
                 prev_id = end_id
@@ -442,10 +570,10 @@ class PortalFrameGeometry:
             5: Node(5, self.span, 0.0),
         }
         members = {
-            1: Member(1, 1, 2, 1),  # Left column
-            2: Member(2, 2, 3, 2),  # Left rafter
-            3: Member(3, 3, 4, 2),  # Right rafter
-            4: Member(4, 4, 5, 1),  # Right column
+            1: Member(1, 1, 2, 1, role="column"),  # Left column
+            2: Member(2, 2, 3, 2, role="rafter"),  # Left rafter
+            3: Member(3, 3, 4, 2, role="rafter"),  # Right rafter
+            4: Member(4, 4, 5, 1, role="column"),  # Right column
         }
         return FrameTopology(nodes=nodes, members=members)
 
@@ -465,8 +593,8 @@ class PortalFrameGeometry:
             4: Node(4, self.span, 0.0),
         }
         members = {
-            1: Member(1, 1, 2, 1),  # Left column
-            2: Member(2, 2, 3, 2),  # Rafter (full span)
-            3: Member(3, 3, 4, 1),  # Right column
+            1: Member(1, 1, 2, 1, role="column"),  # Left column
+            2: Member(2, 2, 3, 2, role="rafter"),  # Rafter (full span)
+            3: Member(3, 3, 4, 1, role="column"),  # Right column
         }
         return FrameTopology(nodes=nodes, members=members)
