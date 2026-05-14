@@ -430,4 +430,11 @@ def synthesize_wind_cases(app):
             left_rafter=roof_p, right_rafter=roof_p,
         ))
 
+    # Populate canopy loads on each wind case using §B.4 lookup
+    if _canopy_left is not None or _canopy_right is not None:
+        from portal_frame.standards.wind_canopy import _compute_canopy_loads
+        for wc in cases:
+            wc.canopy_loads = _compute_canopy_loads(
+                wc.name, _canopy_left, _canopy_right, geom.eave_height, qu)
+
     return cases
