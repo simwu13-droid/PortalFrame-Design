@@ -193,11 +193,11 @@ def check_all_members(
         section = section_lookup.get(sec_name, column_section)
 
         if member.role == "canopy":
-            _canopy_side = next(
+            canopy_side = next(
                 (s for s, cmid in topology.canopy_member_ids.items() if cmid == mid),
                 None)
-            if canopy_Le and _canopy_side and _canopy_side in canopy_Le:
-                L_eff = canopy_Le[_canopy_side]
+            if canopy_Le and canopy_side and canopy_side in canopy_Le:
+                L_eff = canopy_Le[canopy_side]
             else:
                 L_eff = _member_length(topology, member)
             role = "raf"  # use rafter-style interaction checks for canopy

@@ -291,11 +291,12 @@ def run_design_checks(app):
     # Build canopy effective lengths from GUI config
     topo = app._analysis_topology
     canopy_Le: dict = {}
-    for _side in ("left", "right"):
-        if topo.has_canopy(_side):
-            _cfg = app._get_canopy_config(_side)
-            if _cfg is not None:
-                canopy_Le[_side] = _cfg.le_factor * 2.0 * _cfg.projection
+    for side in ("left", "right"):
+        if topo.has_canopy(side):
+            cfg = app._get_canopy_config(side)
+            if cfg is not None:
+                # le_factor × 2L = cantilever effective length per AS/NZS 4600
+                canopy_Le[side] = cfg.le_factor * 2.0 * cfg.projection
 
     out.design_checks = check_all_members(
         topology=topo,
