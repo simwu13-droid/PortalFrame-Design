@@ -8,6 +8,7 @@ from portal_frame.models.supports import SupportCondition
 from portal_frame.solvers.base import AnalysisRequest
 from portal_frame.solvers.spacegass import SpaceGassSolver
 from portal_frame.gui.theme import COLORS
+from portal_frame.standards.serviceability import check_canopy_tip_deflection
 
 
 def build_analysis_request(app):
@@ -326,7 +327,6 @@ def run_design_checks(app):
         limit_ratio_eq_uls=int(round(app.drift_limit_eq_uls.get())),
         k_dm=float(app.drift_kdm.get()),
     )
-    from portal_frame.standards.serviceability import check_canopy_tip_deflection
 
     canopy_tip_checks = []
     topo = app._analysis_topology
