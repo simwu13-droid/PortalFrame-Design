@@ -298,3 +298,80 @@ def check_eave_drift(
                 combo_name=worst_name,
             ))
     return checks
+
+
+def check_canopy_tip_deflection(
+    combo_results: dict,
+    combo_descriptions: dict,
+    topology: FrameTopology,
+    side: str,
+    ratio: int,
+    is_eq: bool,
+) -> SLSCheck:
+    """SLS check: canopy tip vertical deflection vs projection / ratio.
+
+    Parameters
+    ----------
+    combo_results:
+        Dict of combo name -> CaseResult (all SLS and ULS combos).
+    combo_descriptions:
+        Dict of combo name -> human-readable description string.
+    topology:
+        The FrameTopology for this analysis (must have canopy on ``side``).
+    side:
+        ``"left"`` or ``"right"``.
+    ratio:
+        The X in P/X (e.g. 120 for P/120).
+    is_eq:
+        True to scan earthquake SLS combos (E+/E- in description),
+        False to scan wind/gravity SLS combos.
+
+    Returns a single SLSCheck with metric ``"canopy_tip_dy"``.
+    """
+    tip_nid = topology.canopy_tip_node_ids[side]
+    canopy_mid = topology.canopy_member_ids[side]
+
+    # Horizontal projection: distance from attach node to tip node
+    tip_node = topology.nodes[tip_nid]
+    mem = topology.members[canopy_mid]
+    other_nid = mem.node_start if mem.node_end == tip_nid else mem.node_end
+    attach_node = topology.nodes[other_nid]
+    projection_m = abs(tip_node.x - attach_node.x)
+
+    worst_dy = 0.0
+    controlling = ""
+    for cname, cr in combo_results.items():
+        if not cname.startswith("SLS"):
+            continue
+        desc = combo_descriptions.get(cname, "")
+        combo_is_eq = "E+" in desc or "E-" in desc
+        if combo_is_eq != is_eq:
+            continue
+        if tip_nid not in cr.deflections:
+            continue
+        dy = cr.deflections[tip_nid].dy
+        if abs(dy) > abs(worst_dy):
+            worst_dy = dy
+            controlling = cname
+
+    ref_length_mm = projection_m * 1000.0
+    limit_mm = ref_length_mm / ratio if ratio > 0 else 0.0
+    actual_ratio_val = _actual_ratio(ref_length_mm, worst_dy)
+    util = abs(worst_dy) / limit_mm if limit_mm > 0 else 0.0
+    status = "PASS" if util <= 1.0 else "FAIL"
+    category = "eq" if is_eq else "wind"
+
+    return SLSCheck(
+        metric="canopy_tip_dy",
+        category=category,
+        deflection_mm=worst_dy,
+        limit_mm=limit_mm,
+        ratio=ratio,
+        actual_ratio=actual_ratio_val,
+        util=util,
+        status=status,
+        controlling_combo=controlling,
+        reference_length_m=projection_m,
+        reference_symbol="P",
+        side=side,
+    )

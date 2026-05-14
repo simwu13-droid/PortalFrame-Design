@@ -326,7 +326,27 @@ def run_design_checks(app):
         limit_ratio_eq_uls=int(round(app.drift_limit_eq_uls.get())),
         k_dm=float(app.drift_kdm.get()),
     )
-    out.sls_checks = apex_checks + drift_checks
+    from portal_frame.standards.serviceability import check_canopy_tip_deflection
+
+    canopy_tip_checks = []
+    topo = app._analysis_topology
+    for side in ("left", "right"):
+        if topo.has_canopy(side):
+            for is_eq in (False, True):
+                if hasattr(app, "canopy_tip_ratio_wind"):
+                    _ratio = (int(round(float(app.canopy_tip_ratio_eq.get()))) if is_eq
+                              else int(round(float(app.canopy_tip_ratio_wind.get()))))
+                else:
+                    _ratio = 240 if is_eq else 120
+                canopy_tip_checks.append(check_canopy_tip_deflection(
+                    combo_results=out.combo_results,
+                    combo_descriptions=out.combo_descriptions,
+                    topology=topo,
+                    side=side,
+                    ratio=_ratio,
+                    is_eq=is_eq,
+                ))
+    out.sls_checks = apex_checks + drift_checks + canopy_tip_checks
 
 
 def invalidate_analysis(app):
