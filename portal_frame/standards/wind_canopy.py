@@ -58,31 +58,7 @@ def attached_canopy_cpn(
     canopy_pitch_deg: float,
     case_type: str,  # "normal" (W1-W4, theta=0) | "parallel" (W5-W8, theta=90/270)
 ) -> tuple[float, float, bool]:
-    """NZS 1170.2:2021 §B.4 net Cp,n for an open attached canopy.
-
-    Parameters
-    ----------
-    hc : float
-        Canopy attachment height above ground (m).
-    h : float
-        Building eave height (m).
-    wc : float
-        Canopy horizontal projection / width (m).
-    canopy_pitch_deg : float
-        Canopy slope in degrees. Must be <= 10 for §B.4 to apply.
-    case_type : str
-        "normal" for wind normal to wall (W1-W4, theta=0 deg);
-        "parallel" for wind parallel to wall (W5-W8, theta=90/270 deg).
-
-    Returns
-    -------
-    (Cp,n_pos, Cp,n_neg, in_range)
-    Cp,n_pos > 0 = downward net pressure.
-    Cp,n_neg < 0 = uplift net pressure.
-    in_range = False when outside §B.4 coverage or parallel-wind fallback used.
-
-    Both values must be considered as separate design cases per NZS 1170.2.
-    """
+    """Return (Cp,n_pos, Cp,n_neg, in_range) per NZS 1170.2:2021 §B.4 Table B.9."""
     hch = hc / h if h > 0 else 0.0
 
     # Out-of-range checks
@@ -162,12 +138,7 @@ def _compute_canopy_loads(
                 canopy_pitch_deg=cfg.pitch_deg,
                 case_type=case_type,
             )
-            if not in_range:
-                # Out of range: fall back to manual override values if set
-                cpn = (cfg.manual_cpn_lower if use_sign == "neg"
-                       else cfg.manual_cpn_upper)
-            else:
-                cpn = cpn_neg if use_sign == "neg" else cpn_pos
+            cpn = cpn_neg if use_sign == "neg" else cpn_pos
 
         pressure_kpa = float(cpn * qu)  # signed: negative = uplift
         loads.append(CanopyWindLoad(side=side, pressure_kpa=pressure_kpa,

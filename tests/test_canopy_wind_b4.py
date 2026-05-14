@@ -104,6 +104,28 @@ def test_wind_case_canopy_loads_populated():
         assert len(left_loads) == 1
 
 
+def test_parallel_wind_loads_nonzero_for_auto_mode():
+    """Regression: W5-W8 parallel loads must not be zero in auto mode (bug fix)."""
+    from portal_frame.models.geometry import CanopyConfig
+    from portal_frame.standards.wind_nzs1170_2 import (
+        generate_standard_wind_cases, WindCpInputs,
+    )
+    canopy = CanopyConfig(enabled=True, attach_height=4.5, projection=2.4,
+                          pitch_deg=5.0, section_name="63020N")
+    cp = WindCpInputs(qu=1.2, kc_e=0.9, kc_i=1.0, cpi_uplift=0.2, cpi_downward=-0.3)
+    cases = generate_standard_wind_cases(
+        span=12.0, eave_height=4.5, roof_pitch=5.0,
+        building_depth=24.0, cp=cp, canopy_left=canopy,
+    )
+    parallel_cases = [c for c in cases if c.name in ("W5", "W6", "W7", "W8")]
+    assert len(parallel_cases) == 4
+    for wc in parallel_cases:
+        left_loads = [cl for cl in wc.canopy_loads if cl.side == "left"]
+        assert len(left_loads) == 1
+        assert left_loads[0].pressure_kpa != 0.0, \
+            f"{wc.name} parallel canopy load is zero — fallback not applied"
+
+
 def test_wind_case_no_canopy_loads_when_disabled():
     from portal_frame.standards.wind_nzs1170_2 import (
         generate_standard_wind_cases, WindCpInputs,
