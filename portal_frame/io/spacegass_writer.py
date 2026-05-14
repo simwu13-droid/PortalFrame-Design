@@ -29,6 +29,7 @@ class SpaceGassWriter:
         eave_height: float,
         roof_pitch: float,
         bay_spacing: float,
+        geometry=None,
     ):
         self.topology = topology
         self.col_sec = column_section
@@ -39,6 +40,7 @@ class SpaceGassWriter:
         self.eave_height = eave_height
         self.roof_pitch = roof_pitch
         self.bay_spacing = bay_spacing
+        self._geometry = geometry  # Store geometry for canopy header
         self.ridge_height = (
             eave_height + (span / 2.0) * math.tan(math.radians(roof_pitch))
         )
@@ -150,6 +152,29 @@ class SpaceGassWriter:
         if self.topology.section_assignments and len(self.topology.section_assignments) > 2:
             unique = sorted(set(self.topology.section_assignments.values()))
             lines.append(f'! Stiffener layout: sections = {", ".join(unique)}')
+
+        # Canopy header comments
+        geom = self._geometry
+        if geom is not None:
+            cl = getattr(geom, "canopy_left", None)
+            if cl and cl.enabled:
+                lines.append(
+                    f"* Canopy left:  attach={cl.attach_height:.2f}m  "
+                    f"proj={cl.projection:.2f}m  pitch={cl.pitch_deg:.1f}deg  "
+                    f"section={cl.section_name}"
+                )
+            else:
+                lines.append("* Canopy left:  (disabled)")
+            cr = getattr(geom, "canopy_right", None)
+            if cr and cr.enabled:
+                lines.append(
+                    f"* Canopy right: attach={cr.attach_height:.2f}m  "
+                    f"proj={cr.projection:.2f}m  pitch={cr.pitch_deg:.1f}deg  "
+                    f"section={cr.section_name}"
+                )
+            else:
+                lines.append("* Canopy right: (disabled)")
+
         lines.append("")
         lines.append(
             "UNITS LENGTH:m, SECTION:mm, STRENGTH:MPa, DENSITY:kg/m^3, "
