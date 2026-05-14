@@ -112,6 +112,33 @@ def collect_config(app) -> dict:
             })
         except ValueError:
             pass
+
+    # Canopy
+    for side in ("left", "right"):
+        prefix = f"canopy_{side}"
+        ev = getattr(app, f"{prefix}_enabled", None)
+        if ev is None:
+            continue
+        try:
+            cfg[f"canopy_{side}"] = {
+                "enabled": bool(ev.get()),
+                "attach_height": float(getattr(app, f"{prefix}_attach").get()),
+                "projection":    float(getattr(app, f"{prefix}_proj").get()),
+                "pitch_deg":     float(getattr(app, f"{prefix}_pitch").get()),
+                "section_name":  getattr(app, f"{prefix}_section").get(),
+                "le_factor":     float(getattr(app, f"{prefix}_le_factor").get()),
+                "wind_mode":     getattr(app, f"{prefix}_wind_mode").get(),
+                "manual_cpn_upper": float(getattr(app, f"{prefix}_cpn_upper").get()),
+                "manual_cpn_lower": float(getattr(app, f"{prefix}_cpn_lower").get()),
+            }
+        except AttributeError:
+            pass
+    try:
+        cfg["canopy_tip_ratio_wind"] = float(app.canopy_tip_ratio_wind.get())
+        cfg["canopy_tip_ratio_eq"]   = float(app.canopy_tip_ratio_eq.get())
+    except AttributeError:
+        pass
+
     return cfg
 
 
@@ -250,6 +277,38 @@ def apply_config(app, cfg: dict):
         rv.set(str(row_data.get("right", 0.0)))
 
     app._on_crane_toggle()
+
+    # Canopy
+    for side in ("left", "right"):
+        key = f"canopy_{side}"
+        c = cfg.get(key)
+        if not c:
+            continue
+        prefix = f"canopy_{side}"
+        ev = getattr(app, f"{prefix}_enabled", None)
+        if ev is None:
+            continue
+        try:
+            ev.set(bool(c.get("enabled", False)))
+            getattr(app, f"{prefix}_attach").set(c.get("attach_height", 4.5))
+            getattr(app, f"{prefix}_proj").set(c.get("projection", 2.4))
+            getattr(app, f"{prefix}_pitch").set(c.get("pitch_deg", 5.0))
+            getattr(app, f"{prefix}_section").set(c.get("section_name", ""))
+            getattr(app, f"{prefix}_le_factor").set(c.get("le_factor", 1.0))
+            getattr(app, f"{prefix}_wind_mode").set(c.get("wind_mode", "auto"))
+            getattr(app, f"{prefix}_cpn_upper").set(c.get("manual_cpn_upper", 0.0))
+            getattr(app, f"{prefix}_cpn_lower").set(c.get("manual_cpn_lower", 0.0))
+        except AttributeError:
+            pass
+        # Trigger toggle to show/hide sub-frame correctly
+        if hasattr(app, "_on_canopy_toggle"):
+            app._on_canopy_toggle(side)
+    if "canopy_tip_ratio_wind" in cfg:
+        try:
+            app.canopy_tip_ratio_wind.set(float(cfg["canopy_tip_ratio_wind"]))
+            app.canopy_tip_ratio_eq.set(float(cfg["canopy_tip_ratio_eq"]))
+        except AttributeError:
+            pass
 
     # Regenerate wind cases, then restore any user edits to the surface table
     app._auto_generate_wind_cases()
