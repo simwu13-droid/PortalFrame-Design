@@ -99,6 +99,10 @@ def synthesize_wind_cases(app):
     crosswind cases (W1-W4) and uniform transverse cases (W5-W8).
     Returns list of WindCase objects with Wu pressures (kPa).
     """
+    # Canopy configs — passed through for future canopy load attachment
+    _canopy_left  = app._get_canopy_config("left")
+    _canopy_right = app._get_canopy_config("right")
+
     p = get_wind_params(app)
     qu = p["qu"]
     kc_e = p["kc_e"]

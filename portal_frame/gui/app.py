@@ -546,11 +546,22 @@ class PortalFrameApp(tk.Tk):
         auto_restore(self)
 
     def _get_canopy_config(self, side: str):
-        """Return the CanopyConfig for the given side, or None if not available.
-
-        Stub — replaced in Task 8 with real GUI state extraction.
-        """
-        return None  # replaced in Task 8
+        from portal_frame.models.geometry import CanopyConfig
+        prefix = f"canopy_{side}"
+        enabled_var = getattr(self, f"{prefix}_enabled", None)
+        if not enabled_var or not enabled_var.get():
+            return None
+        return CanopyConfig(
+            enabled=True,
+            attach_height=float(getattr(self, f"{prefix}_attach").get()),
+            projection=float(getattr(self, f"{prefix}_proj").get()),
+            pitch_deg=float(getattr(self, f"{prefix}_pitch").get()),
+            section_name=getattr(self, f"{prefix}_section").get(),
+            le_factor=float(getattr(self, f"{prefix}_le_factor").get()),
+            wind_mode=getattr(self, f"{prefix}_wind_mode").get(),
+            manual_cpn_upper=float(getattr(self, f"{prefix}_cpn_upper").get()),
+            manual_cpn_lower=float(getattr(self, f"{prefix}_cpn_lower").get()),
+        )
 
     def _open_member_popout(self, mid):
         """Open a MemberPopout for the given member id."""
