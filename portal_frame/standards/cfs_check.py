@@ -150,6 +150,7 @@ def check_all_members(
     L_col: float,
     L_raf: float,
     combo_results: dict | None = None,
+    canopy_Le: dict | None = None,
 ) -> list[MemberDesignCheck]:
     """Run design checks for every member in the topology.
 
@@ -190,10 +191,21 @@ def check_all_members(
     for mid, member in topology.members.items():
         sec_name = sec_map.get(member.section_id, column_section.name)
         section = section_lookup.get(sec_name, column_section)
-        is_column = _is_column_member(topology, member)
-        role = "col" if is_column else "raf"
-        user_L = L_col if is_column else L_raf
-        L_eff = min(user_L, _member_length(topology, member))
+
+        if member.role == "canopy":
+            _canopy_side = next(
+                (s for s, cmid in topology.canopy_member_ids.items() if cmid == mid),
+                None)
+            if canopy_Le and _canopy_side and _canopy_side in canopy_Le:
+                L_eff = canopy_Le[_canopy_side]
+            else:
+                L_eff = _member_length(topology, member)
+            role = "raf"  # use rafter-style interaction checks for canopy
+        else:
+            is_column = _is_column_member(topology, member)
+            role = "col" if is_column else "raf"
+            user_L = L_col if is_column else L_raf
+            L_eff = min(user_L, _member_length(topology, member))
 
         pMs = _phi_ms(sec_name)
         pVy = phi_Vy(sec_name)

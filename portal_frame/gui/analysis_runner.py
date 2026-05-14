@@ -288,14 +288,24 @@ def run_design_checks(app):
     if col_sec is None or raf_sec is None:
         return
 
+    # Build canopy effective lengths from GUI config
+    topo = app._analysis_topology
+    canopy_Le: dict = {}
+    for _side in ("left", "right"):
+        if topo.has_canopy(_side):
+            _cfg = app._get_canopy_config(_side)
+            if _cfg is not None:
+                canopy_Le[_side] = _cfg.le_factor * 2.0 * _cfg.projection
+
     out.design_checks = check_all_members(
-        topology=app._analysis_topology,
+        topology=topo,
         envelope_curves=out.uls_envelope_curves,
         column_section=col_sec,
         rafter_section=raf_sec,
         L_col=app.col_Le.get(),
         L_raf=app.raf_Le.get(),
         combo_results=out.combo_results,
+        canopy_Le=canopy_Le or None,
     )
 
     apex_checks = check_apex_deflection(

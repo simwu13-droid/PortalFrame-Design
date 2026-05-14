@@ -545,6 +545,13 @@ class PortalFrameApp(tk.Tk):
     def _auto_restore(self):
         auto_restore(self)
 
+    def _get_canopy_config(self, side: str):
+        """Return the CanopyConfig for the given side, or None if not available.
+
+        Stub — replaced in Task 8 with real GUI state extraction.
+        """
+        return None  # replaced in Task 8
+
     def _open_member_popout(self, mid):
         """Open a MemberPopout for the given member id."""
         if self._analysis_output is None:
