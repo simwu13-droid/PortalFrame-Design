@@ -7,6 +7,35 @@ def draw_loads(canvas, loads, ns, scale):
     members = loads.get("members", [])
     point_loads = loads.get("point_loads", [])
 
+    # Canopy UDL arrows — drawn from topology node world coords when available.
+    topo = loads.get("topology")
+    canopy_loads = loads.get("canopy_loads", [])
+    if topo and canopy_loads:
+        # Collect all canopy pressures to normalise arrow lengths together.
+        all_pressures = [abs(cl.pressure_kpa) for cl in canopy_loads if cl.pressure_kpa != 0]
+        max_canopy_p = max(all_pressures) if all_pressures else 0.0
+        if max_canopy_p > 0:
+            for cl_idx, cload in enumerate(canopy_loads):
+                if not topo.has_canopy(cload.side):
+                    continue
+                if cload.pressure_kpa == 0.0:
+                    continue
+                mid = topo.canopy_member_ids[cload.side]
+                mem = topo.members[mid]
+                n_start = topo.nodes[mem.node_start]
+                n_end = topo.nodes[mem.node_end]
+                n_from_screen = canvas.tx(n_start.x, n_start.y)
+                n_to_screen = canvas.tx(n_end.x, n_end.y)
+                seg = {
+                    "start_pct": 0,
+                    "end_pct": 100,
+                    "w_kn": cload.pressure_kpa,   # kPa used as proxy (arrows relative)
+                    "direction": "normal",
+                }
+                _draw_udl_segment(canvas, n_from_screen, n_to_screen, seg,
+                                  max_canopy_p, scale,
+                                  f"canopy_load_{cl_idx}")
+
     if members:
         max_w = 0
         for mem in members:

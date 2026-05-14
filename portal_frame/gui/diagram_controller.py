@@ -143,6 +143,7 @@ def build_preview_loads(app) -> dict:
 
     is_mono = app.roof_type_var.get() == "mono"
     members = []
+    _active_wc = None  # set in wind case else-branch for canopy arrow injection
 
     if selected.startswith("G "):
         w_roof = app.dead_roof.get() * bay
@@ -265,6 +266,7 @@ def build_preview_loads(app) -> dict:
                 break
         if not wc:
             return None
+        _active_wc = wc
 
         left_col = (1, 2)
         right_col = (4, 3) if is_mono else (5, 4)
@@ -323,7 +325,16 @@ def build_preview_loads(app) -> dict:
 
     if not members:
         return None
-    return {"members": members}
+    result = {"members": members}
+    # For wind cases, also pass canopy_loads and topology so draw_loads()
+    # can render UDL arrows on canopy members.
+    if _active_wc is not None:
+        canopy_loads = getattr(_active_wc, "canopy_loads", [])
+        if canopy_loads:
+            result["canopy_loads"] = canopy_loads
+            result["topology"] = getattr(app, "_analysis_topology", None)
+    return result
+
 
 
 def refresh_load_case_list(app):
@@ -448,6 +459,7 @@ def build_diagram_data(app):
     # Topology node coords — needed for both reaction display and diagram data
     members_map = {}
     topology_nodes = {}
+    member_roles = {}
     if app._analysis_topology:
         members_map = {
             mid: (mem.node_start, mem.node_end)
@@ -456,6 +468,10 @@ def build_diagram_data(app):
         topology_nodes = {
             nid: (node.x, node.y)
             for nid, node in app._analysis_topology.nodes.items()
+        }
+        member_roles = {
+            mid: getattr(mem, "role", "rafter")
+            for mid, mem in app._analysis_topology.members.items()
         }
 
     # --- Reactions branch ---
@@ -475,6 +491,8 @@ def build_diagram_data(app):
             "members": members_map,
             "section_assignments": section_assignments,
             "member_section_names": member_section_names,
+            "member_roles": member_roles,
+            "topology": app._analysis_topology,
         }
 
         if name in ("ULS Envelope", "SLS Envelope", "SLS Wind Only Envelope"):
@@ -522,6 +540,8 @@ def build_diagram_data(app):
         "topology_nodes": topology_nodes,
         "section_assignments": section_assignments,
         "member_section_names": member_section_names,
+        "member_roles": member_roles,
+        "topology": app._analysis_topology,
     }
 
     # Envelope selections return both max and min curves
