@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from portal_frame.models.loads import RafterZoneLoad, WindCase
 from portal_frame.standards.utils import lerp
+from portal_frame.standards.wind_canopy import _compute_canopy_loads
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -532,6 +533,8 @@ def generate_standard_wind_cases(
     split_pct: float = 50.0,
     roof_type: str = "gable",
     roof_pitch_2: float | None = None,
+    canopy_left=None,    # CanopyConfig | None
+    canopy_right=None,   # CanopyConfig | None
 ) -> list[WindCase]:
     """Generate 8 standard wind cases per NZS 1170.2:2021.
 
@@ -751,5 +754,11 @@ def generate_standard_wind_cases(
             left_wall=sw_p, right_wall=sw_p,
             left_rafter=roof_p, right_rafter=roof_p,
         ))
+
+    # Populate canopy loads on each wind case
+    if canopy_left is not None or canopy_right is not None:
+        for case in cases:
+            case.canopy_loads = _compute_canopy_loads(
+                case.name, canopy_left, canopy_right, eave_height, qu)
 
     return cases
