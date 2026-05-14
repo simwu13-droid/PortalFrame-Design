@@ -22,6 +22,7 @@ class Member:
     node_start: int  # Node ID
     node_end: int    # Node ID
     section_id: int  # Maps to section assignment (1=column, 2=rafter)
+    role: str = "rafter"   # "column" | "rafter" | "canopy" | "crane_post"
 
 
 @dataclass
@@ -36,6 +37,11 @@ class FrameTopology:
     # section_id -> section name. None for legacy-style topologies that rely
     # on the old "1 = column, 2 = rafter" hardcoded convention.
     section_assignments: dict[int, str] | None = None
+    canopy_member_ids: dict = field(default_factory=dict)    # {"left": member_id, "right": member_id}
+    canopy_tip_node_ids: dict = field(default_factory=dict)  # {"left": node_id, "right": node_id}
+
+    def has_canopy(self, side: str) -> bool:
+        return side in self.canopy_member_ids
 
     def get_node(self, node_id: int) -> Node:
         return self.nodes[node_id]
@@ -74,6 +80,24 @@ class FrameTopology:
 
 
 @dataclass
+class CanopyConfig:
+    """Configuration for a single cantilever canopy arm."""
+    enabled: bool = False
+    attach_height: float = 0.0      # m above base (0 < x <= eave_height)
+    projection: float = 2.4         # m horizontal
+    pitch_deg: float = 5.0          # +ve = tip falls away from building
+    section_name: str = ""          # CFS section name, e.g. "63020N"
+    le_factor: float = 1.0          # Le = le_factor * 2 * projection
+    wind_mode: str = "auto"         # "auto" | "manual"
+    manual_cpn_upper: float = 0.0
+    manual_cpn_lower: float = 0.0
+
+    @property
+    def tip_height(self) -> float:
+        return self.attach_height - self.projection * math.tan(math.radians(self.pitch_deg))
+
+
+@dataclass
 class PortalFrameGeometry:
     """Portal frame parameters — generates a 2D topology.
 
@@ -96,6 +120,10 @@ class PortalFrameGeometry:
     # Legacy field — ignored if roof_pitch_2 is set
     apex_position_pct: float = 50.0
     crane_rail_height: float | None = None  # Height of crane bracket nodes (m)
+
+    # ── Canopy arms ──
+    canopy_left: CanopyConfig = field(default_factory=CanopyConfig)
+    canopy_right: CanopyConfig = field(default_factory=CanopyConfig)
 
     # ── Stiffener layouts (None = no segmentation, current behaviour) ──
     column_stiffeners: StiffenerLayout | None = None

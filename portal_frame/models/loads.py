@@ -14,6 +14,14 @@ class RafterZoneLoad:
 
 
 @dataclass
+class CanopyWindLoad:
+    """Net wind pressure on one canopy arm for one wind case."""
+    side: str            # "left" | "right"
+    pressure_kpa: float  # signed, net Cp,n * qu; +ve = downward, -ve = uplift
+    in_range: bool       # False -> outside B.4 table coverage or manual override
+
+
+@dataclass
 class WindCase:
     """A single wind load case with pressures on each surface.
 
@@ -33,6 +41,7 @@ class WindCase:
     # 3D-ready metadata
     direction: str = ""      # "crosswind_LR", "crosswind_RL", "transverse", or custom
     envelope: str = ""       # "max_uplift", "max_downward", or custom
+    canopy_loads: list = field(default_factory=list)   # List[CanopyWindLoad]
 
 
 @dataclass
