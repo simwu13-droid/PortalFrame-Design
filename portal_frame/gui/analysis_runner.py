@@ -105,7 +105,7 @@ def build_analysis_request(app):
         crane=crane_inputs,
     )
 
-    topology = geom.to_topology()
+    topology = geom.to_topology_with_sections(col_name, raf_name)
 
     return AnalysisRequest(
         topology=topology,
@@ -371,6 +371,7 @@ def update_results_panel(app):
     nodata_lines: list[int] = []
     if out.design_checks:
         lines.append("Design Check (AS/NZS 4600):")
+        indent = " " * 34  # aligns data columns of line 2 under line 1
         for chk in out.design_checks:
             if chk.status == "NO_DATA":
                 line = (
@@ -378,18 +379,36 @@ def update_results_panel(app):
                     f"  L={chk.L_eff:.1f}m  NO DATA"
                 )
                 nodata_lines.append(len(lines))
+                lines.append(line)
             else:
-                line = (
+                combo_n = f"  [{chk.controlling_combo_n}]" if chk.controlling_combo_n else ""
+                combo_mv = f"  [{chk.controlling_combo_mv}]" if chk.controlling_combo_mv else ""
+                mv_fail = chk.util_mv > 1.0
+                line2_status = "FAIL" if mv_fail else "PASS"
+
+                line1 = (
                     f"  M{chk.member_id} ({chk.member_role}) {chk.section_name:12s}"
                     f"  L={chk.L_eff:.1f}m"
                     f"  N/\u03c6N={chk.util_axial:.2f}"
                     f"  M/\u03c6Mb={chk.util_bending:.2f}"
+                    f"  \u03a3={chk.util_combined:.2f}"
+                    f"  {chk.status}{combo_n}"
+                    f"  Cl 3.5.1"
+                )
+                line2 = (
+                    f"{indent}"
+                    f"M/\u03c6Ms={chk.util_bending:.2f}"
                     f"  V/\u03c6V={chk.util_shear:.2f}"
-                    f"  \u03a3={chk.util_combined:.2f}  {chk.status}"
+                    f"  MV={chk.util_mv:.2f}"
+                    f"  {line2_status}{combo_mv}"
+                    f"  Cl 3.3.5"
                 )
                 if chk.status == "FAIL":
                     fail_lines.append(len(lines))
-            lines.append(line)
+                lines.append(line1)
+                if mv_fail:
+                    fail_lines.append(len(lines))
+                lines.append(line2)
 
     # SLS deflection rows — grouped by metric (apex_dy, drift).
     # ULS EQ drift is shown in a separate section since it's a ULS check.

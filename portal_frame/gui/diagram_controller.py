@@ -33,6 +33,42 @@ def synthesise_envelope_reactions(analysis_output, combo_names):
     }
 
 
+def synthesise_envelope_reactions_minmax(analysis_output, combo_names):
+    """Return (max_reactions, min_reactions) for envelope display.
+
+    max_reactions: per-component most positive value across all combos.
+    min_reactions: per-component most negative value across all combos.
+    Both are dict[node_id] -> ReactionResult.
+    """
+    from portal_frame.analysis.results import ReactionResult
+
+    node_max = {}  # node_id -> {fx, fy, mz} most positive
+    node_min = {}  # node_id -> {fx, fy, mz} most negative
+
+    for name in combo_names:
+        cr = analysis_output.combo_results.get(name)
+        if cr is None:
+            continue
+        for nid, r in cr.reactions.items():
+            if nid not in node_max:
+                node_max[nid] = {"fx": r.fx, "fy": r.fy, "mz": r.mz}
+                node_min[nid] = {"fx": r.fx, "fy": r.fy, "mz": r.mz}
+            else:
+                for field, val in (("fx", r.fx), ("fy", r.fy), ("mz", r.mz)):
+                    if val > node_max[nid][field]:
+                        node_max[nid][field] = val
+                    if val < node_min[nid][field]:
+                        node_min[nid][field] = val
+
+    def _build(data):
+        return {
+            nid: ReactionResult(node_id=nid, fx=v["fx"], fy=v["fy"], mz=v["mz"])
+            for nid, v in data.items()
+        }
+
+    return _build(node_max), _build(node_min)
+
+
 def update_preview(app, *args):
     """Called when inputs change -- invalidates stale analysis and redraws.
 
@@ -70,6 +106,15 @@ def draw_preview(app, *args):
     }
     if geom_obj.crane_rail_height is not None:
         geom["crane_rail_height"] = geom_obj.crane_rail_height
+    if app.stiffeners_enabled.get():
+        geom["col_stiffener"] = {
+            "layout": app._column_stiffener_layout,
+            "mirror": app._column_stiffener_editor.mirror,
+        }
+        geom["raf_stiffener"] = {
+            "layout": app._rafter_stiffener_layout,
+            "mirror": app._rafter_stiffener_editor.mirror,
+        }
     supports = (app.left_support.get(), app.right_support.get())
     loads = build_preview_loads(app)
 
@@ -415,6 +460,23 @@ def build_diagram_data(app):
 
     # --- Reactions branch ---
     if dtype == "Reactions":
+        section_assignments = {}
+        member_section_names = {}
+        if app._analysis_topology:
+            section_assignments = app._analysis_topology.section_assignments or {}
+            member_section_names = {
+                mid: section_assignments.get(mem.section_id, "")
+                for mid, mem in app._analysis_topology.members.items()
+            }
+
+        base_r = {
+            "type": "R",
+            "topology_nodes": topology_nodes,
+            "members": members_map,
+            "section_assignments": section_assignments,
+            "member_section_names": member_section_names,
+        }
+
         if name in ("ULS Envelope", "SLS Envelope", "SLS Wind Only Envelope"):
             if name == "ULS Envelope":
                 combo_names = [n for n in out.combo_results if n.startswith("ULS")]
@@ -426,18 +488,15 @@ def build_diagram_data(app):
                     if n.startswith("SLS")
                     and "wind only" in out.combo_descriptions.get(n, "").lower()
                 ]
-            reactions = synthesise_envelope_reactions(out, combo_names)
+            reactions_max, reactions_min = synthesise_envelope_reactions_minmax(
+                out, combo_names
+            )
+            return {**base_r, "reactions_max": reactions_max, "reactions_min": reactions_min}
         else:
             cr = out.case_results.get(name) or out.combo_results.get(name)
             if cr is None:
                 return None
-            reactions = cr.reactions
-        return {
-            "type": "R",
-            "reactions": reactions,
-            "topology_nodes": topology_nodes,
-            "members": members_map,
-        }
+            return {**base_r, "reactions": cr.reactions}
     # --- /Reactions branch ---
 
     attr = {"M": "moment", "V": "shear", "N": "axial", "\u03b4": "dy_local"}[dtype]
@@ -448,10 +507,21 @@ def build_diagram_data(app):
             for mid, mr in cr.members.items()
         }
 
+    section_assignments = {}
+    member_section_names = {}
+    if app._analysis_topology:
+        section_assignments = app._analysis_topology.section_assignments or {}
+        member_section_names = {
+            mid: section_assignments.get(mem.section_id, "")
+            for mid, mem in app._analysis_topology.members.items()
+        }
+
     base = {
         "type": dtype,
         "members": members_map,
         "topology_nodes": topology_nodes,
+        "section_assignments": section_assignments,
+        "member_section_names": member_section_names,
     }
 
     # Envelope selections return both max and min curves

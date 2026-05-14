@@ -3,6 +3,8 @@
 import math
 from dataclasses import dataclass, field
 
+from portal_frame.models.stiffeners import StiffenerLayout
+
 
 @dataclass
 class Node:
@@ -31,6 +33,9 @@ class FrameTopology:
     """
     nodes: dict[int, Node]
     members: dict[int, Member]
+    # section_id -> section name. None for legacy-style topologies that rely
+    # on the old "1 = column, 2 = rafter" hardcoded convention.
+    section_assignments: dict[int, str] | None = None
 
     def get_node(self, node_id: int) -> Node:
         return self.nodes[node_id]
@@ -44,12 +49,26 @@ class FrameTopology:
         return [n for n in self.nodes.values() if n.y == 0.0]
 
     def get_eave_nodes(self) -> list[Node]:
-        """Nodes at eave height (connected to both a column and a rafter)."""
+        """Nodes at eave height (connected to both a column and a rafter).
+
+        Uses geometry (vertical vs non-vertical members) rather than
+        section_id so it works correctly after stiffener splitting
+        where column sub-members carry section_ids > 2.
+        """
         eave = []
         for n in self.nodes.values():
+            if n.y == 0.0:
+                continue  # base node
             members = self.get_members_at_node(n.id)
-            section_ids = {m.section_id for m in members}
-            if 1 in section_ids and 2 in section_ids:
+            has_vertical = any(
+                abs(self.nodes[m.node_start].x - self.nodes[m.node_end].x) < 1e-6
+                for m in members
+            )
+            has_non_vertical = any(
+                abs(self.nodes[m.node_start].x - self.nodes[m.node_end].x) >= 1e-6
+                for m in members
+            )
+            if has_vertical and has_non_vertical:
                 eave.append(n)
         return sorted(eave, key=lambda n: n.x)
 
@@ -77,6 +96,14 @@ class PortalFrameGeometry:
     # Legacy field — ignored if roof_pitch_2 is set
     apex_position_pct: float = 50.0
     crane_rail_height: float | None = None  # Height of crane bracket nodes (m)
+
+    # ── Stiffener layouts (None = no segmentation, current behaviour) ──
+    column_stiffeners: StiffenerLayout | None = None
+    rafter_stiffeners: StiffenerLayout | None = None
+    mirror_columns: bool = True
+    mirror_rafters: bool = True
+    column_stiffeners_right: StiffenerLayout | None = None
+    rafter_stiffeners_right: StiffenerLayout | None = None
 
     # ------------------------------------------------------------------
     # Derived geometry properties
@@ -143,7 +170,29 @@ class PortalFrameGeometry:
             topo = self._build_mono_topology()
         else:
             topo = self._build_gable_topology()
-        return self._insert_crane_brackets(topo)
+        topo.section_assignments = {1: "<column>", 2: "<rafter>"}
+        topo = self._apply_stiffener_segments(topo)
+        topo = self._insert_crane_brackets(topo)
+        return topo
+
+    def to_topology_with_sections(self, column_section_name: str,
+                                  rafter_section_name: str) -> FrameTopology:
+        """Like to_topology() but seeds section_assignments with real names.
+
+        Use this from solver / writer call sites that know which sections
+        were chosen. The legacy to_topology() leaves placeholder names.
+        """
+        if self.roof_type == "mono":
+            topo = self._build_mono_topology()
+        else:
+            topo = self._build_gable_topology()
+        topo.section_assignments = {
+            1: column_section_name,
+            2: rafter_section_name,
+        }
+        topo = self._apply_stiffener_segments(topo)
+        topo = self._insert_crane_brackets(topo)
+        return topo
 
     def _insert_crane_brackets(self, topo: FrameTopology) -> FrameTopology:
         """Insert crane bracket nodes into columns, splitting each column at the bracket height.
@@ -160,18 +209,21 @@ class PortalFrameGeometry:
         # Find column members that span the bracket height
         columns_to_split = []
         for m in list(topo.members.values()):
-            if m.section_id != 1:
-                continue
-            n_start = topo.nodes[m.node_start]
-            n_end = topo.nodes[m.node_end]
-            y_lo = min(n_start.y, n_end.y)
-            y_hi = max(n_start.y, n_end.y)
+            # Use geometry to identify column members (vertical: same x both ends)
+            # after stiffener splitting, column sub-members may have section_id != 1
+            n_s = topo.nodes[m.node_start]
+            n_e = topo.nodes[m.node_end]
+            if abs(n_s.x - n_e.x) >= 1e-6:
+                continue  # not a vertical (column) member
+            y_lo = min(n_s.y, n_e.y)
+            y_hi = max(n_s.y, n_e.y)
             if y_lo < h < y_hi:
                 columns_to_split.append(m)
 
         for m in columns_to_split:
             n_start = topo.nodes[m.node_start]
             n_end = topo.nodes[m.node_end]
+            parent_sid = m.section_id  # inherit so stiffener segments survive
 
             # Bracket node at same x as the column, at crane_rail_height
             bracket_node = Node(next_node_id, n_start.x, h)
@@ -186,12 +238,161 @@ class PortalFrameGeometry:
             # Remove original column member
             del topo.members[m.id]
 
-            # Add two new segments: base-to-bracket and bracket-to-top
-            topo.members[next_member_id] = Member(next_member_id, bot_id, next_node_id, 1)
+            # Add two new segments: base-to-bracket and bracket-to-top.
+            # Both keep the parent's section_id — if the parent was a stiffener
+            # sub-member (section_id >= 3), that section assignment must
+            # propagate to BOTH new sub-members, not be replaced by 1.
+            topo.members[next_member_id] = Member(
+                next_member_id, bot_id, next_node_id, parent_sid)
             next_member_id += 1
-            topo.members[next_member_id] = Member(next_member_id, next_node_id, top_id, 1)
+            topo.members[next_member_id] = Member(
+                next_member_id, next_node_id, top_id, parent_sid)
             next_member_id += 1
             next_node_id += 1
+
+        return topo
+
+    def _apply_stiffener_segments(self, topo: FrameTopology) -> FrameTopology:
+        """Split column / rafter members into sub-members per StiffenerLayout.
+
+        - Columns (section_id == 1): start = base node, end = knee node.
+            mirror_columns=True applies column_stiffeners to BOTH columns.
+        - Rafters (section_id == 2): start = knee node, end = apex node.
+            For the right rafter under mirror, segments are reversed so that
+            the knee-end stays adjacent to the right knee.
+        """
+        from portal_frame.models.stiffeners import validate_layout_length
+
+        col_layout = self.column_stiffeners
+        col_layout_r = col_layout if self.mirror_columns else self.column_stiffeners_right
+        raf_layout = self.rafter_stiffeners
+        raf_layout_r = raf_layout if self.mirror_rafters else self.rafter_stiffeners_right
+
+        if all(layout is None for layout in
+               (col_layout, col_layout_r, raf_layout, raf_layout_r)):
+            return topo
+
+        # Track next available IDs
+        next_node_id = max(topo.nodes) + 1
+        next_member_id = max(topo.members) + 1
+        next_section_id = max(topo.section_assignments) + 1
+        # Reuse same section_id for the same name across the topology
+        name_to_id: dict[str, int] = {}
+
+        # Group columns by side (left vs right), rafters by side
+        apex_x = self.apex_x
+        columns_left = []
+        columns_right = []
+        rafters_left = []
+        rafters_right = []
+        for m in list(topo.members.values()):
+            n_start = topo.nodes[m.node_start]
+            n_end = topo.nodes[m.node_end]
+            if m.section_id == 1:
+                mid_x = 0.5 * (n_start.x + n_end.x)
+                if mid_x < apex_x:
+                    columns_left.append(m)
+                else:
+                    columns_right.append(m)
+            elif m.section_id == 2:
+                mid_x = 0.5 * (n_start.x + n_end.x)
+                if mid_x < apex_x:
+                    rafters_left.append(m)
+                else:
+                    rafters_right.append(m)
+
+        def section_id_for(name: str) -> int:
+            nonlocal next_section_id
+            if name in name_to_id:
+                return name_to_id[name]
+            sid = next_section_id
+            next_section_id += 1
+            name_to_id[name] = sid
+            topo.section_assignments[sid] = name
+            return sid
+
+        def split_member(m, layout, *, reverse: bool,
+                         preserve_direction: bool = False):
+            nonlocal next_node_id, next_member_id
+
+            n_start = topo.nodes[m.node_start]
+            n_end = topo.nodes[m.node_end]
+
+            # For columns walk from lower-y (base→knee) by reordering when needed.
+            # preserve_direction=True keeps the original node_start→node_end order
+            # — required for rafters so PyNite's local-y axis is not flipped.
+            if not preserve_direction and n_start.y > n_end.y:
+                n_start, n_end = n_end, n_start
+                a_id, b_id = m.node_end, m.node_start
+            else:
+                a_id, b_id = m.node_start, m.node_end
+
+            dx = n_end.x - n_start.x
+            dy = n_end.y - n_start.y
+            length = math.hypot(dx, dy)
+            validate_layout_length(layout, length)
+
+            segs = list(reversed(layout.segments)) if reverse else list(layout.segments)
+
+            del topo.members[m.id]
+
+            cumulative = 0.0
+            prev_id = a_id
+            ux = dx / length
+            uy = dy / length
+            for i, seg in enumerate(segs):
+                cumulative += seg.length_m
+                if i == len(segs) - 1:
+                    end_id = b_id
+                else:
+                    nx = n_start.x + ux * cumulative
+                    ny = n_start.y + uy * cumulative
+                    new_node = Node(next_node_id, nx, ny)
+                    topo.nodes[next_node_id] = new_node
+                    end_id = next_node_id
+                    next_node_id += 1
+                sid = section_id_for(seg.section_name)
+                topo.members[next_member_id] = Member(
+                    next_member_id, prev_id, end_id, sid,
+                )
+                next_member_id += 1
+                prev_id = end_id
+
+        # Apply column layouts.
+        # Right columns use preserve_direction=True so sub-members inherit the
+        # original I→J direction (eave→base).  Reversing the I/J of a column
+        # flips PyNite's local-y/-z and therefore the SIGN of Mz at every
+        # station — which corrupts asymmetric-wind envelopes.  reverse=True
+        # then places layout.segments[0] (the base-end segment) adjacent to
+        # the base node despite the eave→base traversal.
+        if col_layout is not None:
+            for m in columns_left:
+                split_member(m, col_layout, reverse=False)
+        if self.mirror_columns and col_layout is not None:
+            for m in columns_right:
+                split_member(m, col_layout, reverse=True,
+                             preserve_direction=True)
+        elif not self.mirror_columns and col_layout_r is not None:
+            for m in columns_right:
+                split_member(m, col_layout_r, reverse=True,
+                             preserve_direction=True)
+
+        # Apply rafter layouts.
+        # Right rafters use preserve_direction=True so sub-members inherit the
+        # original I→J direction (apex→eave), keeping PyNite's local-y axis
+        # consistent with the original unsplit member.  reverse=True places
+        # layout.segments[0] (the knee/eave-end segment) at the eave end.
+        if raf_layout is not None:
+            for m in rafters_left:
+                split_member(m, raf_layout, reverse=False)
+        if self.mirror_rafters and raf_layout is not None:
+            for m in rafters_right:
+                split_member(m, raf_layout, reverse=True,
+                             preserve_direction=True)
+        elif not self.mirror_rafters and raf_layout_r is not None:
+            for m in rafters_right:
+                split_member(m, raf_layout_r, reverse=True,
+                             preserve_direction=True)
 
         return topo
 

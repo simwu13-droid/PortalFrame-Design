@@ -125,11 +125,15 @@ class PyNiteSolver(AnalysisSolver):
         # Material: CFS steel (units: kN/m^2 for E and G)
         model.add_material("Steel", 200e6, 80e6, 0.3, 7850)
 
-        # Sections
-        col = r.column_section
-        raf = r.rafter_section
-        model.add_section("Col", col.Ax_m, col.Iy_m, col.Iz_m, col.J_m)
-        model.add_section("Raf", raf.Ax_m, raf.Iy_m, raf.Iz_m, raf.J_m)
+        # Sections — one entry per unique section_id in topology.section_assignments.
+        # Falls back to {1: column, 2: rafter} for legacy topologies.
+        sec_assignments = self._get_sec_assignments(r)
+        section_lookup = self._build_section_lookup(r, sec_assignments)
+        for sid, sec_name in sec_assignments.items():
+            sec = section_lookup[sec_name]
+            model.add_section(
+                f"S{sid}", sec.Ax_m, sec.Iy_m, sec.Iz_m, sec.J_m,
+            )
 
         # Nodes
         for nid, node in r.topology.nodes.items():
@@ -152,11 +156,12 @@ class PyNiteSolver(AnalysisSolver):
             self._apply_support(model, base_nodes[0], left_cond)
             self._apply_support(model, base_nodes[-1], right_cond)
 
-        # Members
+        # Members — section named by section_id
         for mid, mem in r.topology.members.items():
-            sec_name = "Col" if mem.section_id == 1 else "Raf"
-            model.add_member(f"M{mid}", f"N{mem.node_start}",
-                             f"N{mem.node_end}", "Steel", sec_name)
+            model.add_member(
+                f"M{mid}", f"N{mem.node_start}", f"N{mem.node_end}",
+                "Steel", f"S{mem.section_id}",
+            )
 
         return model
 
@@ -190,7 +195,7 @@ class PyNiteSolver(AnalysisSolver):
             return 0.0
 
         E = 200e6  # kN/m^2, matches add_material("Steel", 200e6, ...)
-        Iz = r.column_section.Iz_m
+        Iz = self._weakest_column_Iz_m(base_node)
 
         # Find knee height: highest node with the same x as the base node.
         x0 = base_node.x
@@ -203,6 +208,86 @@ class PyNiteSolver(AnalysisSolver):
         L = max(ys_above) - base_node.y
 
         return alpha * 4.0 * E * Iz / L
+
+    def _weakest_column_Iz_m(self, base_node) -> float:
+        """Smallest Iz_m across all column sub-members above this base node.
+
+        Used by partial-fixity kθ so a stiffened upper column does not
+        over-state rotational stiffness at the base. Falls back to
+        `r.column_section.Iz_m` when section_assignments is unset.
+        """
+        r = self._request
+        sec_map = getattr(r.topology, "section_assignments", None)
+        if sec_map is None:
+            return r.column_section.Iz_m
+
+        # Build a lookup name -> CFS_Section.
+        lookup = {r.column_section.name: r.column_section,
+                  r.rafter_section.name: r.rafter_section}
+        missing = {n for n in sec_map.values() if n not in lookup}
+        if missing:
+            from portal_frame.io.section_library import (
+                load_all_sections, get_section,
+            )
+            library = load_all_sections()
+            for name in missing:
+                try:
+                    lookup[name] = get_section(name, library)
+                except Exception:
+                    pass  # leave it out; weakest-Iz scan ignores unknowns
+
+        # Find column sub-members above this base node — same x as base.
+        x0 = base_node.x
+        col_section_names = set()
+        for m in r.topology.members.values():
+            n_start = r.topology.nodes[m.node_start]
+            n_end = r.topology.nodes[m.node_end]
+            if abs(n_start.x - x0) < 1e-6 and abs(n_end.x - x0) < 1e-6:
+                name = sec_map.get(m.section_id)
+                if name is not None:
+                    col_section_names.add(name)
+
+        candidates = [lookup[n].Iz_m for n in col_section_names if n in lookup]
+        if not candidates:
+            return r.column_section.Iz_m
+        return min(candidates)
+
+    def _get_sec_assignments(self, r):
+        """Return topology.section_assignments or fallback {1: col, 2: raf}."""
+        return (r.topology.section_assignments
+                or {1: r.column_section.name, 2: r.rafter_section.name})
+
+    def _build_section_lookup(self, r, sec_assignments):
+        """Resolve every section name in sec_assignments to a CFS_Section.
+
+        Section objects come from r.column_section / r.rafter_section first,
+        then fall back to the loaded XML library. Built once per solve.
+
+        Placeholder names ("<column>", "<rafter>") produced by to_topology()
+        are mapped to the request's column/rafter section by convention
+        (section_id 1 -> column, 2 -> rafter) without a library lookup.
+        """
+        from portal_frame.io.section_library import load_all_sections, get_section
+        # Seed with placeholder names and real names for the two primary sections.
+        # Placeholder convention: id 1 -> column, id 2 -> rafter.
+        lookup = {
+            r.column_section.name: r.column_section,
+            r.rafter_section.name: r.rafter_section,
+        }
+        # Map any placeholder names to the appropriate section by convention.
+        for sid, name in sec_assignments.items():
+            if name not in lookup:
+                if sid == 1:
+                    lookup[name] = r.column_section
+                elif sid == 2:
+                    lookup[name] = r.rafter_section
+        # Remaining unknowns (stiffener section names) come from the library.
+        missing = {n for n in sec_assignments.values() if n not in lookup}
+        if missing:
+            library = load_all_sections()
+            for name in missing:
+                lookup[name] = get_section(name, library)
+        return lookup
 
     # ── Case map ──
 
@@ -230,8 +315,14 @@ class PyNiteSolver(AnalysisSolver):
         bay = r.bay_spacing
         topo = r.topology
 
-        rafter_ids = sorted(m.id for m in topo.members.values() if m.section_id == 2)
-        column_ids = sorted(m.id for m in topo.members.values() if m.section_id == 1)
+        rafter_ids = sorted(
+            m.id for m in topo.members.values()
+            if abs(topo.nodes[m.node_start].x - topo.nodes[m.node_end].x) >= 1e-6
+        )
+        column_ids = sorted(
+            m.id for m in topo.members.values()
+            if abs(topo.nodes[m.node_start].x - topo.nodes[m.node_end].x) < 1e-6
+        )
 
         if case_name == "G":
             self._apply_dead_loads(model, case_name, rafter_ids, column_ids, bay)
@@ -270,8 +361,11 @@ class PyNiteSolver(AnalysisSolver):
                                    -r.load_input.dead_load_wall * bay, case_name)
         # Self-weight
         if r.load_input.include_self_weight:
+            sec_assignments = self._get_sec_assignments(r)
+            sec_lookup = self._build_section_lookup(r, sec_assignments)
             for mid, mem in r.topology.members.items():
-                sec = r.column_section if mem.section_id == 1 else r.rafter_section
+                sec_name = sec_assignments.get(mem.section_id, r.column_section.name)
+                sec = sec_lookup.get(sec_name, r.column_section)
                 w_sw = -STEEL_DENSITY * 9.81 / 1000 * sec.Ax_m  # kN/m
                 model.add_member_dist_load(f"M{mid}", "FY", w_sw, w_sw,
                                            case=case_name)
@@ -309,34 +403,98 @@ class PyNiteSolver(AnalysisSolver):
             for mid in right_col_ids:
                 model.add_member_dist_load(f"M{mid}", "FX", w, w, case=case_name)
 
-        # Rafter loads — local y (normal to surface)
-        if len(rafter_ids) >= 2:
-            rafter_data = [
-                (rafter_ids[0], wc.left_rafter_zones, wc.left_rafter),
-                (rafter_ids[1], wc.right_rafter_zones, wc.right_rafter),
-            ]
-        else:
-            rafter_data = [
-                (rafter_ids[0], wc.left_rafter_zones, wc.left_rafter),
-            ]
+        # Rafter loads — local y (normal to surface).
+        # With stiffener sub-members there are more than 2 rafter IDs, so we
+        # must group by side (left / right of apex) rather than assuming
+        # rafter_ids[0] = left and rafter_ids[1] = right.
+        apex_x = max(topo.nodes.values(), key=lambda n: n.y).x
 
-        for mid, zones, uniform in rafter_data:
+        left_raf_ids = []
+        right_raf_ids = []
+        for mid in rafter_ids:
             mem = topo.members[mid]
-            n1 = topo.nodes[mem.node_start]
-            n2 = topo.nodes[mem.node_end]
-            mem_len = math.hypot(n2.x - n1.x, n2.y - n1.y)
+            n1, n2 = topo.nodes[mem.node_start], topo.nodes[mem.node_end]
+            if 0.5 * (n1.x + n2.x) < apex_x:
+                left_raf_ids.append(mid)
+            else:
+                right_raf_ids.append(mid)
 
+        # Left rafter sub-members go eave→apex; sort eave-first so zone 0%=eave
+        # maps to cumulative fraction 0.
+        # Right rafter sub-members go apex→eave (preserve_direction in geometry);
+        # sort apex-first (ascending x) so zone 0%=apex maps to fraction 0.
+        def _eave_first(mid):
+            mem = topo.members[mid]
+            return min(topo.nodes[mem.node_start].y, topo.nodes[mem.node_end].y)
+
+        def _apex_first_right(mid):
+            mem = topo.members[mid]
+            return min(topo.nodes[mem.node_start].x, topo.nodes[mem.node_end].x)
+
+        left_raf_ids.sort(key=_eave_first)
+        right_raf_ids.sort(key=_apex_first_right)
+
+        rafter_data = [(left_raf_ids, wc.left_rafter_zones, wc.left_rafter)]
+        if right_raf_ids:
+            rafter_data.append(
+                (right_raf_ids, wc.right_rafter_zones, wc.right_rafter))
+
+        for sub_ids, zones, uniform in rafter_data:
+            if not sub_ids:
+                continue
             if wc.is_crosswind and zones:
-                for zone in zones:
-                    if zone.pressure != 0:
-                        w = -zone.pressure * bay  # into surface = -local y
-                        x1 = zone.start_pct / 100.0 * mem_len
-                        x2 = zone.end_pct / 100.0 * mem_len
-                        model.add_member_dist_load(
-                            f"M{mid}", "Fy", w, w, x1, x2, case=case_name)
+                self._apply_zone_loads_to_sub_members(
+                    model, case_name, sub_ids, zones, bay)
             elif uniform != 0:
                 w = -uniform * bay
-                model.add_member_dist_load(f"M{mid}", "Fy", w, w, case=case_name)
+                for mid in sub_ids:
+                    model.add_member_dist_load(
+                        f"M{mid}", "Fy", w, w, case=case_name)
+
+    def _apply_zone_loads_to_sub_members(self, model, case_name, sub_ids, zones, bay):
+        """Apply crosswind zone loads across multiple sub-member IDs.
+
+        sub_ids must be pre-sorted so that cumulative fraction 0 aligns with
+        zone percentage 0:
+          - Left rafter: eave-first (zone 0% = eave)
+          - Right rafter: apex-first (zone 0% = apex), sorted by ascending x
+            in _apply_wind_loads because right rafter sub-members go apex→eave.
+        """
+        topo = self._request.topology
+        sub_info = []
+        for mid in sub_ids:
+            mem = topo.members[mid]
+            n1, n2 = topo.nodes[mem.node_start], topo.nodes[mem.node_end]
+            sub_info.append((mid, math.hypot(n2.x - n1.x, n2.y - n1.y)))
+
+        total_len = sum(L for _, L in sub_info)
+        if total_len <= 0:
+            return
+
+        active_zones = [(zone, -zone.pressure * bay) for zone in zones
+                        if zone.pressure != 0]
+        if not active_zones:
+            return
+
+        cumulative = 0.0
+        for mid, seg_len in sub_info:
+            seg_frac_s = cumulative / total_len
+            seg_frac_e = (cumulative + seg_len) / total_len
+
+            for zone, w in active_zones:
+                z_s = zone.start_pct / 100.0
+                z_e = zone.end_pct / 100.0
+                ov_s = max(seg_frac_s, z_s)
+                ov_e = min(seg_frac_e, z_e)
+                if ov_s >= ov_e:
+                    continue
+                span_frac = seg_frac_e - seg_frac_s
+                x1 = (ov_s - seg_frac_s) / span_frac * seg_len
+                x2 = (ov_e - seg_frac_s) / span_frac * seg_len
+                model.add_member_dist_load(
+                    f"M{mid}", "Fy", w, w, x1, x2, case=case_name)
+
+            cumulative += seg_len
 
     def _compute_earthquake_forces(self):
         """Run NZS 1170.5 equivalent static calc using current request inputs."""

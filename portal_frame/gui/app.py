@@ -1,5 +1,6 @@
 """Main application window — tab orchestration and generate flow."""
 
+import math
 import tkinter as tk
 from tkinter import ttk
 
@@ -16,6 +17,8 @@ from portal_frame.gui.tabs.frame_tab import (
     build_frame_tab, build_geometry, on_frame_change, on_section_change,
     on_design_input_change, on_roof_type_change, on_pitch_change,
 )
+from portal_frame.gui.tabs.gravity_load_tab import build_gravity_load_tab
+from portal_frame.gui.tabs.deflection_limits_tab import build_deflection_limits_tab
 from portal_frame.gui.tabs.wind_tab import (
     build_wind_tab, on_wind_table_change, on_wind_case_select,
 )
@@ -27,7 +30,7 @@ from portal_frame.gui.tabs.earthquake_tab import (
 from portal_frame.io.section_library import load_all_sections
 from portal_frame.gui.wind_generator import (
     auto_generate_wind_cases, synthesize_wind_cases,
-    get_h_and_depth, get_wind_params,
+    get_h_and_depth, get_wind_params, refresh_wind_geometry,
 )
 from portal_frame.gui.persistence import (
     save_config, load_config, open_recent, update_recent_menu,
@@ -65,6 +68,9 @@ class PortalFrameApp(tk.Tk):
         self._analysis_output = None
         self._analysis_topology = None
         self._diagram_display_to_name = {"(none)": None}
+        self._column_stiffener_layout = None
+        self._rafter_stiffener_layout = None
+        self._stiffeners_ever_enabled = False
 
         # Auto-generate default wind cases
         self._auto_generate_wind_cases()
@@ -125,14 +131,16 @@ class PortalFrameApp(tk.Tk):
         self._tab_container = tk.Frame(left_outer, bg=COLORS["bg_panel"])
         self._tab_container.pack(fill="both", expand=True)
 
-        tab_names = ["Frame", "Wind", "Earthquake", "Crane", "Combos"]
+        tab_names = ["Frame", "Gravity Load", "Wind", "Earthquake", "Crane", "Deflection Limits", "Combos"]
         for name in tab_names:
             self._create_tab_page(name)
 
         build_frame_tab(self, self._tab_pages["Frame"])
+        build_gravity_load_tab(self, self._tab_pages["Gravity Load"])
         build_wind_tab(self, self._tab_pages["Wind"])
         build_earthquake_tab(self, self._tab_pages["Earthquake"])
         build_crane_tab(self, self._tab_pages["Crane"])
+        build_deflection_limits_tab(self, self._tab_pages["Deflection Limits"])
         build_combos_tab(self, self._tab_pages["Combos"])
 
         self._select_tab("Frame")
@@ -343,6 +351,19 @@ class PortalFrameApp(tk.Tk):
 
     def _on_frame_change(self, *args):
         on_frame_change(self, *args)
+        self._schedule_wind_geometry_refresh()
+
+    def _schedule_wind_geometry_refresh(self):
+        """Debounced refresh of the wind surface table after a geometry edit."""
+        if getattr(self, "_wind_geom_refresh_pending", False):
+            return
+        self._wind_geom_refresh_pending = True
+
+        def _run():
+            self._wind_geom_refresh_pending = False
+            refresh_wind_geometry(self)
+
+        self.after(250, _run)
 
     def _on_section_change(self, *args):
         on_section_change(self, *args)
@@ -358,6 +379,75 @@ class PortalFrameApp(tk.Tk):
 
     def _build_geometry(self):
         return build_geometry(self)
+
+    def _compute_rafter_length(self) -> float:
+        try:
+            span = float(self.span.get())
+            p1 = math.radians(float(self.pitch.get()))
+            if self.roof_type_var.get() == "gable":
+                p2 = math.radians(float(self.pitch2.get()))
+            else:
+                p2 = p1
+            t1, t2 = math.tan(p1), math.tan(p2)
+            apex_x = span * t2 / (t1 + t2) if (t1 + t2) != 0 else span / 2.0
+        except (ValueError, AttributeError):
+            return 6.0
+        return math.hypot(apex_x, apex_x * math.tan(p1))
+
+    def _on_stiffener_change(self, which: str, layout) -> None:
+        if which == "column":
+            self._column_stiffener_layout = layout
+        else:
+            self._rafter_stiffener_layout = layout
+        if hasattr(self, "left_support"):
+            self._update_preview()
+
+    def _sync_stiffener_editors(self, fresh_init: bool = False) -> None:
+        """Sync stiffener editor lengths (and base sections on first enable)."""
+        try:
+            col_len = max(0.1, float(self.eave.get() or 4.0))
+        except (ValueError, AttributeError):
+            col_len = 4.0
+        raf_len = self._compute_rafter_length()
+        if fresh_init:
+            col_sec = self.col_section.get() or (self.section_names[0] if self.section_names else "63020N")
+            raf_sec = self.raf_section.get() or col_sec
+            self._column_stiffener_editor.initialize_fresh(col_sec, col_len)
+            self._rafter_stiffener_editor.initialize_fresh(raf_sec, raf_len)
+        else:
+            self._column_stiffener_editor.set_total_length(col_len)
+            self._rafter_stiffener_editor.set_total_length(raf_len)
+
+    def _on_stiffeners_enabled_change(self) -> None:
+        """Swap between simple section combos (off) and segmented editors (on).
+
+        When "Member varies along beam" is OFF, both members show a single
+        LabeledCombo for the base section. When ON, the combos hide and the
+        StiffenerEditor widgets (with segment bar, table, show-all-sections)
+        take over for each member. The `Member Optimization` button is
+        always visible regardless.
+        """
+        if self.stiffeners_enabled.get():
+            fresh = not self._stiffeners_ever_enabled
+            self._sync_stiffener_editors(fresh_init=fresh)
+            self._stiffeners_ever_enabled = True
+            # Hide simple combos, show segmented editors in Rafter-then-Column order.
+            self.raf_section.pack_forget()
+            self.col_section.pack_forget()
+            self._raf_stif_wrap.pack(fill="x", padx=10, pady=(2, 6),
+                                     before=self.sec_info)
+            self._col_stif_wrap.pack(fill="x", padx=10, pady=(0, 6),
+                                     before=self.sec_info)
+        else:
+            self._raf_stif_wrap.pack_forget()
+            self._col_stif_wrap.pack_forget()
+            # Restore simple combos in Rafter-then-Column order.
+            pad = {"padx": 10, "pady": (0, 2)}
+            self.raf_section.pack(fill="x", before=self.sec_info, **pad)
+            self.col_section.pack(fill="x", before=self.sec_info, **pad)
+        # Skip preview update during initial UI build.
+        if hasattr(self, "left_support"):
+            self._update_preview()
 
     def _on_eq_toggle(self, *args):
         on_eq_toggle(self, *args)

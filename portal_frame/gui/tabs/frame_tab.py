@@ -1,9 +1,11 @@
 """Frame tab — geometry, sections, loads, design-check inputs."""
 
 import tkinter as tk
+from tkinter import ttk
 
 from portal_frame.gui.theme import COLORS, FONT, FONT_BOLD, FONT_SMALL
 from portal_frame.gui.widgets import LabeledEntry, LabeledCombo
+from portal_frame.gui.stiffener_editor import StiffenerEditor
 from portal_frame.models.geometry import PortalFrameGeometry
 
 
@@ -59,27 +61,86 @@ def build_frame_tab(app, parent):
 
     app.building_depth = LabeledEntry(parent, "Building Depth (d)", 24.0, "m")
     app.building_depth.pack(fill="x", **pad)
+    app.building_depth.bind_change(app._on_frame_change)
 
-    app._section_header(parent, "SECTIONS  (from SpaceGass Library)")
+    app._section_header(parent, "MEMBER SECTIONS")
 
-    app.col_section = LabeledCombo(
-        parent, "Column", values=app.section_names, default="63020S2", width=24
-    )
-    app.col_section.pack(fill="x", **pad)
+    # Top toggle — when ON, each member shows the segment editor; when OFF,
+    # each member shows a single base-section combo. Existing state variable
+    # name retained so all downstream code keeps working.
+    member_toggle_row = tk.Frame(parent, bg=COLORS["bg_panel"])
+    member_toggle_row.pack(fill="x", padx=10, pady=(2, 4))
+    app._stif_header = member_toggle_row
+    app.stiffeners_enabled = tk.BooleanVar(value=False)
+    tk.Checkbutton(
+        member_toggle_row, variable=app.stiffeners_enabled,
+        text="Member varies along beam", font=FONT,
+        bg=COLORS["bg_panel"], fg=COLORS["fg"],
+        activebackground=COLORS["bg_panel"],
+        selectcolor=COLORS["bg_input"], highlightthickness=0, bd=0,
+        command=lambda: app._on_stiffeners_enabled_change(),
+    ).pack(side="left")
 
+    # Rafter sub-panel — combo (simple) + editor wrapper (advanced).
     app.raf_section = LabeledCombo(
         parent, "Rafter", values=app.section_names, default="650180295S2", width=24
     )
     app.raf_section.pack(fill="x", **pad)
+    app.raf_section.bind_change(app._on_section_change)
+
+    app._raf_stif_wrap = tk.Frame(parent, bg=COLORS["bg_panel"])
+    app._rafter_stiffener_editor = StiffenerEditor(
+        app._raf_stif_wrap,
+        member_label="Rafter",
+        available_sections=list(app.section_names),
+        total_length_m=app._compute_rafter_length(),
+        initial_layout=None,
+        on_change=lambda layout: app._on_stiffener_change("rafter", layout),
+    )
+    app._rafter_stiffener_editor.pack(fill="x")
+
+    # Column sub-panel — combo + editor wrapper.
+    app.col_section = LabeledCombo(
+        parent, "Column", values=app.section_names, default="63020S2", width=24
+    )
+    app.col_section.pack(fill="x", **pad)
+    app.col_section.bind_change(app._on_section_change)
+
+    app._col_stif_wrap = tk.Frame(parent, bg=COLORS["bg_panel"])
+    app._column_stiffener_editor = StiffenerEditor(
+        app._col_stif_wrap,
+        member_label="Column",
+        available_sections=list(app.section_names),
+        total_length_m=float(app.eave.get() or 4.0),
+        initial_layout=None,
+        on_change=lambda layout: app._on_stiffener_change("column", layout),
+    )
+    app._column_stiffener_editor.pack(fill="x")
 
     app.sec_info = tk.Label(parent, text="", font=FONT_SMALL,
                             fg=COLORS["fg_dim"], bg=COLORS["bg_panel"],
                             anchor="w", justify="left")
     app.sec_info.pack(fill="x", padx=10, pady=(0, 4))
-
-    app.col_section.bind_change(app._on_section_change)
-    app.raf_section.bind_change(app._on_section_change)
     app._update_section_info()
+
+    # Single shared optimisation entry point — always visible. Works for both
+    # the split ("varies along beam") and non-split cases (see _open_optimiser).
+    app._suggest_wrap = tk.Frame(parent, bg=COLORS["bg_panel"])
+    app._suggest_wrap.pack(fill="x", padx=10, pady=(2, 6))
+    ttk.Button(
+        app._suggest_wrap, text="Member Optimization",
+        command=lambda: _open_optimiser(app),
+    ).pack(anchor="e", padx=4, pady=(2, 4))
+
+    # The `_stiffener_body` reference is kept for backward compat with code
+    # that checks for its existence; it's now a no-op container.
+    app._stiffener_body = tk.Frame(parent, bg=COLORS["bg_panel"])
+
+    app._column_stiffener_editor.set_mass_lookup(lambda: app.section_library)
+    app._rafter_stiffener_editor.set_mass_lookup(lambda: app.section_library)
+
+    # Apply initial visibility (toggle OFF → combos shown, editors hidden).
+    app._on_stiffeners_enabled_change()
 
     app._section_header(parent, "EFFECTIVE LENGTHS  (ULS Capacity Check)")
 
@@ -90,43 +151,6 @@ def build_frame_tab(app, parent):
     app.raf_Le = LabeledEntry(parent, "Rafter unbraced L", 6.0, "m")
     app.raf_Le.pack(fill="x", **pad)
     app.raf_Le.bind_change(app._on_design_input_change)
-
-    app._section_header(parent, "SERVICEABILITY LIMITS  (SLS Deflection)")
-
-    app.apex_limit_wind = LabeledEntry(
-        parent, "Apex dy limit (Wind)    span /", 180, "")
-    app.apex_limit_wind.pack(fill="x", **pad)
-    app.apex_limit_wind.bind_change(app._on_design_input_change)
-
-    app.apex_limit_eq = LabeledEntry(
-        parent, "Apex dy limit (EQ)      span /", 360, "")
-    app.apex_limit_eq.pack(fill="x", **pad)
-    app.apex_limit_eq.bind_change(app._on_design_input_change)
-
-    app.apex_limit_dead = LabeledEntry(
-        parent, "Apex dy limit (Dead)    span /", 360, "")
-    app.apex_limit_dead.pack(fill="x", **pad)
-    app.apex_limit_dead.bind_change(app._on_design_input_change)
-
-    app.drift_limit_wind = LabeledEntry(
-        parent, "Eave drift limit (Wind) h /", 150, "")
-    app.drift_limit_wind.pack(fill="x", **pad)
-    app.drift_limit_wind.bind_change(app._on_design_input_change)
-
-    app.drift_limit_eq = LabeledEntry(
-        parent, "Eave drift limit (EQ SLS) h /", 200, "")
-    app.drift_limit_eq.pack(fill="x", **pad)
-    app.drift_limit_eq.bind_change(app._on_design_input_change)
-
-    app.drift_limit_eq_uls = LabeledEntry(
-        parent, "Eave drift limit (EQ ULS) h /", 40, "")
-    app.drift_limit_eq_uls.pack(fill="x", **pad)
-    app.drift_limit_eq_uls.bind_change(app._on_design_input_change)
-
-    app.drift_kdm = LabeledEntry(
-        parent, "EQ ULS drift factor k_dm", 1.2, "")
-    app.drift_kdm.pack(fill="x", **pad)
-    app.drift_kdm.bind_change(app._on_design_input_change)
 
     app._section_header(parent, "SUPPORTS")
 
@@ -220,34 +244,11 @@ def build_frame_tab(app, parent):
     app._update_fixity_entry_state = _update_fixity_entry_state
     _update_fixity_entry_state()
 
-    app._section_header(parent, "LOADS  (unfactored, kPa)")
-
-    app.dead_roof = LabeledEntry(parent, "Dead Load - Roof (SDL)", 0.15, "kPa")
-    app.dead_roof.pack(fill="x", **pad)
-    app.dead_roof.bind_change(app._on_frame_change)
-
-    app.dead_wall = LabeledEntry(parent, "Dead Load - Wall", 0.10, "kPa")
-    app.dead_wall.pack(fill="x", **pad)
-    app.dead_wall.bind_change(app._on_frame_change)
-
-    app.live_roof = LabeledEntry(parent, "Live Load - Roof (Q)", 0.25, "kPa")
-    app.live_roof.pack(fill="x", **pad)
-    app.live_roof.bind_change(app._on_frame_change)
-
-    app.self_weight_var = tk.BooleanVar(value=True)
-    tk.Checkbutton(
-        parent, text="Include self-weight in Dead Load case",
-        variable=app.self_weight_var, font=FONT,
-        fg=COLORS["fg"], bg=COLORS["bg_panel"],
-        selectcolor=COLORS["bg_input"],
-        activebackground=COLORS["bg_panel"],
-        activeforeground=COLORS["fg"],
-        command=app._on_frame_change
-    ).pack(fill="x", padx=10, pady=(0, 4))
-
 
 def on_frame_change(app, *args):
     """Geometry or dead load changed — update preview and EQ results."""
+    if app.stiffeners_enabled.get():
+        app._sync_stiffener_editors(fresh_init=False)
     app._update_preview()
     app._update_eq_results()
 
@@ -275,12 +276,16 @@ def on_roof_type_change(app, *args):
     check_pitch_warnings(app)
     app._update_preview()
     app._update_eq_results()
+    app._schedule_wind_geometry_refresh()
 
 
 def on_pitch_change(app, *args):
     check_pitch_warnings(app)
+    if app.stiffeners_enabled.get():
+        app._sync_stiffener_editors(fresh_init=False)
     app._update_preview()
     app._update_eq_results()
+    app._schedule_wind_geometry_refresh()
 
 
 def check_pitch_warnings(app):
@@ -293,13 +298,103 @@ def check_pitch_warnings(app):
         app.pitch_warning_label.config(text="")
 
 
+def _open_optimiser(app):
+    """Open the shared optimiser dialog — picks members + settings inside."""
+    from portal_frame.gui.dialogs.optimiser_dialog import OptimiserDialog
+
+    try:
+        inputs = _build_optimiser_inputs(app)
+    except Exception as exc:
+        from tkinter import messagebox
+        messagebox.showerror("Optimiser", str(exc))
+        return
+
+    available = list(app.section_library.keys())
+    held_col = getattr(app, "_column_stiffener_layout", None)
+    held_raf = getattr(app, "_rafter_stiffener_layout", None)
+    # When "Member varies along beam" is OFF, force the optimiser to consider
+    # only uniform single-section layouts (no splits).
+    allow_splits = bool(app.stiffeners_enabled.get())
+
+    def _apply_single_section(layout, set_combo):
+        """Pull the section name out of a uniform 1-segment layout and set it
+        on the base combo. No-op if the result is multi-segment.
+        """
+        if layout is None or not layout.segments:
+            return False
+        if len(layout.segments) != 1:
+            return False
+        set_combo(layout.segments[0].section_name)
+        return True
+
+    def _on_result(result, *, apply_column: bool, apply_rafter: bool):
+        if result is None:
+            return
+        changed = False
+        if apply_column and result.column_layout is not None:
+            if allow_splits:
+                app._column_stiffener_editor.set_layout(result.column_layout)
+                app._column_stiffener_layout = result.column_layout
+                changed = True
+            else:
+                if _apply_single_section(
+                        result.column_layout, app.col_section.set):
+                    changed = True
+        if apply_rafter and result.rafter_layout is not None:
+            if allow_splits:
+                app._rafter_stiffener_editor.set_layout(result.rafter_layout)
+                app._rafter_stiffener_layout = result.rafter_layout
+                changed = True
+            else:
+                if _apply_single_section(
+                        result.rafter_layout, app.raf_section.set):
+                    changed = True
+        if changed:
+            from portal_frame.gui.analysis_runner import invalidate_analysis
+            invalidate_analysis(app)
+
+    OptimiserDialog(app, inputs=inputs,
+                    available_sections=available,
+                    on_result=_on_result,
+                    column_base_name=app.col_section.get(),
+                    rafter_base_name=app.raf_section.get(),
+                    held_column_layout=held_col,
+                    held_rafter_layout=held_raf,
+                    allow_splits=allow_splits)
+
+
+def _build_optimiser_inputs(app):
+    """Collect OptimiserInputs by reusing build_analysis_request to avoid drift."""
+    from portal_frame.gui.analysis_runner import build_analysis_request
+    from portal_frame.standards.stiffener_optimiser import OptimiserInputs
+
+    req = build_analysis_request(app)
+    return OptimiserInputs(
+        geometry=app._build_geometry(),
+        loads=req.load_input,
+        supports=req.supports,
+        column_section_name=app.col_section.get(),
+        rafter_section_name=app.raf_section.get(),
+        section_library=app.section_library,
+        L_col=float(app.col_Le.get()),
+        L_raf=float(app.raf_Le.get()),
+        sls_apex_ratio_wind=int(round(app.apex_limit_wind.get())),
+        sls_apex_ratio_eq=int(round(app.apex_limit_eq.get())),
+        sls_apex_ratio_dead=int(round(app.apex_limit_dead.get())),
+        sls_drift_ratio_wind=int(round(app.drift_limit_wind.get())),
+        sls_drift_ratio_eq=int(round(app.drift_limit_eq.get())),
+        sls_drift_ratio_eq_uls=int(round(app.drift_limit_eq_uls.get())),
+        drift_kdm=float(app.drift_kdm.get()),
+    )
+
+
 def build_geometry(app) -> PortalFrameGeometry:
     crane_rail_height = None
     if hasattr(app, 'crane_enabled_var') and app.crane_enabled_var.get():
         crane_rail_height = app.crane_rail_height.get()
 
     if app.roof_type_var.get() == "mono":
-        return PortalFrameGeometry(
+        geometry = PortalFrameGeometry(
             span=app.span.get(),
             eave_height=app.eave.get(),
             roof_pitch=app.pitch.get(),
@@ -307,12 +402,23 @@ def build_geometry(app) -> PortalFrameGeometry:
             roof_type="mono",
             crane_rail_height=crane_rail_height,
         )
-    return PortalFrameGeometry(
-        span=app.span.get(),
-        eave_height=app.eave.get(),
-        roof_pitch=app.pitch.get(),
-        bay_spacing=app.bay.get(),
-        roof_type="gable",
-        roof_pitch_2=app.pitch2.get(),
-        crane_rail_height=crane_rail_height,
-    )
+    else:
+        geometry = PortalFrameGeometry(
+            span=app.span.get(),
+            eave_height=app.eave.get(),
+            roof_pitch=app.pitch.get(),
+            bay_spacing=app.bay.get(),
+            roof_type="gable",
+            roof_pitch_2=app.pitch2.get(),
+            crane_rail_height=crane_rail_height,
+        )
+
+    if app.stiffeners_enabled.get():
+        geometry.column_stiffeners = app._column_stiffener_layout
+        geometry.rafter_stiffeners = app._rafter_stiffener_layout
+        geometry.mirror_columns = app._column_stiffener_editor.mirror
+        geometry.mirror_rafters = app._rafter_stiffener_editor.mirror
+    else:
+        geometry.column_stiffeners = None
+        geometry.rafter_stiffeners = None
+    return geometry

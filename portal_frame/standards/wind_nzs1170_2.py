@@ -721,9 +721,12 @@ def generate_standard_wind_cases(
     # ================================================================
     # TRANSVERSE CASES (W5-W8): wind along ridge
     # ================================================================
+    # Table 5.3(A) zones run along the building length; a 2D frame conservatively
+    # takes the worst zone for each envelope (most negative for uplift, most
+    # positive for downward).
     zone_table = roof_cpe_zones(h_over_d)
-    worst_cpe_uplift = zone_table[0][2]
-    worst_cpe_downward = zone_table[0][3]
+    worst_cpe_uplift = min(z[2] for z in zone_table)
+    worst_cpe_downward = max(z[3] for z in zone_table)
 
     for case_num, theta, cpi_val, envelope, desc_env, is_mirrored in [
         (5, 90,  cp.cpi_uplift,   "max_uplift",   "max uplift",   False),

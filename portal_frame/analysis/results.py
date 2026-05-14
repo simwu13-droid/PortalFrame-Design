@@ -81,8 +81,11 @@ class EnvelopeEntry:
 class MemberDesignCheck:
     """AS/NZS 4600 member capacity check result for one member.
 
-    Forces are envelope extremes from the ULS envelope curves; checks use
-    pre-computed φN_c / φM_bx / φV_y from the Formsteel span table.
+    Forces come from per-ULS-combo analysis so that N*, M*, V* are always
+    co-existing values from the same combo. Three checks are reported:
+      Cl 3.5.1  N*/φN + M*/φMbx  (util_combined)
+      Cl 3.3.5  (M*/φMs)²+(V*/φVy)²  (util_mv)
+      Shear     V*/φVy  (util_shear)
     """
     member_id: int
     member_role: str             # "col" | "raf"
@@ -99,11 +102,13 @@ class MemberDesignCheck:
     util_axial: float = 0.0      # max(N*c/φNc, N*t/φNt)
     util_bending: float = 0.0    # M*/φMbx
     util_shear: float = 0.0      # V*/φVy
-    util_combined: float = 0.0   # linear interaction (axial + bending)
+    util_combined: float = 0.0   # linear interaction: N*/φN + M*/φMbx  (Cl 3.5.1)
+    util_mv: float = 0.0         # (M*/φMs)² + (V*/φVy)²  (Cl 3.3.5)
+    phi_Ms: float | None = None  # kNm — section moment capacity (φMbx at 1 m)
     status: str = "PASS"         # "PASS" | "FAIL" | "NO_DATA"
-    controlling_combo_n: str = ""
-    controlling_combo_m: str = ""
-    controlling_combo_v: str = ""
+    controlling_combo_n: str = ""   # combo driving worst Cl 3.5.1 (N+M)
+    controlling_combo_v: str = ""   # combo driving worst shear alone
+    controlling_combo_mv: str = ""  # combo driving worst Cl 3.3.5 (M+V)
 
 
 @dataclass

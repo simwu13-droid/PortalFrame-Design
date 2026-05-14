@@ -81,13 +81,6 @@ def build_wind_tab(app, parent):
              font=FONT_SMALL, fg=COLORS["fg_dim"], bg=COLORS["bg_panel"],
              anchor="w", justify="left").pack(fill="x", pady=(2, 4))
 
-    app.wind_ratios_label = tk.Label(
-        wind_param_frame, text="", font=FONT_MONO,
-        fg=COLORS["fg"], bg=COLORS["bg_panel"],
-        anchor="w", justify="left",
-    )
-    app.wind_ratios_label.pack(fill="x", pady=(0, 4))
-
     tk.Button(
         wind_param_frame, text="  AUTO GENERATE 8 CASES  ", font=FONT_BOLD,
         fg=COLORS["fg_bright"], bg="#2d7d46",
@@ -114,6 +107,11 @@ def build_wind_tab(app, parent):
         widget.bind_change(_trigger_recalc)
     app.cpi_uplift_var.trace_add("write", lambda *_: _trigger_recalc())
     app.cpi_downward_var.trace_add("write", lambda *_: _trigger_recalc())
+
+    # Editing the Windward Wall Cp,e at the top requires re-populating the
+    # surface table so the new value flows into W1-W4 case synthesis.
+    for var in app.cp_vars.values():
+        var.trace_add("write", lambda *_: app._auto_generate_wind_cases())
 
 
 def on_wind_table_change(app):

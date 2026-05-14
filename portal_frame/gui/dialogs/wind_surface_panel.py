@@ -35,7 +35,10 @@ class WindSurfacePanel(tk.Frame):
         # Data storage — StringVars for editable cells
         self._wall_vars = {}
         self._roof_vars = {}
-        self._pe_labels = {}
+        # Per-case cache of user edits to roof Cp,e/Ka values, keyed by
+        # case name (W1..W8). Survives case-switch rebuilds so edits stick.
+        self._roof_edits = {}
+        self._cfig_labels = {}
         self._pnet_labels = {}
         self._dist_labels = {}
         self._recalc_scheduled = False
@@ -74,7 +77,15 @@ class WindSurfacePanel(tk.Frame):
         self._case_desc = tk.Label(
             self, text="", font=FONT_SMALL,
             fg=COLORS["fg_dim"], bg=COLORS["bg_panel"], anchor="w")
-        self._case_desc.pack(fill="x", padx=4, pady=(0, 2))
+        self._case_desc.pack(fill="x", padx=4, pady=(0, 0))
+
+        # h/d hint — direction-dependent (crosswind uses d = span, transverse
+        # uses d = building length), so it lives next to the active case rather
+        # than in the Wind Parameters panel.
+        self._geom_hint = tk.Label(
+            self, text="", font=FONT_SMALL,
+            fg=COLORS["fg_dim"], bg=COLORS["bg_panel"], anchor="w")
+        self._geom_hint.pack(fill="x", padx=4, pady=(0, 2))
 
         tab_bar = tk.Frame(self, bg=COLORS["bg"])
         tab_bar.pack(fill="x")
@@ -143,8 +154,29 @@ class WindSurfacePanel(tk.Frame):
             "active_fg": active_fg,
         }
 
+    def _snapshot_roof_edits(self):
+        """Save current roof_vars StringVar values for the active case."""
+        if not self._active_case:
+            return
+        snap = {k: v.get() for k, v in self._roof_vars.items()}
+        if snap:
+            self._roof_edits[self._active_case] = snap
+
+    def _restore_roof_edits(self, case_name):
+        """Overlay cached edits for *case_name* onto the rebuilt _roof_vars."""
+        cached = self._roof_edits.get(case_name)
+        if not cached:
+            return
+        for k, v in cached.items():
+            var = self._roof_vars.get(k)
+            if var is not None:
+                var.set(v)
+
     def _select_case(self, name):
         """Select a wind case tab and notify the app for preview."""
+        # Save current case's edits before any rebuild.
+        self._snapshot_roof_edits()
+
         if self._active_case and self._active_case in self._case_btns:
             prev = self._case_btns[self._active_case]
             prev["widget"].config(bg=COLORS["bg"], fg=COLORS["fg_dim"])
@@ -152,6 +184,7 @@ class WindSurfacePanel(tk.Frame):
         if self._active_case == name:
             self._active_case = None
             self._case_desc.config(text="")
+            self._update_geom_hint(None)
             if self.on_case_select_fn:
                 self.on_case_select_fn(None)
             return
@@ -172,9 +205,36 @@ class WindSurfacePanel(tk.Frame):
         case_group = next(
             (g for n, d, e, g in self._CASE_INFO if n == name), "crosswind")
         self._rebuild_roof_table(case_group, case_name=name)
+        self._restore_roof_edits(name)
+        self._update_geom_hint(case_group)
 
         if self.on_case_select_fn:
             self.on_case_select_fn(name)
+
+    def _update_geom_hint(self, group):
+        """Refresh the h/d hint for the active wind direction.
+
+        Crosswind uses d = portal span; transverse uses d = building length.
+        """
+        if not group or not getattr(self, "_geom_hint", None):
+            if getattr(self, "_geom_hint", None):
+                self._geom_hint.config(text="")
+            return
+        if not self.get_geometry_fn:
+            self._geom_hint.config(text="")
+            return
+        try:
+            g = self.get_geometry_fn()
+            h = float(g["h"])
+            d = float(g["span"] if group == "crosswind" else g["length"])
+        except Exception:
+            self._geom_hint.config(text="")
+            return
+        d_label = ("span, across ridge" if group == "crosswind"
+                   else "building length, along ridge")
+        hd = h / d if d > 0 else 0.0
+        self._geom_hint.config(
+            text=f"      h={h:.2f}m   d ({d_label})={d:.2f}m   h/d={hd:.3f}")
 
     def _select_sub(self, name):
         if self._active_sub == name:
@@ -206,6 +266,7 @@ class WindSurfacePanel(tk.Frame):
             return
 
         qu = p.get("qu", 0)
+        kc_e = p.get("kc_e", 0.8)
         kc_i = p.get("kc_i", 1.0)
         cpi_up = p.get("cpi_uplift", 0.2)
         cpi_dn = p.get("cpi_downward", -0.3)
@@ -226,13 +287,13 @@ class WindSurfacePanel(tk.Frame):
                 continue
 
             for env, cpi in [("uplift", cpi_up), ("downward", cpi_dn)]:
-                pe = round(cpe * ka * qu, 4)
-                pnet = round((cpe * ka - cpi * kc_i) * qu, 4)
+                cfig_val = round(cpe * ka * kc_e - cpi * kc_i, 4)
+                pnet = round(cfig_val * qu, 4)
 
-                pe_lbl = self._pe_labels.get(f"wall_{key}_{env}")
+                cfig_lbl = self._cfig_labels.get(f"wall_{key}_{env}")
                 pnet_lbl = self._pnet_labels.get(f"wall_{key}_{env}")
-                if pe_lbl:
-                    pe_lbl.config(text=_fmt(pe))
+                if cfig_lbl:
+                    cfig_lbl.config(text=_fmt(cfig_val))
                 if pnet_lbl:
                     pnet_lbl.config(text=_fmt(pnet))
 
@@ -255,13 +316,13 @@ class WindSurfacePanel(tk.Frame):
 
             for env, cpi, cpe in [("uplift", cpi_up, cpe_uplift),
                                    ("downward", cpi_dn, cpe_downward)]:
-                pe = round(cpe * ka * qu, 4)
-                pnet = round((cpe * ka - cpi * kc_i) * qu, 4)
+                cfig_val = round(cpe * ka * kc_e - cpi * kc_i, 4)
+                pnet = round(cfig_val * qu, 4)
 
-                pe_lbl = self._pe_labels.get(f"roof_{key}_{env}")
+                cfig_lbl = self._cfig_labels.get(f"roof_{key}_{env}")
                 pnet_lbl = self._pnet_labels.get(f"roof_{key}_{env}")
-                if pe_lbl:
-                    pe_lbl.config(text=_fmt(pe))
+                if cfig_lbl:
+                    cfig_lbl.config(text=_fmt(cfig_val))
                 if pnet_lbl:
                     pnet_lbl.config(text=_fmt(pnet))
 
@@ -272,6 +333,10 @@ class WindSurfacePanel(tk.Frame):
         """Fill the table from get_surface_coefficients() output."""
         walls = surface_data.get("walls", {})
         roof = surface_data.get("roof", {})
+
+        # Auto-generate explicitly resets to defaults; drop any cached
+        # per-case user edits so the rebuild shows clean standards values.
+        self._roof_edits = {}
 
         self._roof_uniform = {
             "type": roof.get("type", "zones"),
@@ -306,8 +371,10 @@ class WindSurfacePanel(tk.Frame):
                 (g for n, d, e, g in self._CASE_INFO if n == self._active_case),
                 "crosswind")
             self._rebuild_roof_table(case_group, case_name=self._active_case)
+            self._update_geom_hint(case_group)
         else:
             self._rebuild_roof_table("crosswind")
+            self._update_geom_hint(None)
 
         self._recalc_pressures()
 
@@ -319,6 +386,30 @@ class WindSurfacePanel(tk.Frame):
             return float(var.get())
         except ValueError:
             return default
+
+    def get_editor_state(self) -> dict:
+        """Return serializable state of all user edits for persistence."""
+        return {
+            "wall_vars": {k: v.get() for k, v in self._wall_vars.items()},
+            "roof_edits": {
+                case: dict(edits)
+                for case, edits in self._roof_edits.items()
+            },
+        }
+
+    def set_editor_state(self, state: dict):
+        """Restore user edits from a previously saved editor state."""
+        for k, val in state.get("wall_vars", {}).items():
+            var = self._wall_vars.get(k)
+            if var is not None:
+                var.set(val)
+        self._roof_edits = {
+            case: dict(edits)
+            for case, edits in state.get("roof_edits", {}).items()
+        }
+        if self._active_case:
+            self._restore_roof_edits(self._active_case)
+        self._recalc_pressures()
 
     def get_surface_data(self) -> dict:
         """Return raw surface Cp,e data for case synthesis by the app."""

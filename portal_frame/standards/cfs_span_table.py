@@ -3,9 +3,10 @@
 Provides φN_c (compression) and φM_bx (major-axis bending) capacities as a
 function of effective length, for Formsteel cold-formed steel sections.
 
-The xlsx has two sheets:
+The xlsx has three sheets:
   - "P (kN)"    : compression capacity, columns 1m..25m
   - "Mx (kN-m)" : bending capacity, columns 1m..25m
+  - "Vy (kN)"   : shear capacity, single value per section
 
 Library section names use a different convention from the span table, so a
 static mapping LIBRARY_TO_SPANTABLE bridges them. Sections with no entry
@@ -22,21 +23,44 @@ import openpyxl
 # In the 63020 family, the span table convention is:
 #   N         = nested base section
 #   NS1 / NS2 = nested + 1 or 2 stiffener variants
+# BTB = back-to-back (double-section) for 270115 and 290195 families.
+# Superspan Beam = heavier portal-frame rafter sections (700, 850 series).
+# Span table row names must match the Excel cell text exactly (case-sensitive).
 LIBRARY_TO_SPANTABLE: dict[str, str] = {
+    # ── G550 C-section purlins / girts ───────────────────────────────────
+    "90115":       "G550 90115",
+    "90195":       "G550 90195",
+    "180195":      "G550 180195",
+    "200195":      "G550 200195",
+    "225115":      "G550 225115",
+    "225195":      "G550 225195",
+    "225195N":     "G550 225195N",
     "270115":      "G550 270115",
     "270115N":     "G550 270115N",
+    "270115BTB":   "G550 270115BTB",
     "290195":      "G550 290195",
     "290195N":     "G550 290195N",
+    "290195BTB":   "G550 290195BTB",
+    # ── G550 portal column sections ───────────────────────────────────────
     "50020":       "G550 50020",
     "50020N":      "G550 50020N",
     "63020N":      "G550 63020N",
     "63020S1":     "G550 63020NS1",
     "63020S2":     "G550 63020NS2",
+    # ── Superspan portal rafter sections (440 series) ─────────────────────
     "440180195":   "Superspan 440x180x1.95",
+    "440180195S1": "Superspan 440x180x1.95 1s",
     "440180195S2": "Superspan 440x180x1.95 2s",
+    # ── Superspan portal rafter sections (650 series) ─────────────────────
     "650180295":   "Superspan 650x180x2.95",
     "650180295S1": "Superspan 650x180x2.95 1S",
     "650180295S2": "Superspan 650x180x2.95 2S",
+    # ── Superspan Beam portal rafter sections (700 series) ────────────────
+    "700180295":   "Superspan Beam 700x180x2.95",
+    "700180295S1": "Superspan Beam 700x180x2.95 1S",
+    "700180295S2": "Superspan Beam 700x180x2.95 2S",
+    # ── Superspan Beam portal rafter sections (850 series) ────────────────
+    "850180295S2": "superspan beam 850x180x2.95 2S",
 }
 
 
