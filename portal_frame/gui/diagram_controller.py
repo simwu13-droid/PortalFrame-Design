@@ -117,6 +117,8 @@ def draw_preview(app, *args):
             canopies[side] = {
                 "attach": (x_col, cfg.attach_height),
                 "tip": (tip_x, cfg.tip_height),
+                "pitch_deg": cfg.pitch_deg,
+                "projection": cfg.projection,
             }
     if canopies:
         geom["canopies"] = canopies
@@ -159,6 +161,7 @@ def build_preview_loads(app) -> dict:
     is_mono = app.roof_type_var.get() == "mono"
     members = []
     _active_wc = None  # set in wind case else-branch for canopy arrow injection
+    _canopy_gravity_loads = []  # populated by G/Q branches for canvas preview
 
     if selected.startswith("G "):
         w_roof = app.dead_roof.get() * bay
@@ -175,6 +178,16 @@ def build_preview_loads(app) -> dict:
                 members.append({"from": nf, "to": nt, "segments": [
                     {"start_pct": 0, "end_pct": 100, "w_kn": w_wall,
                      "direction": "global_y"}]})
+        if w_roof > 0:
+            # Canvas draw_loads sign convention for direction="global_y":
+            # POSITIVE w_kn → arrows point DOWN (gravity).  Do NOT negate here.
+            # (PyNite/SpaceGass use -FY for downward; canvas uses +w_kn.)
+            _canopy_gravity_loads = [
+                {"side": s, "w_kn": w_roof}
+                for s in ("left", "right")
+                if getattr(app, f"canopy_{s}_enabled", None)
+                and getattr(app, f"canopy_{s}_enabled").get()
+            ]
 
     elif selected.startswith("Q "):
         w_live = app.live_roof.get() * bay
@@ -184,6 +197,13 @@ def build_preview_loads(app) -> dict:
                 members.append({"from": nf, "to": nt, "segments": [
                     {"start_pct": 0, "end_pct": 100, "w_kn": w_live,
                      "direction": "global_y"}]})
+            # Positive w_kn = downward arrows in canvas convention (see G note above)
+            _canopy_gravity_loads = [
+                {"side": s, "w_kn": w_live}
+                for s in ("left", "right")
+                if getattr(app, f"canopy_{s}_enabled", None)
+                and getattr(app, f"canopy_{s}_enabled").get()
+            ]
 
     elif selected.startswith("E"):
         try:
@@ -338,16 +358,19 @@ def build_preview_loads(app) -> dict:
                          "w_kn": uni_val * bay,
                          "direction": "normal"}]})
 
-    if not members:
-        return None
     result = {"members": members}
-    # For wind cases, also pass canopy_loads and topology so draw_loads()
-    # can render UDL arrows on canopy members.
+    # Wind case: pass canopy_loads (topology is None pre-analysis; falls back to canopy_geom)
     if _active_wc is not None:
         canopy_loads = getattr(_active_wc, "canopy_loads", [])
         if canopy_loads:
             result["canopy_loads"] = canopy_loads
             result["topology"] = getattr(app, "_analysis_topology", None)
+            result["canopy_bay"] = bay
+    # G/Q gravity case: pass pre-built canopy gravity loads (w_kn already in kN/m)
+    if _canopy_gravity_loads:
+        result["canopy_gravity_loads"] = _canopy_gravity_loads
+    if not members and not result.get("canopy_loads") and not result.get("canopy_gravity_loads"):
+        return None
     return result
 
 

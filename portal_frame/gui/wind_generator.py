@@ -62,9 +62,72 @@ def compute_surface_data(app):
     )
 
 
+def auto_generate_canopy_coeffs(app, force: bool = False):
+    """Populate the canopy Cp,n table with §B.4 values from current geometry.
+
+    When force=False, only populates rows whose Cp,n is still at the default
+    (0.0), so user edits survive geometry changes.  Pass force=True from the
+    AUTO GENERATE button to always reset to the standard values.
+    """
+    from portal_frame.standards.wind_canopy import attached_canopy_cpn
+    cpn_vars = getattr(app, "_canopy_cpn_vars", {})
+    if not cpn_vars:
+        return
+    try:
+        geom = app._build_geometry()
+        # h = mean roof height per NZS 1170.2 (eave + ridge) / 2
+        avg_h = (geom.eave_height + geom.ridge_height) / 2.0
+    except Exception:
+        return
+    for side in ("left", "right"):
+        cfg = getattr(geom, f"canopy_{side}", None)
+        if cfg is None or not cfg.enabled:
+            continue
+        side_vars = cpn_vars.get(side, {})
+        if not side_vars:
+            continue
+        if not force:
+            try:
+                if float(side_vars.get("normal_up_cpn",
+                                       type("_", (), {"get": lambda s: "1"})()).get()) != 0.0:
+                    continue
+            except (ValueError, AttributeError):
+                pass
+        try:
+            # wc from geometry field (user-editable, defaults to projection)
+            wc_var = getattr(app, "_canopy_wc_vars", {}).get(side)
+            try:
+                wc = float(wc_var.get()) if wc_var is not None else cfg.projection
+                if wc <= 0:
+                    wc = cfg.projection
+            except (ValueError, AttributeError):
+                wc = cfg.projection
+            cpn_pos, cpn_neg, _ = attached_canopy_cpn(
+                hc=cfg.attach_height, h=avg_h, wc=wc,
+                canopy_pitch_deg=cfg.pitch_deg, case_type="normal")
+            par_pos, _, _ = attached_canopy_cpn(
+                hc=cfg.attach_height, h=avg_h, wc=wc,
+                canopy_pitch_deg=cfg.pitch_deg, case_type="parallel")
+            side_vars["normal_up_ka"].set("1.0")
+            side_vars["normal_up_cpn"].set(f"{cpn_neg:.3f}")
+            side_vars["normal_dn_ka"].set("1.0")
+            side_vars["normal_dn_cpn"].set(f"{cpn_pos:.3f}")
+            side_vars["parallel_ka"].set("1.0")
+            side_vars["parallel_cpn"].set(f"{par_pos:.3f}")
+        except Exception:
+            pass
+
+    # Refresh hc/wc/h ratio labels in the Canopy wind sub-tab
+    for fn in getattr(app, "_canopy_ratio_refreshers", {}).values():
+        try:
+            fn()
+        except Exception:
+            pass
+
 def auto_generate_wind_cases(app):
     """Populate the surface table with Cp,e values from NZS 1170.2 lookup."""
     try:
+        auto_generate_canopy_coeffs(app, force=True)
         app.wind_table.populate(compute_surface_data(app))
         app.refresh_load_case_list()
         app._update_preview()
@@ -90,6 +153,8 @@ def refresh_wind_geometry(app):
     state = table.get_editor_state()
     table.populate(sd)
     table.set_editor_state(state)
+    # Populate canopy table for newly-enabled canopies (won't overwrite user edits)
+    auto_generate_canopy_coeffs(app, force=False)
 
 
 def synthesize_wind_cases(app):
@@ -429,11 +494,25 @@ def synthesize_wind_cases(app):
             left_rafter=roof_p, right_rafter=roof_p,
         ))
 
-    # Populate canopy loads on each wind case using §B.4 lookup
+    # Populate canopy loads from the GUI Cp,n table (Ka * Cp,n per case type)
     if canopy_left is not None or canopy_right is not None:
-        from portal_frame.standards.wind_canopy import _compute_canopy_loads
+        from portal_frame.standards.wind_canopy import _compute_canopy_loads_from_table
+        cpn_table = {}
+        for _side in ("left", "right"):
+            _sv = getattr(app, "_canopy_cpn_vars", {}).get(_side, {})
+            try:
+                cpn_table[_side] = {
+                    "normal_up": (float(_sv["normal_up_ka"].get())
+                                  * float(_sv["normal_up_cpn"].get())),
+                    "normal_dn": (float(_sv["normal_dn_ka"].get())
+                                  * float(_sv["normal_dn_cpn"].get())),
+                    "parallel":  (float(_sv["parallel_ka"].get())
+                                  * float(_sv["parallel_cpn"].get())),
+                }
+            except (KeyError, ValueError, AttributeError):
+                pass
         for wc in cases:
-            wc.canopy_loads = _compute_canopy_loads(
-                wc.name, canopy_left, canopy_right, geom.eave_height, qu)
+            wc.canopy_loads = _compute_canopy_loads_from_table(
+                wc.name, canopy_left, canopy_right, cpn_table, qu)
 
     return cases

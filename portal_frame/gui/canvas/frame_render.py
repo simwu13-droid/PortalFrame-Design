@@ -36,6 +36,58 @@ SECTION_COLORS = {
 }
 
 
+def _draw_dim_with_extensions(canvas, spine_ax, spine_ay, spine_bx, spine_by,
+                              anchor_a, anchor_b,
+                              label_key, label_text, lbl_dx, lbl_dy,
+                              dim_col, label_anchor="center"):
+    """Draw an arrow dim line + draggable label + extension lines as a unit.
+
+    spine_a/b:  default screen positions of the arrow line endpoints
+    anchor_a/b: fixed screen positions of the geometry being measured
+
+    The arrow line and label move together (drag partner). Extension lines
+    stretch from the fixed anchors to the dim line endpoints in real-time
+    during drag, so the user can always see what's being measured. The
+    persisted drag offset (canvas._label_offsets[key]) is applied to both
+    the arrow line and label on each redraw, so the dim keeps its dragged
+    position across redraws.
+    """
+    mid_sx = (spine_ax + spine_bx) / 2
+    mid_sy = (spine_ay + spine_by) / 2
+    offs = canvas._label_offsets.get(label_key, (0, 0))
+    ax_off = spine_ax + offs[0]
+    ay_off = spine_ay + offs[1]
+    bx_off = spine_bx + offs[0]
+    by_off = spine_by + offs[1]
+    line_id = canvas.create_line(ax_off, ay_off, bx_off, by_off,
+                                 fill=dim_col, width=1, arrow="both")
+    ext_a_id = canvas.create_line(anchor_a[0], anchor_a[1], ax_off, ay_off,
+                                  fill=dim_col, width=1)
+    ext_b_id = canvas.create_line(anchor_b[0], anchor_b[1], bx_off, by_off,
+                                  fill=dim_col, width=1)
+    text_id = canvas._create_label(mid_sx + lbl_dx, mid_sy + lbl_dy,
+                                   label_text, label_key,
+                                   fill=dim_col, anchor=label_anchor)
+    canvas._label_partners.setdefault(text_id, []).append(line_id)
+
+    def _upd_ext(_e=None, lid=line_id, eai=ext_a_id, ebi=ext_b_id,
+                 aa=anchor_a, ab=anchor_b):
+        c = canvas.coords(lid)
+        if len(c) >= 4:
+            canvas.coords(eai, aa[0], aa[1], c[0], c[1])
+            canvas.coords(ebi, ab[0], ab[1], c[2], c[3])
+    canvas.tag_bind(text_id, "<B1-Motion>", _upd_ext, add="+")
+    canvas.tag_bind(line_id, "<B1-Motion>", _upd_ext, add="+")
+    canvas.tag_bind(line_id, "<ButtonPress-1>",
+        lambda e, tid=text_id, k=label_key: canvas._drag_start(e, tid, k))
+    canvas.tag_bind(line_id, "<B1-Motion>", canvas._drag_move, add="+")
+    canvas.tag_bind(line_id, "<ButtonRelease-1>", canvas._drag_end)
+    canvas.tag_bind(line_id, "<Enter>",
+                    lambda e: canvas.config(cursor="fleur"))
+    canvas.tag_bind(line_id, "<Leave>",
+                    lambda e: canvas.config(cursor=""))
+
+
 def _color_for_section(name: str, base_name: str) -> str:
     """Map section name to colour per stiffener type.
 
@@ -601,8 +653,10 @@ def update_frame(canvas, geom: dict, supports: tuple, loads: dict = None, diagra
                 stipple="gray50", width=2
             )
 
-    # UDL load arrows
+    # UDL load arrows — inject canopy world-coords so arrows render before analysis
     if loads:
+        if geom.get("canopies"):
+            loads = {**loads, "canopy_geom": geom["canopies"]}
         _draw_loads(canvas, loads, ns, canvas._view_zoom)
 
     # Dimension annotations (all as draggable labels)
@@ -611,38 +665,40 @@ def update_frame(canvas, geom: dict, supports: tuple, loads: dict = None, diagra
     if canvas._show_dimensions:
         dim_col = COLORS["fg_dim"]
 
-        # Span
+        # Span — horizontal spine below the column bases, anchored at the bases
         left_base_sx = ns[base_node_ids[0]][0] if base_node_ids else canvas.tx(0, 0)[0]
         right_base_sx = ns[base_node_ids[-1]][0] if len(base_node_ids) >= 2 else canvas.tx(span, 0)[0]
         dim_y = min(ground_sy + 28, h - 20)
-        canvas.create_line(left_base_sx, dim_y, right_base_sx, dim_y,
-                         fill=dim_col, width=1, arrow="both")
-        canvas._create_label(
-            (left_base_sx + right_base_sx) / 2, dim_y + 12,
-            f"{span:.1f} m", "dim_span", fill=dim_col)
+        _draw_dim_with_extensions(
+            canvas,
+            left_base_sx, dim_y, right_base_sx, dim_y,
+            (left_base_sx, ground_sy), (right_base_sx, ground_sy),
+            "dim_span", f"{span:.1f} m", 0, 12, dim_col)
 
-        # Eave height
+        # Eave height — vertical spine offset 30 px left of column 1
         dx = max(40, ns[1][0] - 30)
-        canvas.create_line(dx, ns[1][1], dx, ns[2][1], fill=dim_col, width=1, arrow="both")
-        canvas._create_label(
-            dx - 8, (ns[1][1] + ns[2][1]) / 2,
-            f"{eave:.1f} m", "dim_eave", fill=dim_col, anchor="e")
+        _draw_dim_with_extensions(
+            canvas,
+            dx, ns[1][1], dx, ns[2][1],
+            (ns[1][0], ns[1][1]), (ns[1][0], ns[2][1]),
+            "dim_eave", f"{eave:.1f} m", -8, 0, dim_col, label_anchor="e")
 
         if roof_type == "gable":
-            # Ridge height
+            # Ridge height — vertical spine offset 20 px right of the apex
             dx2 = ns[3][0] + 20
-            canvas.create_line(dx2, ground_sy, dx2, ns[3][1], fill=dim_col, width=1, arrow="both")
-            canvas._create_label(
-                dx2 + 8, (ground_sy + ns[3][1]) / 2,
-                f"{ridge:.2f} m", "dim_ridge", fill=dim_col, anchor="w")
+            _draw_dim_with_extensions(
+                canvas,
+                dx2, ground_sy, dx2, ns[3][1],
+                (ns[3][0], ground_sy), (ns[3][0], ns[3][1]),
+                "dim_ridge", f"{ridge:.2f} m", 8, 0, dim_col, label_anchor="w")
 
-            # Apex horizontal distance
+            # Apex horizontal distance — horizontal spine above the eave
             apex_dim_y = ns[2][1] - 15
-            canvas.create_line(ns[2][0], apex_dim_y, ns[3][0], apex_dim_y,
-                             fill=dim_col, width=1, arrow="both")
-            canvas._create_label(
-                (ns[2][0] + ns[3][0]) / 2, apex_dim_y - 10,
-                f"{apex_x:.2f} m", "dim_apex_x", fill=dim_col)
+            _draw_dim_with_extensions(
+                canvas,
+                ns[2][0], apex_dim_y, ns[3][0], apex_dim_y,
+                (ns[2][0], ns[2][1]), (ns[3][0], ns[3][1]),
+                "dim_apex_x", f"{apex_x:.2f} m", 0, -10, dim_col)
 
             # Left rafter pitch
             mx = (ns[2][0] + ns[3][0]) / 2
@@ -666,6 +722,46 @@ def update_frame(canvas, geom: dict, supports: tuple, loads: dict = None, diagra
                 mx, my - 15,
                 f"{pitch:.1f} deg", "pitch_mono",
                 fill=COLORS["frame_raf"], anchor="s")
+
+        # Canopy geometry dimensions — same helper as the main frame dims.
+        for _cside, _cpts in geom.get("canopies", {}).items():
+            _ax, _ay = _cpts["attach"]
+            _tx, _ty = _cpts["tip"]
+            _pitch = _cpts.get("pitch_deg", 0.0)
+            _proj  = _cpts.get("projection", abs(_tx - _ax))
+
+            _asx, _asy = canvas.tx(_ax, _ay)
+            _tsx, _tsy = canvas.tx(_tx, _ty)
+            _gbx, _gby = canvas.tx(_ax, 0.0)
+
+            # Attach height — only draw when it differs from the eave height;
+            # if equal the existing eave dim already covers it and a duplicate
+            # would clutter the canvas.
+            if abs(_ay - eave) > 0.05:
+                _vx = _gbx - 30 if _cside == "left" else _gbx + 30
+                _lbl_dx = -36 if _cside == "left" else 36
+                _draw_dim_with_extensions(
+                    canvas,
+                    _vx, _gby, _vx, _asy,
+                    (_gbx, _gby), (_gbx, _asy),
+                    f"dim_can_hc_{_cside}",
+                    f"{_ay:.2f} m", _lbl_dx, 0, dim_col)
+
+            # Projection — horizontal spine 18 px above the canopy arm
+            _hdim_y = min(_asy, _tsy) - 18
+            _draw_dim_with_extensions(
+                canvas,
+                _asx, _hdim_y, _tsx, _hdim_y,
+                (_asx, _asy), (_tsx, _tsy),
+                f"dim_can_proj_{_cside}",
+                f"{_proj:.2f} m", 0, -18, dim_col)
+
+            # Pitch label on arm (no spine — text only, same style as rafter)
+            if abs(_pitch) > 0.5:
+                canvas._create_label(
+                    (_asx + _tsx) / 2, (_asy + _tsy) / 2 + 12,
+                    f"{_pitch:.1f} deg", f"dim_can_pitch_{_cside}",
+                    fill=COLORS["frame_raf"], anchor="n")
 
         # Canopy tip clearance dimensions — vertical dashed line from ground to tip.
         # Drawn when topology data is available (after analysis or when diagram

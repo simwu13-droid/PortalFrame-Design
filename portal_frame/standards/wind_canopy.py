@@ -94,6 +94,40 @@ def attached_canopy_cpn(
         return float(cpn_pos), float(cpn_neg), True
 
 
+def _compute_canopy_loads_from_table(
+    case_name: str,
+    canopy_left,   # CanopyConfig | None
+    canopy_right,  # CanopyConfig | None
+    cpn_table: dict,
+    qu: float,
+) -> list:
+    """Build CanopyWindLoad list from GUI table Cp,n*Ka values.
+
+    cpn_table[side]["normal_up"]  = Cp,n*Ka for W1, W3 (uplift)
+    cpn_table[side]["normal_dn"]  = Cp,n*Ka for W2, W4 (downward)
+    cpn_table[side]["parallel"]   = Cp,n*Ka for W5-W8 (parallel)
+    """
+    from portal_frame.models.loads import CanopyWindLoad
+
+    is_parallel = case_name in ("W5", "W6", "W7", "W8")
+    is_uplift = case_name in ("W1", "W3")
+
+    loads = []
+    for side, cfg in (("left", canopy_left), ("right", canopy_right)):
+        if cfg is None or not cfg.enabled:
+            continue
+        side_cpn = cpn_table.get(side, {})
+        if is_parallel:
+            cpn_net = side_cpn.get("parallel", 0.0)
+        elif is_uplift:
+            cpn_net = side_cpn.get("normal_up", 0.0)
+        else:
+            cpn_net = side_cpn.get("normal_dn", 0.0)
+        pressure_kpa = float(cpn_net * qu)
+        loads.append(CanopyWindLoad(side=side, pressure_kpa=pressure_kpa, in_range=True))
+    return loads
+
+
 def _compute_canopy_loads(
     case_name: str,
     canopy_left,   # CanopyConfig | None

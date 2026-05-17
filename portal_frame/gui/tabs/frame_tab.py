@@ -10,11 +10,30 @@ from portal_frame.gui.stiffener_editor import StiffenerEditor
 from portal_frame.models.geometry import PortalFrameGeometry
 
 
-def _make_tip_updater(attach_w, proj_w, pitch_w, tip_label):
-    """Return a trace callback that keeps the tip-height label up to date."""
+def _make_tip_updater(attach_w, proj_w, pitch_w, tip_label, eave_w=None):
+    """Return a trace callback that keeps the tip-height label up to date.
+
+    Also flags attach_height > eave_height as an error (canopy can't attach
+    above the column eave).
+    """
     def _update(*_):
         try:
-            ht = attach_w.get() - proj_w.get() * math.tan(math.radians(pitch_w.get()))
+            attach = attach_w.get()
+            ht = attach - proj_w.get() * math.tan(math.radians(pitch_w.get()))
+            err_color = COLORS.get("danger", COLORS.get("error", "#e06c75"))
+
+            if eave_w is not None:
+                try:
+                    eave = eave_w.get()
+                except Exception:
+                    eave = None
+                if eave is not None and attach > eave + 1e-6:
+                    tip_label.config(
+                        text=f"!!! ATTACH {attach:.2f}m > EAVE {eave:.2f}m — "
+                             f"canopy attaches to the column, can't be above the eave",
+                        fg=err_color)
+                    return
+
             warn = " *** < 2.1m clearance" if ht < 2.1 else ""
             color = COLORS.get("warning", "#e5c07b") if ht < 2.1 else COLORS["fg_dim"]
             tip_label.config(text=f"Tip height: {ht:.2f}m{warn}", fg=color)
@@ -57,18 +76,7 @@ def build_frame_tab(app, parent):
                 app._canopy_sls_frame.pack_forget()
         app._on_frame_change()
 
-    def _on_wind_mode_change(side):
-        manual = getattr(app, f"canopy_{side}_manual_frame", None)
-        if manual is None:
-            return
-        if getattr(app, f"canopy_{side}_wind_mode").get() == "manual":
-            manual.pack(fill="x")
-        else:
-            manual.pack_forget()
-        app._on_frame_change()
-
     app._on_canopy_toggle = _on_canopy_toggle
-    app._on_wind_mode_change = _on_wind_mode_change
 
     # ── GEOMETRY ─────────────────────────────────────────────────────────
     app._section_header(parent, "GEOMETRY")
@@ -122,6 +130,8 @@ def build_frame_tab(app, parent):
     app.building_depth.bind_change(app._on_frame_change)
 
     # Canopy enables + geometry (within GEOMETRY section)
+    if not hasattr(app, "_canopy_wc_vars"):
+        app._canopy_wc_vars = {}
     for side in ("left", "right"):
         label = "Left" if side == "left" else "Right"
         prefix = f"canopy_{side}"
@@ -147,10 +157,6 @@ def build_frame_tab(app, parent):
         app._canopy_detail_frames[side].append(inner)
         setattr(app, f"{prefix}_frame", inner)  # persistence compat
 
-        # wind_mode var initialized here; wind tab places the radio UI later
-        mode_var = tk.StringVar(value="auto")
-        setattr(app, f"{prefix}_wind_mode", mode_var)
-
         try:
             eave_default = app.eave.get()
         except Exception:
@@ -168,14 +174,44 @@ def build_frame_tab(app, parent):
         pitch_w.pack(fill="x", **sub_pad)
         setattr(app, f"{prefix}_pitch", pitch_w)
 
+        try:
+            proj_default = float(getattr(app, f"{prefix}_proj").get())
+        except Exception:
+            proj_default = 2.4
+        wc_w = LabeledEntry(inner, "Canopy width wc", round(proj_default, 3), "m")
+        wc_w.pack(fill="x", **sub_pad)
+        setattr(app, f"{prefix}_wc", wc_w)
+        app._canopy_wc_vars[side] = wc_w.var
+        # Tooltip-only description (no permanent label — hover to reveal)
+        _TIP = ("Width of canopy into the page (NZS §B.4 wc)\n"
+                "Defaults to projection. Enter separately if the canopy\n"
+                "width into the page differs from the arm projection.")
+        for _w in [wc_w] + list(wc_w.winfo_children()):
+            try:
+                from portal_frame.gui.dialogs.helpers import attach_tooltip
+                attach_tooltip(_w, _TIP)
+            except Exception:
+                pass
+        def _on_wc_change(*_):
+            app._on_frame_change()
+            for fn in getattr(app, "_canopy_ratio_refreshers", {}).values():
+                try:
+                    fn()
+                except Exception:
+                    pass
+        wc_w.var.trace_add("write", _on_wc_change)
+
         tip_label = tk.Label(inner, text="", font=FONT_SMALL,
                              fg=COLORS["fg_dim"], bg=COLORS["bg_panel"], anchor="w")
         tip_label.pack(fill="x", padx=10, pady=(0, 2))
         setattr(app, f"{prefix}_tip_label", tip_label)
 
-        _update_tip = _make_tip_updater(attach_w, proj_w, pitch_w, tip_label)
+        _update_tip = _make_tip_updater(attach_w, proj_w, pitch_w, tip_label,
+                                        eave_w=app.eave)
         for w in (attach_w, proj_w, pitch_w):
             w.var.trace_add("write", _update_tip)
+        # Eave height changes should refresh the attach>eave warning too
+        app.eave.var.trace_add("write", _update_tip)
         _update_tip()
         for w in (attach_w, proj_w, pitch_w):
             w.var.trace_add("write", lambda *_: app._on_frame_change())
@@ -569,9 +605,6 @@ def build_geometry(app) -> PortalFrameGeometry:
                 pitch_deg=float(getattr(app, f"{prefix}_pitch").get()),
                 section_name=getattr(app, f"{prefix}_section").get(),
                 le_factor=float(getattr(app, f"{prefix}_le_factor").get()),
-                wind_mode=getattr(app, f"{prefix}_wind_mode").get(),
-                manual_cpn_upper=float(getattr(app, f"{prefix}_cpn_upper").get()),
-                manual_cpn_lower=float(getattr(app, f"{prefix}_cpn_lower").get()),
             )
             setattr(geometry, f"canopy_{side}", cfg)
 
