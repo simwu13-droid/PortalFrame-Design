@@ -43,6 +43,7 @@ class WorldAnchoredLabel(QLabel):
         self._draggable = draggable
         self._drag_start_local: QPoint | None = None
         self._drag_start_offset: QPoint | None = None
+        self._dragging = False
 
         # Default style — caller may override with setStyleSheet.
         self.setStyleSheet(
@@ -99,14 +100,17 @@ class WorldAnchoredLabel(QLabel):
     # --- VTK callback ----------------------------------------------------
 
     def _on_render(self, caller, event) -> None:
-        self.reposition()
+        if not self._dragging:
+            self.reposition()
 
     # --- Drag support ----------------------------------------------------
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if self._draggable and event.button() == Qt.MouseButton.LeftButton:
-            self._drag_start_local = event.position().toPoint()
+            # Map to parent coords so deltas stay correct as the label moves.
+            self._drag_start_local = self.mapToParent(event.position().toPoint())
             self._drag_start_offset = QPoint(self._screen_offset)
+            self._dragging = True
             event.accept()
         else:
             super().mousePressEvent(event)
@@ -116,7 +120,9 @@ class WorldAnchoredLabel(QLabel):
             self._drag_start_local is not None
             and self._drag_start_offset is not None
         ):
-            delta = event.position().toPoint() - self._drag_start_local
+            # Parent-relative position so delta is independent of label moves.
+            global_pos = self.mapToParent(event.position().toPoint())
+            delta = global_pos - self._drag_start_local
             self._screen_offset = self._drag_start_offset + delta
             self.reposition()
             event.accept()
@@ -127,6 +133,7 @@ class WorldAnchoredLabel(QLabel):
         if self._draggable and event.button() == Qt.MouseButton.LeftButton:
             self._drag_start_local = None
             self._drag_start_offset = None
+            self._dragging = False
             event.accept()
         else:
             super().mouseReleaseEvent(event)
