@@ -70,7 +70,7 @@ class PortalFrameQtApp(QMainWindow):
         self.plotter.enable_parallel_projection()
         self.plotter.view_xy()
         self.plotter.set_background("#1a1a1a")
-        splitter.addWidget(self.plotter.interactor)
+        splitter.addWidget(self.plotter)
 
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
