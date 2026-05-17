@@ -18,7 +18,8 @@ Mechanism
 from __future__ import annotations
 
 import vtk
-from PySide6.QtCore import QPoint
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QLabel, QWidget
 from pyvistaqt import QtInteractor
 
@@ -99,3 +100,33 @@ class WorldAnchoredLabel(QLabel):
 
     def _on_render(self, caller, event) -> None:
         self.reposition()
+
+    # --- Drag support ----------------------------------------------------
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if self._draggable and event.button() == Qt.MouseButton.LeftButton:
+            self._drag_start_local = event.position().toPoint()
+            self._drag_start_offset = QPoint(self._screen_offset)
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if (
+            self._drag_start_local is not None
+            and self._drag_start_offset is not None
+        ):
+            delta = event.position().toPoint() - self._drag_start_local
+            self._screen_offset = self._drag_start_offset + delta
+            self.reposition()
+            event.accept()
+        else:
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_start_local = None
+            self._drag_start_offset = None
+            event.accept()
+        else:
+            super().mouseReleaseEvent(event)
