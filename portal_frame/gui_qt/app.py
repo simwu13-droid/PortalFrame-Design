@@ -69,7 +69,8 @@ class PortalFrameQtApp(QMainWindow):
         self.plotter = QtInteractor(splitter)
         self.plotter.enable_parallel_projection()
         self.plotter.view_xy()
-        self.plotter.set_background("#1a1a1a")
+        from portal_frame.gui_qt.theme import COLORS
+        self.plotter.set_background(COLORS["canvas_bg"])
         splitter.addWidget(self.plotter)
 
         splitter.setStretchFactor(0, 0)
@@ -99,7 +100,10 @@ class PortalFrameQtApp(QMainWindow):
 
 def main() -> int:
     """Entry point used by ``portal_frame.run_gui_qt``."""
+    from portal_frame.gui_qt.theme import QSS_MAIN
+
     app = QApplication.instance() or QApplication(sys.argv)
+    app.setStyleSheet(QSS_MAIN)
     window = PortalFrameQtApp()
     window.show()
     return app.exec()
