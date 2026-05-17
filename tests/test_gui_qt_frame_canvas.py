@@ -1,0 +1,66 @@
+"""Tests for gui_qt.canvas.frame_canvas — FrameCanvas widget."""
+from __future__ import annotations
+
+import pytest
+
+from portal_frame.models.geometry import PortalFrameGeometry
+from portal_frame.gui_qt.canvas.frame_canvas import FrameCanvas
+
+
+def _topology():
+    geom = PortalFrameGeometry(span=20.0, eave_height=6.0, roof_pitch=10.0,
+                               bay_spacing=6.0)
+    return geom.to_topology_with_sections("colA", "rafA")
+
+
+@pytest.mark.usefixtures("qtbot")
+def test_frame_canvas_constructs_empty(qtbot):
+    c = FrameCanvas()
+    qtbot.addWidget(c)
+    assert c.plotter is not None
+
+
+@pytest.mark.usefixtures("qtbot")
+def test_frame_canvas_render_topology_adds_actors(qtbot):
+    c = FrameCanvas()
+    qtbot.addWidget(c)
+    c.show()
+    qtbot.waitExposed(c)
+    topo = _topology()
+    c.render_topology(topo)
+    member_actors = [
+        k for k in c.plotter.renderer.actors if k.startswith("member_")
+    ]
+    assert len(member_actors) == len(topo.members)
+
+
+@pytest.mark.usefixtures("qtbot")
+def test_frame_canvas_clear_removes_actors_and_labels(qtbot):
+    c = FrameCanvas()
+    qtbot.addWidget(c)
+    c.show()
+    qtbot.waitExposed(c)
+    topo = _topology()
+    c.render_topology(topo)
+    assert any(k.startswith("member_") for k in c.plotter.renderer.actors)
+    c.clear()
+    assert not any(k.startswith("member_") for k in c.plotter.renderer.actors)
+    for lbl in c._node_labels:
+        assert not lbl._observer_attached
+
+
+@pytest.mark.usefixtures("qtbot")
+def test_frame_canvas_re_render_replaces_old_topology(qtbot):
+    c = FrameCanvas()
+    qtbot.addWidget(c)
+    c.show()
+    qtbot.waitExposed(c)
+    geom1 = PortalFrameGeometry(span=20.0, eave_height=6.0, roof_pitch=10.0, bay_spacing=6.0)
+    geom2 = PortalFrameGeometry(span=30.0, eave_height=7.0, roof_pitch=15.0, bay_spacing=6.0)
+    t1 = geom1.to_topology_with_sections("colA", "rafA")
+    t2 = geom2.to_topology_with_sections("colA", "rafA")
+    c.render_topology(t1)
+    n1 = sum(1 for k in c.plotter.renderer.actors if k.startswith("member_"))
+    c.render_topology(t2)
+    n2 = sum(1 for k in c.plotter.renderer.actors if k.startswith("member_"))
+    assert n1 == n2  # same member count, not accumulated
