@@ -1,0 +1,75 @@
+"""Minimal Qt-side analysis pipeline for the M2 vertical slice.
+
+Two pure functions, no PySide6 imports:
+
+- ``build_request`` composes an AnalysisRequest from primitive parameters
+  (no ``app`` object). Used by the Qt Frame tab.
+- ``run_pynite_analysis`` runs PyNiteSolver and returns AnalysisOutput.
+
+The existing ``gui/analysis_runner.py`` takes a Tk ``app`` and reads
+StringVars. Until orchestration is lifted (own milestone), M2 reaches
+directly into the backend with the smallest possible surface.
+"""
+from __future__ import annotations
+
+from portal_frame.analysis.results import AnalysisOutput
+from portal_frame.models.geometry import PortalFrameGeometry
+from portal_frame.models.loads import LoadInput
+from portal_frame.models.sections import CFS_Section
+from portal_frame.models.supports import SupportCondition
+from portal_frame.solvers.base import AnalysisRequest
+from portal_frame.solvers.pynite_solver import PyNiteSolver
+
+
+def build_request(
+    *,
+    span: float,
+    eave_height: float,
+    roof_pitch: float,
+    bay_spacing: float,
+    column_section_name: str,
+    rafter_section_name: str,
+    sections: dict[str, CFS_Section],
+    roof_pitch_2: float | None = None,
+    supports: SupportCondition | None = None,
+    load_input: LoadInput | None = None,
+) -> AnalysisRequest:
+    """Compose an AnalysisRequest from explicit primitive inputs.
+
+    Raises KeyError if either section name is missing from sections dict.
+    """
+    col_sec = sections[column_section_name]
+    raf_sec = sections[rafter_section_name]
+
+    geometry = PortalFrameGeometry(
+        span=span,
+        eave_height=eave_height,
+        roof_pitch=roof_pitch,
+        roof_pitch_2=roof_pitch_2,
+        bay_spacing=bay_spacing,
+    )
+    topology = geometry.to_topology_with_sections(
+        column_section_name, rafter_section_name
+    )
+
+    return AnalysisRequest(
+        topology=topology,
+        column_section=col_sec,
+        rafter_section=raf_sec,
+        supports=supports or SupportCondition(),
+        load_input=load_input or LoadInput(),
+        span=span,
+        eave_height=eave_height,
+        roof_pitch=roof_pitch,
+        bay_spacing=bay_spacing,
+    )
+
+
+def run_pynite_analysis(request: AnalysisRequest) -> AnalysisOutput:
+    """Run PyNite on the request and return the populated AnalysisOutput."""
+    solver = PyNiteSolver()
+    solver.build_model(request)
+    solver.solve()
+    if solver.output is None:
+        raise RuntimeError("PyNiteSolver produced no output after solve()")
+    return solver.output
