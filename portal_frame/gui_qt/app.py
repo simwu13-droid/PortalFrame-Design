@@ -1,18 +1,11 @@
-"""Qt main window skeleton — M0.
+"""Qt main window — M2 vertical slice.
 
-Provides ``PortalFrameQtApp`` (a ``QMainWindow``) with:
+Hosts:
+- FrameTab widget in the first tab (replaces empty placeholder).
+- FrameCanvas widget on the right (replaces bare QtInteractor).
+- Live wiring: Frame tab signals drive canvas rendering and analysis.
 
-- An empty ``QTabWidget`` carrying placeholder tabs that mirror the Tk
-  app's structure (Frame, Wind, Earthquake, Crane, Combos).
-- A central area split between the tab widget (left) and a ``pyvistaqt``
-  ``QtInteractor`` 2D canvas (right). The canvas is configured for
-  parallel projection looking down +Z — i.e. the XY plane is the view
-  plane, matching the Tk app's convention.
-- A menu bar with a File menu (Quit only, for M0).
-- A status bar with a fixed "Ready" label.
-
-No tab content, no real canvas geometry, no menu actions beyond Quit.
-M1 onwards adds those.
+Other tabs (Wind/Earthquake/Crane/Combos) remain empty placeholders.
 """
 from __future__ import annotations
 
@@ -28,23 +21,30 @@ from PySide6.QtWidgets import (
     QTabWidget,
     QWidget,
 )
-from pyvistaqt import QtInteractor
+
+from portal_frame.gui_qt.analysis_runner import build_request, run_pynite_analysis
+from portal_frame.gui_qt.canvas.frame_canvas import FrameCanvas
+from portal_frame.gui_qt.tabs.frame_tab import FrameTab
+from portal_frame.io.section_library import load_all_sections
 
 
 TAB_NAMES = ("Frame", "Wind", "Earthquake", "Crane", "Combos")
 
 
 class PortalFrameQtApp(QMainWindow):
-    """Top-level window for the Qt port. M0 skeleton only."""
+    """Top-level window for the Qt port. M2 vertical slice."""
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("Portal Frame Generator — Qt (M0 skeleton)")
+        self.setWindowTitle("Portal Frame Generator — Qt (M2)")
         self.resize(1400, 900)
+
+        self._sections = load_all_sections()
 
         self._build_menu()
         self._build_central()
         self._build_status_bar()
+        self._wire_signals()
 
     # --- UI construction ------------------------------------------------
 
@@ -59,19 +59,14 @@ class PortalFrameQtApp(QMainWindow):
         splitter = QSplitter(Qt.Orientation.Horizontal, self)
 
         self.tabs = QTabWidget(splitter)
-        for name in TAB_NAMES:
-            placeholder = QWidget()
-            self.tabs.addTab(placeholder, name)
+        self.frame_tab = FrameTab(sections=sorted(self._sections.keys()))
+        self.tabs.addTab(self.frame_tab, TAB_NAMES[0])
+        for name in TAB_NAMES[1:]:
+            self.tabs.addTab(QWidget(), name)
         splitter.addWidget(self.tabs)
 
-        # pyvistaqt canvas — 2D parallel projection looking down +Z so
-        # the XY plane is the drawing plane (Y up, matches Tk app).
-        self.plotter = QtInteractor(splitter)
-        self.plotter.enable_parallel_projection()
-        self.plotter.view_xy()
-        from portal_frame.gui_qt.theme import COLORS
-        self.plotter.set_background(COLORS["canvas_bg"])
-        splitter.addWidget(self.plotter)
+        self.canvas = FrameCanvas(self)
+        splitter.addWidget(self.canvas)
 
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
@@ -84,22 +79,73 @@ class PortalFrameQtApp(QMainWindow):
         bar.showMessage("Ready")
         self.setStatusBar(bar)
 
+    def _wire_signals(self) -> None:
+        self.frame_tab.render_requested.connect(self._on_render)
+        self.frame_tab.analyse_requested.connect(self._on_analyse)
+
+    # --- Signal handlers ------------------------------------------------
+
+    def _on_render(self) -> None:
+        try:
+            inputs = self.frame_tab.get_inputs()
+            req = build_request(
+                span=inputs["span"],
+                eave_height=inputs["eave_height"],
+                roof_pitch=inputs["roof_pitch"],
+                roof_pitch_2=inputs["roof_pitch_2"],
+                bay_spacing=inputs["bay_spacing"],
+                column_section_name=inputs["column_section"],
+                rafter_section_name=inputs["rafter_section"],
+                sections=self._sections,
+            )
+            self.canvas.render_topology(req.topology)
+            self.statusBar().showMessage(
+                f"Rendered: span={inputs['span']} m  eave={inputs['eave_height']} m"
+            )
+        except Exception as e:  # noqa: BLE001
+            self.statusBar().showMessage(f"Render failed: {e}")
+
+    def _on_analyse(self) -> None:
+        try:
+            inputs = self.frame_tab.get_inputs()
+            req = build_request(
+                span=inputs["span"],
+                eave_height=inputs["eave_height"],
+                roof_pitch=inputs["roof_pitch"],
+                roof_pitch_2=inputs["roof_pitch_2"],
+                bay_spacing=inputs["bay_spacing"],
+                column_section_name=inputs["column_section"],
+                rafter_section_name=inputs["rafter_section"],
+                sections=self._sections,
+            )
+            self.canvas.render_topology(req.topology)
+            output = run_pynite_analysis(req)
+            first_case = next(iter(output.case_results))
+            reactions = output.case_results[first_case].reactions
+            parts = []
+            for nid in sorted(reactions.keys()):
+                r = reactions[nid]
+                fx = r.get("FX", 0.0) if isinstance(r, dict) else getattr(r, "FX", 0.0)
+                fy = r.get("FY", 0.0) if isinstance(r, dict) else getattr(r, "FY", 0.0)
+                parts.append(f"N{nid}: FX={fx:+.2f} FY={fy:+.2f} kN")
+            self.statusBar().showMessage(
+                f"Analysed ({first_case}): " + "  ".join(parts)
+            )
+        except Exception as e:  # noqa: BLE001
+            self.statusBar().showMessage(f"Analyse failed: {e}")
+
     # --- Lifecycle ------------------------------------------------------
 
-    def closeEvent(self, event):  # noqa: N802 — Qt API
-        # Cleanly tear down the VTK render window before the Qt event
-        # loop exits. Skipping this causes a Windows crash on some VTK
-        # builds when the interactor's destructor runs after Qt has
-        # already gone.
+    def closeEvent(self, event):  # noqa: N802
         try:
-            self.plotter.close()
-        except Exception:  # noqa: BLE001 — defensive
+            self.canvas.plotter.close()
+        except Exception:
             pass
         super().closeEvent(event)
 
 
 def main() -> int:
-    """Entry point used by ``portal_frame.run_gui_qt``."""
+    """Entry point used by portal_frame.run_gui_qt."""
     from portal_frame.gui_qt.theme import QSS_MAIN
 
     app = QApplication.instance() or QApplication(sys.argv)
