@@ -3,8 +3,13 @@
 Launches ``PortalFrameQtApp``, schedules a close after ``--seconds`` (default
 2.5 s), and exits non-zero if any of these occur:
 
-- An exception escapes the Qt event loop.
-- Qt prints anything matching /traceback|qfatal|segfault/i to stderr.
+- An exception escapes the Qt event loop (non-zero exit code).
+- Python's stderr contains text matching /traceback|qfatal|segfault/i.
+
+Note: ``redirect_stderr`` intercepts Python-level ``sys.stderr`` only.
+C-level Qt messages (e.g. ``qFatal``, ``qCritical``) write to OS fd 2
+and are NOT captured by this mechanism. The gate catches Python tracebacks
+and explicit Python-level prints, not low-level Qt crashes.
 
 Use:
 
