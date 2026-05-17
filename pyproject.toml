@@ -5,8 +5,21 @@ description = "SpaceGass 2D portal frame generator for Formsteel CFS sections wi
 requires-python = ">=3.10"
 dependencies = [
     "PyNiteFEA==2.4.1",
+    "PySide6>=6.6,<7",
+    "pyvistaqt>=0.11,<0.12",
+    "pyvista>=0.44,<0.45",
 ]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "pytest-qt>=4.4,<5",
+]
+
+[tool.setuptools.packages.find]
+include = ["portal_frame*"]
 
 [project.scripts]
 portal-frame = "portal_frame.cli:main"
 portal-frame-gui = "portal_frame.run_gui:main"
+portal-frame-gui-qt = "portal_frame.run_gui_qt:main"
