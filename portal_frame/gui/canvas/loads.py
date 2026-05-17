@@ -6,49 +6,80 @@ import math
 def draw_loads(canvas, loads, ns, scale):
     members = loads.get("members", [])
     point_loads = loads.get("point_loads", [])
-
-    # Canopy UDL arrows — drawn from topology node world coords when available.
     topo = loads.get("topology")
+    canopy_geom = loads.get("canopy_geom", {})
     canopy_loads = loads.get("canopy_loads", [])
-    if topo and canopy_loads:
-        # Collect all canopy pressures to normalise arrow lengths together.
-        all_pressures = [abs(cl.pressure_kpa) for cl in canopy_loads if cl.pressure_kpa != 0]
-        max_canopy_p = max(all_pressures) if all_pressures else 0.0
-        if max_canopy_p > 0:
-            for cl_idx, cload in enumerate(canopy_loads):
-                if not topo.has_canopy(cload.side):
-                    continue
-                if cload.pressure_kpa == 0.0:
-                    continue
+    canopy_bay = loads.get("canopy_bay", 1.0)
+
+    # Combined arrow-length normaliser across main frame + all canopy loads so
+    # every arrow on the canvas shares the same scale.
+    max_w = 0.0
+    for mem in members:
+        for seg in mem.get("segments", []):
+            max_w = max(max_w, abs(seg.get("w_kn", 0)))
+    for cl in canopy_loads:
+        max_w = max(max_w, abs(cl.pressure_kpa) * canopy_bay)
+    for gl in loads.get("canopy_gravity_loads", []):
+        max_w = max(max_w, abs(gl.get("w_kn", 0)))
+
+    # Canopy UDL arrows — pressure_kpa sign convention: +ve = downward,
+    # -ve = uplift.  Use direction="global_y" so a positive w_kn points
+    # screen-DOWN regardless of which side the canopy is on (the rotated-
+    # normal convention flips on the left canopy because the member runs
+    # right-to-left).
+    if canopy_loads and (topo or canopy_geom) and max_w > 0:
+        for cl_idx, cload in enumerate(canopy_loads):
+            if cload.pressure_kpa == 0.0:
+                continue
+            if topo is not None and topo.has_canopy(cload.side):
                 mid = topo.canopy_member_ids[cload.side]
                 mem = topo.members[mid]
                 n_start = topo.nodes[mem.node_start]
                 n_end = topo.nodes[mem.node_end]
                 n_from_screen = canvas.tx(n_start.x, n_start.y)
                 n_to_screen = canvas.tx(n_end.x, n_end.y)
-                seg = {
-                    "start_pct": 0,
-                    "end_pct": 100,
-                    "w_kn": cload.pressure_kpa,   # kPa used as proxy (arrows relative)
-                    "direction": "normal",
-                }
-                _draw_udl_segment(canvas, n_from_screen, n_to_screen, seg,
-                                  max_canopy_p, scale,
-                                  f"canopy_load_{cl_idx}")
+            elif cload.side in canopy_geom:
+                cg = canopy_geom[cload.side]
+                n_from_screen = canvas.tx(*cg["attach"])
+                n_to_screen = canvas.tx(*cg["tip"])
+            else:
+                continue
+            seg = {
+                "start_pct": 0,
+                "end_pct": 100,
+                "w_kn": cload.pressure_kpa * canopy_bay,
+                "direction": "global_y",
+            }
+            _draw_udl_segment(canvas, n_from_screen, n_to_screen, seg,
+                              max_w, scale,
+                              f"canopy_load_{cl_idx}")
 
-    if members:
-        max_w = 0
-        for mem in members:
-            for seg in mem.get("segments", []):
-                max_w = max(max_w, abs(seg.get("w_kn", 0)))
-        if max_w > 0:
-            for mem_idx, mem in enumerate(members):
-                n_from = ns[mem["from"]]
-                n_to = ns[mem["to"]]
-                for seg_idx, seg in enumerate(mem.get("segments", [])):
-                    label_key = f"load_m{mem_idx}_s{seg_idx}"
-                    _draw_udl_segment(canvas, n_from, n_to, seg, max_w, scale,
-                                      label_key)
+    # Canopy gravity loads (G dead / Q live) — w_kn already in kN/m, negative = downward
+    gravity_canopy = loads.get("canopy_gravity_loads", [])
+    if gravity_canopy and canopy_geom and max_w > 0:
+        for gi, gload in enumerate(gravity_canopy):
+            cg = canopy_geom.get(gload["side"])
+            if not cg:
+                continue
+            seg = {
+                "start_pct": 0,
+                "end_pct": 100,
+                "w_kn": gload["w_kn"],
+                "direction": "global_y",
+            }
+            n_from_screen = canvas.tx(*cg["attach"])
+            n_to_screen = canvas.tx(*cg["tip"])
+            _draw_udl_segment(canvas, n_from_screen, n_to_screen, seg,
+                              max_w, scale, f"g_canopy_{gi}")
+
+    if members and max_w > 0:
+        for mem_idx, mem in enumerate(members):
+            n_from = ns[mem["from"]]
+            n_to = ns[mem["to"]]
+            for seg_idx, seg in enumerate(mem.get("segments", [])):
+                label_key = f"load_m{mem_idx}_s{seg_idx}"
+                _draw_udl_segment(canvas, n_from, n_to, seg, max_w, scale,
+                                  label_key)
 
     for pl_idx, pl in enumerate(point_loads):
         nid = pl["node"]

@@ -351,9 +351,12 @@ class PyNiteSolver(AnalysisSolver):
 
     def _apply_dead_loads(self, model, case_name, rafter_ids, column_ids, bay):
         r = self._request
-        # Roof dead: global -Y on rafters
+        topo = r.topology
+        canopy_ids = [topo.canopy_member_ids[s]
+                      for s in ("left", "right") if topo.has_canopy(s)]
+        # Roof dead: global -Y on rafters + canopy arms
         if r.load_input.dead_load_roof > 0:
-            self._apply_uniform_fy(model, rafter_ids,
+            self._apply_uniform_fy(model, rafter_ids + canopy_ids,
                                    -r.load_input.dead_load_roof * bay, case_name)
         # Wall dead: global -Y on columns
         if r.load_input.dead_load_wall > 0:
@@ -372,8 +375,11 @@ class PyNiteSolver(AnalysisSolver):
 
     def _apply_live_loads(self, model, case_name, rafter_ids, bay):
         r = self._request
+        topo = r.topology
+        canopy_ids = [topo.canopy_member_ids[s]
+                      for s in ("left", "right") if topo.has_canopy(s)]
         if r.load_input.live_load_roof > 0:
-            self._apply_uniform_fy(model, rafter_ids,
+            self._apply_uniform_fy(model, rafter_ids + canopy_ids,
                                    -r.load_input.live_load_roof * bay, case_name)
 
     def _apply_wind_loads(self, model, case_name, wc, rafter_ids, column_ids, bay):

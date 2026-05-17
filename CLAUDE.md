@@ -150,6 +150,14 @@ docs/
 - **Combo naming**: ULS-1, ULS-2, ... (sequential); SLS-1, SLS-2, ... (sequential)
 - **Combo numbering in output**: ULS combos start at case 101; SLS combos start at case 201
 
+### Canvas Load Arrow Sign Convention (CRITICAL — do not confuse with solver signs)
+The `draw_loads()` function in `gui/canvas/loads.py` uses a DIFFERENT sign convention from PyNite/SpaceGass:
+- **`direction="global_y"` with `w_kn > 0` → arrow points DOWN (gravity direction)** ← use this for dead/live loads
+- **`direction="global_y"` with `w_kn < 0` → arrow points UP** ← use this for uplift
+- PyNite and SpaceGass use **negative FY** for downward loads. Never copy that sign to canvas w_kn.
+- Correct pattern for gravity loads: `{"w_kn": dead_load_roof * bay, "direction": "global_y"}` (positive, no negation)
+- Wind canopy pressures (Cp,n): positive = downward, negative = uplift — sign maps correctly to canvas.
+
 ### Wind Loads Convention
 - Input pressures are net (kPa), sign convention: +ve = pressure into surface
 - Wall loads applied as global-X forces; rafter loads applied as local-Y (normal to surface)
@@ -178,6 +186,31 @@ docs/
 - **Mono-roof**: Single pitch, no ridge node. 4 nodes, 3 members.
 - Pitch warnings: <3 deg (ponding risk), >30 deg (unusually steep)
 - `roof_pitch_2` field on `PortalFrameGeometry`; legacy `apex_position_pct` still supported for backward compat
+
+## Canopy Configuration & Wind Coefficients
+
+**`CanopyConfig`** fields: `enabled`, `attach_height`, `projection`, `pitch_deg`, `section_name`, `le_factor`. The `wind_mode`/`manual_cpn_*` fields on `CanopyConfig` are legacy — wind coefficients are now driven entirely by the Canopy sub-tab table in the GUI.
+
+**Canopy wind tab** (`gui/tabs/wind_tab.py`): The "Canopy" sub-tab lives inside `WindSurfacePanel` (added via `add_sub_tab("Canopy")`). It shows per-side:
+- `hc` / `wc` / `h (avg)` display labels and `hc/h`, `hc/wc` ratios
+- A `Surface | Ka | Cp,n | pnet` table with 3 rows: W1,W3 uplift / W2,W4 down / W5-W8 parallel
+- Cp,n values are auto-generated from `attached_canopy_cpn()` (NZS §B.4 Table B.9) via `auto_generate_canopy_coeffs(app)` and can be overridden by the user
+
+**Parameter linkage chain** (CRITICAL — must be maintained):
+- `wc` entry lives in Frame tab geometry under each canopy side (`app._canopy_wc_vars[side]` = `wc_w.var`)
+- `h` = mean roof height = `(eave_height + ridge_height) / 2` (NOT just eave height)
+- When wc or any canopy geometry changes → `_on_frame_change` → `refresh_wind_geometry` → `auto_generate_canopy_coeffs(force=False)` → refreshes Cp,n table AND calls all `app._canopy_ratio_refreshers` to update the hc/wc/h display labels
+- `app._canopy_ratio_refreshers = {side: fn}` — registered in `wind_tab._build_canopy_table`, called from `auto_generate_canopy_coeffs` and `_on_canopy_toggle_with_tab`
+- The Canopy tab button is hidden when no canopy is enabled; `_on_canopy_toggle_with_tab` in `wind_tab.py` wraps `app._on_canopy_toggle` (set by `frame_tab.py`) to add tab visibility + ratio refresh
+
+**Canvas dimensions**: Canopy dims drawn in `frame_render.py` DIM block using `_canopy_leader_dim(spine_ax, spine_ay, spine_bx, spine_by, anchor_a, anchor_b, ...)` helper. Each dimension has three pieces:
+- Arrow line (between the two spine endpoints) — drag partner of the label
+- Two extension lines (one per side) — connect the fixed geometry anchors to the dim line endpoints, stretching dynamically during drag so the user can always see what's being measured
+- Draggable label
+
+Both the arrow line and label move together via `canvas._label_partners[text_id].append(line_id)`. Extension lines are NOT partners — their geometry end stays fixed and their dim-side end is updated by an additional `<B1-Motion>` handler that reads `canvas.coords(line_id)` and re-stretches the extension lines. The stored offset in `canvas._label_offsets[key]` is applied to both the arrow line and label on each redraw, so the dimension keeps its dragged position across pan/zoom/case changes. Extension lines are recomputed from anchors → (offset spine endpoints) on each redraw. Clicking the arrow line itself also starts a drag. Geometry (pitch_deg, projection) is passed through `geom["canopies"][side]` dict in `diagram_controller.draw_preview()`.
+
+**Validation**: `_make_tip_updater` in `frame_tab.py` accepts `eave_w` parameter and shows a red error when `attach_height > eave_height`. Eave height changes also trigger this check via `app.eave.var.trace_add("write", _update_tip)`.
 
 ## Base Supports
 

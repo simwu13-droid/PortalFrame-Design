@@ -120,6 +120,11 @@ def collect_config(app) -> dict:
         if ev is None:
             continue
         try:
+            cpn_table = {
+                k: v.get()
+                for k, v in getattr(app, "_canopy_cpn_vars", {}).get(side, {}).items()
+            }
+            wc_var = getattr(app, "_canopy_wc_vars", {}).get(side)
             cfg[f"canopy_{side}"] = {
                 "enabled": bool(ev.get()),
                 "attach_height": float(getattr(app, f"{prefix}_attach").get()),
@@ -127,9 +132,8 @@ def collect_config(app) -> dict:
                 "pitch_deg":     float(getattr(app, f"{prefix}_pitch").get()),
                 "section_name":  getattr(app, f"{prefix}_section").get(),
                 "le_factor":     float(getattr(app, f"{prefix}_le_factor").get()),
-                "wind_mode":     getattr(app, f"{prefix}_wind_mode").get(),
-                "manual_cpn_upper": float(getattr(app, f"{prefix}_cpn_upper").get()),
-                "manual_cpn_lower": float(getattr(app, f"{prefix}_cpn_lower").get()),
+                "cpn_table":     cpn_table,
+                "wc":            wc_var.get() if wc_var is not None else "",
             }
         except AttributeError:
             pass
@@ -295,9 +299,16 @@ def apply_config(app, cfg: dict):
             getattr(app, f"{prefix}_pitch").set(c.get("pitch_deg", 5.0))
             getattr(app, f"{prefix}_section").set(c.get("section_name", ""))
             getattr(app, f"{prefix}_le_factor").set(c.get("le_factor", 1.0))
-            getattr(app, f"{prefix}_wind_mode").set(c.get("wind_mode", "auto"))
-            getattr(app, f"{prefix}_cpn_upper").set(c.get("manual_cpn_upper", 0.0))
-            getattr(app, f"{prefix}_cpn_lower").set(c.get("manual_cpn_lower", 0.0))
+            # Restore cpn_table and wc if present (new format)
+            for k, v in c.get("cpn_table", {}).items():
+                sv = getattr(app, "_canopy_cpn_vars", {}).get(side, {}).get(k)
+                if sv is not None:
+                    sv.set(v)
+            wc_saved = c.get("wc", "")
+            if wc_saved:
+                wc_sv = getattr(app, "_canopy_wc_vars", {}).get(side)
+                if wc_sv is not None:
+                    wc_sv.set(wc_saved)
         except AttributeError:
             pass
         # Trigger toggle to show/hide sub-frame correctly

@@ -74,28 +74,15 @@ class WindSurfacePanel(tk.Frame):
         for name, direction, envelope, group in self._CASE_INFO[4:]:
             self._build_case_tab(tr_frame, name, direction, envelope)
 
-        self._case_desc = tk.Label(
-            self, text="", font=FONT_SMALL,
-            fg=COLORS["fg_dim"], bg=COLORS["bg_panel"], anchor="w")
-        self._case_desc.pack(fill="x", padx=4, pady=(0, 0))
-
-        # h/d hint — direction-dependent (crosswind uses d = span, transverse
-        # uses d = building length), so it lives next to the active case rather
-        # than in the Wind Parameters panel.
-        self._geom_hint = tk.Label(
-            self, text="", font=FONT_SMALL,
-            fg=COLORS["fg_dim"], bg=COLORS["bg_panel"], anchor="w")
-        self._geom_hint.pack(fill="x", padx=4, pady=(0, 2))
-
-        tab_bar = tk.Frame(self, bg=COLORS["bg"])
-        tab_bar.pack(fill="x")
+        self._tab_bar = tk.Frame(self, bg=COLORS["bg"])
+        self._tab_bar.pack(fill="x")
 
         self._sub_tabs = {}
         self._sub_tab_btns = {}
         self._active_sub = None
 
         for name in ("Walls", "Roof"):
-            btn = tk.Label(tab_bar, text=f"  {name}  ", font=FONT_BOLD,
+            btn = tk.Label(self._tab_bar, text=f"  {name}  ", font=FONT_BOLD,
                            fg=COLORS["fg_dim"], bg=COLORS["bg"],
                            cursor="hand2", padx=8, pady=4)
             btn.pack(side="left")
@@ -105,9 +92,45 @@ class WindSurfacePanel(tk.Frame):
             page = tk.Frame(self, bg=COLORS["bg_panel"])
             self._sub_tabs[name] = page
 
+        # Case description and h/d hint live inside the Roof page (they're
+        # only meaningful when viewing the roof Cp,e table).
+        roof_page = self._sub_tabs["Roof"]
+        self._case_desc = tk.Label(
+            roof_page, text="", font=FONT_SMALL,
+            fg=COLORS["fg_dim"], bg=COLORS["bg_panel"], anchor="w")
+        self._case_desc.pack(fill="x", padx=4, pady=(4, 0))
+
+        self._geom_hint = tk.Label(
+            roof_page, text="", font=FONT_SMALL,
+            fg=COLORS["fg_dim"], bg=COLORS["bg_panel"], anchor="w")
+        self._geom_hint.pack(fill="x", padx=4, pady=(0, 2))
+
         build_walls_page(self, self._sub_tabs["Walls"])
-        build_roof_page(self, self._sub_tabs["Roof"])
+        build_roof_page(self, roof_page)
         self._select_sub("Walls")
+
+    def add_sub_tab(self, name: str) -> tk.Frame:
+        """Append a named sub-tab (initially hidden) and return its content frame."""
+        btn = tk.Label(self._tab_bar, text=f"  {name}  ", font=FONT_BOLD,
+                       fg=COLORS["fg_dim"], bg=COLORS["bg"],
+                       cursor="hand2", padx=8, pady=4)
+        btn.bind("<Button-1>", lambda e, n=name: self._select_sub(n))
+        self._sub_tab_btns[name] = btn
+        page = tk.Frame(self, bg=COLORS["bg_panel"])
+        self._sub_tabs[name] = page
+        return page
+
+    def set_sub_tab_visible(self, name: str, visible: bool):
+        """Show or hide a sub-tab button; switches away if it was active."""
+        btn = self._sub_tab_btns.get(name)
+        if btn is None:
+            return
+        if visible:
+            btn.pack(side="left")
+        else:
+            btn.pack_forget()
+            if self._active_sub == name:
+                self._select_sub("Walls")
 
     def _build_case_tab(self, parent, name, direction, envelope):
         """Build a single wind case tab button.

@@ -303,10 +303,18 @@ class SpaceGassWriter:
         bay = self.bay_spacing
         lines = ["MEMBFORCES"]
 
+        # Canopy member IDs (empty list when no canopies enabled)
+        canopy_ids = [
+            self.topology.canopy_member_ids[s]
+            for s in ("left", "right")
+            if hasattr(self.topology, "canopy_member_ids")
+            and self.topology.has_canopy(s)
+        ]
+
         # Case 1: Dead Load (G) — gravity loads downward (global -Y)
         if self.loads.dead_load_roof > 0:
             w = -self.loads.dead_load_roof * bay
-            for mem in rafter_ids:
+            for mem in rafter_ids + canopy_ids:
                 lines.append(
                     f"1,{mem},1,G,%,0.0,100.0,0.0,0.0,{w:.4f},{w:.4f},0.0,0.0"
                 )
@@ -317,10 +325,10 @@ class SpaceGassWriter:
                     f"1,{mem},1,G,%,0.0,100.0,0.0,0.0,{w:.4f},{w:.4f},0.0,0.0"
                 )
 
-        # Case 2: Live Load (Q) — gravity on rafters (global -Y)
+        # Case 2: Live Load (Q) — gravity on rafters + canopy arms (global -Y)
         if self.loads.live_load_roof > 0:
             w = -self.loads.live_load_roof * bay
-            for mem in rafter_ids:
+            for mem in rafter_ids + canopy_ids:
                 lines.append(
                     f"2,{mem},1,G,%,0.0,100.0,0.0,0.0,{w:.4f},{w:.4f},0.0,0.0"
                 )

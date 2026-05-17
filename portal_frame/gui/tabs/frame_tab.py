@@ -1,5 +1,6 @@
 """Frame tab — geometry, sections, loads, design-check inputs."""
 
+import math
 import tkinter as tk
 from tkinter import ttk
 
@@ -9,15 +10,80 @@ from portal_frame.gui.stiffener_editor import StiffenerEditor
 from portal_frame.models.geometry import PortalFrameGeometry
 
 
+def _make_tip_updater(attach_w, proj_w, pitch_w, tip_label, eave_w=None):
+    """Return a trace callback that keeps the tip-height label up to date.
+
+    Also flags attach_height > eave_height as an error (canopy can't attach
+    above the column eave).
+    """
+    def _update(*_):
+        try:
+            attach = attach_w.get()
+            ht = attach - proj_w.get() * math.tan(math.radians(pitch_w.get()))
+            err_color = COLORS.get("danger", COLORS.get("error", "#e06c75"))
+
+            if eave_w is not None:
+                try:
+                    eave = eave_w.get()
+                except Exception:
+                    eave = None
+                if eave is not None and attach > eave + 1e-6:
+                    tip_label.config(
+                        text=f"!!! ATTACH {attach:.2f}m > EAVE {eave:.2f}m — "
+                             f"canopy attaches to the column, can't be above the eave",
+                        fg=err_color)
+                    return
+
+            warn = " *** < 2.1m clearance" if ht < 2.1 else ""
+            color = COLORS.get("warning", "#e5c07b") if ht < 2.1 else COLORS["fg_dim"]
+            tip_label.config(text=f"Tip height: {ht:.2f}m{warn}", fg=color)
+        except Exception:
+            tip_label.config(text="")
+    return _update
+
+
 def build_frame_tab(app, parent):
     pad = {"padx": 10, "pady": (0, 2)}
+    sub_pad = {"padx": 10, "pady": (0, 2)}
 
+    # ── Canopy toggle infrastructure ──────────────────────────────────────
+    # Defined early so every section below can register sub-frames before
+    # the toggle is called at runtime. Each side's list holds inner frames
+    # in multiple sections; _on_canopy_toggle packs/forgets all of them.
+    app._canopy_detail_frames = {"left": [], "right": []}
+
+    def _on_canopy_toggle(side):
+        enabled = getattr(app, f"canopy_{side}_enabled").get()
+        for frm in app._canopy_detail_frames.get(side, []):
+            if enabled:
+                frm.pack(fill="x")
+            else:
+                frm.pack_forget()
+        any_on = any(
+            getattr(app, f"canopy_{s}_enabled", None) and
+            getattr(app, f"canopy_{s}_enabled").get()
+            for s in ("left", "right")
+        )
+        if hasattr(app, "_canopy_wind_frame"):
+            if any_on:
+                app._canopy_wind_frame.pack(fill="x")
+            else:
+                app._canopy_wind_frame.pack_forget()
+        if hasattr(app, "_canopy_sls_frame"):
+            if any_on:
+                app._canopy_sls_frame.pack(fill="x")
+            else:
+                app._canopy_sls_frame.pack_forget()
+        app._on_frame_change()
+
+    app._on_canopy_toggle = _on_canopy_toggle
+
+    # ── GEOMETRY ─────────────────────────────────────────────────────────
     app._section_header(parent, "GEOMETRY")
 
     # Roof type selector
     roof_type_frame = tk.Frame(parent, bg=COLORS["bg_panel"])
     roof_type_frame.pack(fill="x", **pad)
-
     tk.Label(roof_type_frame, text="Roof Type", font=FONT, fg=COLORS["fg"],
              bg=COLORS["bg_panel"], width=14, anchor="w").pack(side="left")
     app.roof_type_var = tk.StringVar(value="gable")
@@ -63,11 +129,96 @@ def build_frame_tab(app, parent):
     app.building_depth.pack(fill="x", **pad)
     app.building_depth.bind_change(app._on_frame_change)
 
+    # Canopy enables + geometry (within GEOMETRY section)
+    if not hasattr(app, "_canopy_wc_vars"):
+        app._canopy_wc_vars = {}
+    for side in ("left", "right"):
+        label = "Left" if side == "left" else "Right"
+        prefix = f"canopy_{side}"
+
+        enabled_var = tk.BooleanVar(value=False)
+        setattr(app, f"{prefix}_enabled", enabled_var)
+
+        toggle_row = tk.Frame(parent, bg=COLORS["bg_panel"])
+        toggle_row.pack(fill="x", padx=10, pady=(6 if side == "left" else 2, 2))
+        tk.Checkbutton(
+            toggle_row, variable=enabled_var,
+            text=f"Enable {label} canopy", font=FONT,
+            bg=COLORS["bg_panel"], fg=COLORS["fg"],
+            activebackground=COLORS["bg_panel"],
+            selectcolor=COLORS["bg_input"], highlightthickness=0, bd=0,
+            command=lambda s=side: _on_canopy_toggle(s),
+        ).pack(side="left")
+
+        # Outer wrapper always packed (maintains position); inner shows/hides
+        outer = tk.Frame(parent, bg=COLORS["bg_panel"])
+        outer.pack(fill="x")
+        inner = tk.Frame(outer, bg=COLORS["bg_panel"])
+        app._canopy_detail_frames[side].append(inner)
+        setattr(app, f"{prefix}_frame", inner)  # persistence compat
+
+        try:
+            eave_default = app.eave.get()
+        except Exception:
+            eave_default = 4.5
+
+        attach_w = LabeledEntry(inner, "Attach height", eave_default, "m")
+        attach_w.pack(fill="x", **sub_pad)
+        setattr(app, f"{prefix}_attach", attach_w)
+
+        proj_w = LabeledEntry(inner, "Projection", 2.4, "m")
+        proj_w.pack(fill="x", **sub_pad)
+        setattr(app, f"{prefix}_proj", proj_w)
+
+        pitch_w = LabeledEntry(inner, "Pitch", 5.0, "deg")
+        pitch_w.pack(fill="x", **sub_pad)
+        setattr(app, f"{prefix}_pitch", pitch_w)
+
+        try:
+            proj_default = float(getattr(app, f"{prefix}_proj").get())
+        except Exception:
+            proj_default = 2.4
+        wc_w = LabeledEntry(inner, "Canopy width wc", round(proj_default, 3), "m")
+        wc_w.pack(fill="x", **sub_pad)
+        setattr(app, f"{prefix}_wc", wc_w)
+        app._canopy_wc_vars[side] = wc_w.var
+        # Tooltip-only description (no permanent label — hover to reveal)
+        _TIP = ("Width of canopy into the page (NZS §B.4 wc)\n"
+                "Defaults to projection. Enter separately if the canopy\n"
+                "width into the page differs from the arm projection.")
+        for _w in [wc_w] + list(wc_w.winfo_children()):
+            try:
+                from portal_frame.gui.dialogs.helpers import attach_tooltip
+                attach_tooltip(_w, _TIP)
+            except Exception:
+                pass
+        def _on_wc_change(*_):
+            app._on_frame_change()
+            for fn in getattr(app, "_canopy_ratio_refreshers", {}).values():
+                try:
+                    fn()
+                except Exception:
+                    pass
+        wc_w.var.trace_add("write", _on_wc_change)
+
+        tip_label = tk.Label(inner, text="", font=FONT_SMALL,
+                             fg=COLORS["fg_dim"], bg=COLORS["bg_panel"], anchor="w")
+        tip_label.pack(fill="x", padx=10, pady=(0, 2))
+        setattr(app, f"{prefix}_tip_label", tip_label)
+
+        _update_tip = _make_tip_updater(attach_w, proj_w, pitch_w, tip_label,
+                                        eave_w=app.eave)
+        for w in (attach_w, proj_w, pitch_w):
+            w.var.trace_add("write", _update_tip)
+        # Eave height changes should refresh the attach>eave warning too
+        app.eave.var.trace_add("write", _update_tip)
+        _update_tip()
+        for w in (attach_w, proj_w, pitch_w):
+            w.var.trace_add("write", lambda *_: app._on_frame_change())
+
+    # ── MEMBER SECTIONS ───────────────────────────────────────────────────
     app._section_header(parent, "MEMBER SECTIONS")
 
-    # Top toggle — when ON, each member shows the segment editor; when OFF,
-    # each member shows a single base-section combo. Existing state variable
-    # name retained so all downstream code keeps working.
     member_toggle_row = tk.Frame(parent, bg=COLORS["bg_panel"])
     member_toggle_row.pack(fill="x", padx=10, pady=(2, 4))
     app._stif_header = member_toggle_row
@@ -81,7 +232,6 @@ def build_frame_tab(app, parent):
         command=lambda: app._on_stiffeners_enabled_change(),
     ).pack(side="left")
 
-    # Rafter sub-panel — combo (simple) + editor wrapper (advanced).
     app.raf_section = LabeledCombo(
         parent, "Rafter", values=app.section_names, default="650180295S2", width=24
     )
@@ -99,7 +249,6 @@ def build_frame_tab(app, parent):
     )
     app._rafter_stiffener_editor.pack(fill="x")
 
-    # Column sub-panel — combo + editor wrapper.
     app.col_section = LabeledCombo(
         parent, "Column", values=app.section_names, default="63020S2", width=24
     )
@@ -117,14 +266,30 @@ def build_frame_tab(app, parent):
     )
     app._column_stiffener_editor.pack(fill="x")
 
+    # Canopy section combos (shown when that side's canopy is enabled)
+    _sec_names = list(getattr(app, "section_names", []))
+    _sec_default = _sec_names[0] if _sec_names else ""
+    for side in ("left", "right"):
+        prefix = f"canopy_{side}"
+        lbl = "Canopy L" if side == "left" else "Canopy R"
+
+        outer = tk.Frame(parent, bg=COLORS["bg_panel"])
+        outer.pack(fill="x")
+        inner = tk.Frame(outer, bg=COLORS["bg_panel"])
+        app._canopy_detail_frames[side].append(inner)
+
+        sec_combo = LabeledCombo(inner, lbl, values=_sec_names,
+                                  default=_sec_default, width=24)
+        sec_combo.pack(fill="x", **sub_pad)
+        setattr(app, f"{prefix}_section", sec_combo)
+        sec_combo.var.trace_add("write", lambda *_: app._on_frame_change())
+
     app.sec_info = tk.Label(parent, text="", font=FONT_SMALL,
                             fg=COLORS["fg_dim"], bg=COLORS["bg_panel"],
                             anchor="w", justify="left")
     app.sec_info.pack(fill="x", padx=10, pady=(0, 4))
     app._update_section_info()
 
-    # Single shared optimisation entry point — always visible. Works for both
-    # the split ("varies along beam") and non-split cases (see _open_optimiser).
     app._suggest_wrap = tk.Frame(parent, bg=COLORS["bg_panel"])
     app._suggest_wrap.pack(fill="x", padx=10, pady=(2, 6))
     ttk.Button(
@@ -132,16 +297,15 @@ def build_frame_tab(app, parent):
         command=lambda: _open_optimiser(app),
     ).pack(anchor="e", padx=4, pady=(2, 4))
 
-    # The `_stiffener_body` reference is kept for backward compat with code
-    # that checks for its existence; it's now a no-op container.
+    # Vestigial frame kept for backward compat with hasattr checks.
     app._stiffener_body = tk.Frame(parent, bg=COLORS["bg_panel"])
 
     app._column_stiffener_editor.set_mass_lookup(lambda: app.section_library)
     app._rafter_stiffener_editor.set_mass_lookup(lambda: app.section_library)
 
-    # Apply initial visibility (toggle OFF → combos shown, editors hidden).
     app._on_stiffeners_enabled_change()
 
+    # ── EFFECTIVE LENGTHS ─────────────────────────────────────────────────
     app._section_header(parent, "EFFECTIVE LENGTHS  (ULS Capacity Check)")
 
     app.col_Le = LabeledEntry(parent, "Column unbraced L", 4.5, "m")
@@ -152,6 +316,22 @@ def build_frame_tab(app, parent):
     app.raf_Le.pack(fill="x", **pad)
     app.raf_Le.bind_change(app._on_design_input_change)
 
+    # Canopy Le factors (shown when that side's canopy is enabled)
+    for side in ("left", "right"):
+        prefix = f"canopy_{side}"
+        lbl = "Canopy L Le factor" if side == "left" else "Canopy R Le factor"
+
+        outer = tk.Frame(parent, bg=COLORS["bg_panel"])
+        outer.pack(fill="x")
+        inner = tk.Frame(outer, bg=COLORS["bg_panel"])
+        app._canopy_detail_frames[side].append(inner)
+
+        le_w = LabeledEntry(inner, lbl, 1.0, "")
+        le_w.pack(fill="x", **sub_pad)
+        le_w.var.trace_add("write", lambda *_: app._on_frame_change())
+        setattr(app, f"{prefix}_le_factor", le_w)
+
+    # ── SUPPORTS ──────────────────────────────────────────────────────────
     app._section_header(parent, "SUPPORTS")
 
     sup_frame = tk.Frame(parent, bg=COLORS["bg_panel"])
@@ -176,13 +356,11 @@ def build_frame_tab(app, parent):
         row=0, column=1, padx=(10, 4))
     _mk_radio(0, app.left_support, "Fixed", "fixed").grid(
         row=0, column=2, padx=(0, 4))
-    _mk_radio(0, app.left_support, "Partial", "partial").grid(
-        row=0, column=3)
+    _mk_radio(0, app.left_support, "Partial", "partial").grid(row=0, column=3)
 
     # Right base
     tk.Label(sup_frame, text="Right Base", font=FONT, fg=COLORS["fg"],
-             bg=COLORS["bg_panel"]).grid(row=1, column=0, sticky="w",
-                                          pady=(4, 0))
+             bg=COLORS["bg_panel"]).grid(row=1, column=0, sticky="w", pady=(4, 0))
     app.right_support = tk.StringVar(value="pinned")
     _mk_radio(1, app.right_support, "Pinned", "pinned").grid(
         row=1, column=1, padx=(10, 4), pady=(4, 0))
@@ -191,21 +369,18 @@ def build_frame_tab(app, parent):
     _mk_radio(1, app.right_support, "Partial", "partial").grid(
         row=1, column=3, pady=(4, 0))
 
-    # Shared fixity percent entry (row 2, spanning)
+    # Shared fixity percent entry
     tk.Label(sup_frame, text="Fixity", font=FONT, fg=COLORS["fg"],
-             bg=COLORS["bg_panel"]).grid(row=2, column=0, sticky="w",
-                                          pady=(6, 0))
+             bg=COLORS["bg_panel"]).grid(row=2, column=0, sticky="w", pady=(6, 0))
     app.fixity_pct = tk.StringVar(value="0")
     app._fixity_entry = tk.Entry(
         sup_frame, textvariable=app.fixity_pct, width=6, font=FONT,
         fg=COLORS["fg"], bg=COLORS["bg_input"],
         insertbackground=COLORS["fg"], relief="flat",
     )
-    app._fixity_entry.grid(row=2, column=1, padx=(10, 4), pady=(6, 0),
-                           sticky="w")
+    app._fixity_entry.grid(row=2, column=1, padx=(10, 4), pady=(6, 0), sticky="w")
     tk.Label(sup_frame, text="%", font=FONT, fg=COLORS["fg"],
-             bg=COLORS["bg_panel"]).grid(row=2, column=2, sticky="w",
-                                          pady=(6, 0))
+             bg=COLORS["bg_panel"]).grid(row=2, column=2, sticky="w", pady=(6, 0))
 
     app.sls_partial_only = tk.BooleanVar(value=True)
     tk.Checkbutton(
@@ -243,160 +418,6 @@ def build_frame_tab(app, parent):
 
     app._update_fixity_entry_state = _update_fixity_entry_state
     _update_fixity_entry_state()
-
-    # ── CANOPY ───────────────────────────────────────────────────────────
-    app._section_header(parent, "CANOPY (optional)")
-
-    def _build_canopy_side(side):
-        prefix = f"canopy_{side}"
-        label = "Left" if side == "left" else "Right"
-
-        toggle_row = tk.Frame(parent, bg=COLORS["bg_panel"])
-        toggle_row.pack(fill="x", padx=10, pady=(4, 2))
-        enabled_var = tk.BooleanVar(value=False)
-        setattr(app, f"{prefix}_enabled", enabled_var)
-        tk.Checkbutton(
-            toggle_row, variable=enabled_var,
-            text=f"Enable {label} canopy", font=FONT,
-            bg=COLORS["bg_panel"], fg=COLORS["fg"],
-            activebackground=COLORS["bg_panel"],
-            selectcolor=COLORS["bg_input"], highlightthickness=0, bd=0,
-            command=lambda s=side: _on_canopy_toggle(s),
-        ).pack(side="left")
-
-        sub = tk.Frame(parent, bg=COLORS["bg_panel"])
-        setattr(app, f"{prefix}_frame", sub)
-
-        try:
-            eave_default = app.eave.get()
-        except Exception:
-            eave_default = 4.5
-
-        mode_var = tk.StringVar(value="auto")
-        setattr(app, f"{prefix}_wind_mode", mode_var)
-
-        sub_pad = {"padx": 10, "pady": (0, 2)}
-        attach_w = LabeledEntry(sub, "Attach height", eave_default, "m")
-        attach_w.pack(fill="x", **sub_pad)
-        setattr(app, f"{prefix}_attach", attach_w)
-
-        proj_w = LabeledEntry(sub, "Projection", 2.4, "m")
-        proj_w.pack(fill="x", **sub_pad)
-        setattr(app, f"{prefix}_proj", proj_w)
-
-        pitch_w = LabeledEntry(sub, "Pitch", 5.0, "deg")
-        pitch_w.pack(fill="x", **sub_pad)
-        setattr(app, f"{prefix}_pitch", pitch_w)
-
-        sec_names = list(getattr(app, "section_names", []))
-        sec_default = sec_names[0] if sec_names else ""
-        sec_combo = LabeledCombo(sub, "Section", values=sec_names, default=sec_default)
-        sec_combo.pack(fill="x", **sub_pad)
-        setattr(app, f"{prefix}_section", sec_combo)
-
-        le_w = LabeledEntry(sub, "Le factor", 1.0, "")
-        le_w.pack(fill="x", **sub_pad)
-        setattr(app, f"{prefix}_le_factor", le_w)
-
-        # Live tip height label
-        tip_label = tk.Label(sub, text="", font=FONT_SMALL,
-                             fg=COLORS["fg_dim"], bg=COLORS["bg_panel"], anchor="w")
-        tip_label.pack(fill="x", padx=10, pady=(0, 2))
-        setattr(app, f"{prefix}_tip_label", tip_label)
-
-        def _update_tip(*_):
-            import math as _m
-            try:
-                ht = attach_w.get() - proj_w.get() * _m.tan(_m.radians(pitch_w.get()))
-                warn  = " *** < 2.1m clearance" if ht < 2.1 else ""
-                color = COLORS.get("warning", "#e5c07b") if ht < 2.1 else COLORS["fg_dim"]
-                tip_label.config(text=f"Tip height: {ht:.2f}m{warn}", fg=color)
-            except Exception:
-                tip_label.config(text="")
-        for w in (attach_w, proj_w, pitch_w):
-            w.var.trace_add("write", _update_tip)
-        _update_tip()
-
-        # Wind mode radio buttons
-        mode_row = tk.Frame(sub, bg=COLORS["bg_panel"])
-        mode_row.pack(fill="x", padx=10, pady=(0, 2))
-        tk.Label(mode_row, text="Wind mode", font=FONT, fg=COLORS["fg"],
-                 bg=COLORS["bg_panel"], width=14, anchor="w").pack(side="left")
-        for val, txt in [("auto", "Auto §B.4"), ("manual", "Manual")]:
-            tk.Radiobutton(
-                mode_row, text=txt, variable=mode_var, value=val,
-                font=FONT, fg=COLORS["fg"], bg=COLORS["bg_panel"],
-                selectcolor=COLORS["bg_input"], activebackground=COLORS["bg_panel"],
-                command=lambda s=side: _on_wind_mode_change(s),
-            ).pack(side="left", padx=(0, 8))
-
-        manual_frame = tk.Frame(sub, bg=COLORS["bg_panel"])
-        setattr(app, f"{prefix}_manual_frame", manual_frame)
-        cpn_up_w = LabeledEntry(manual_frame, "Cp,n upper", 0.0, "")
-        cpn_up_w.pack(fill="x", **sub_pad)
-        setattr(app, f"{prefix}_cpn_upper", cpn_up_w)
-        cpn_lo_w = LabeledEntry(manual_frame, "Cp,n lower", 0.0, "")
-        cpn_lo_w.pack(fill="x", **sub_pad)
-        setattr(app, f"{prefix}_cpn_lower", cpn_lo_w)
-
-        for w in (attach_w, proj_w, pitch_w, le_w, cpn_up_w, cpn_lo_w):
-            w.var.trace_add("write", lambda *_: app._on_frame_change())
-        sec_combo.var.trace_add("write", lambda *_: app._on_frame_change())
-
-    def _on_canopy_toggle(side):
-        prefix = f"canopy_{side}"
-        sub     = getattr(app, f"{prefix}_frame")
-        enabled = getattr(app, f"{prefix}_enabled").get()
-        if enabled:
-            sub.pack(fill="x")
-        else:
-            sub.pack_forget()
-        _update_canopy_sls_visibility()
-        app._on_frame_change()
-
-    def _on_wind_mode_change(side):
-        prefix = f"canopy_{side}"
-        manual = getattr(app, f"{prefix}_manual_frame")
-        if getattr(app, f"{prefix}_wind_mode").get() == "manual":
-            manual.pack(fill="x")
-        else:
-            manual.pack_forget()
-        app._on_frame_change()
-
-    def _update_canopy_sls_visibility():
-        any_on = (
-            (hasattr(app, "canopy_left_enabled")  and app.canopy_left_enabled.get()) or
-            (hasattr(app, "canopy_right_enabled") and app.canopy_right_enabled.get())
-        )
-        if any_on:
-            app._canopy_sls_frame.pack(fill="x", padx=10, pady=(4, 2))
-        else:
-            app._canopy_sls_frame.pack_forget()
-
-    _build_canopy_side("left")
-    _build_canopy_side("right")
-
-    # SLS limit row (hidden until a canopy is enabled)
-    app._canopy_sls_frame     = tk.Frame(parent, bg=COLORS["bg_panel"])
-    app.canopy_tip_ratio_wind = tk.DoubleVar(value=120.0)
-    app.canopy_tip_ratio_eq   = tk.DoubleVar(value=240.0)
-    sls_row = tk.Frame(app._canopy_sls_frame, bg=COLORS["bg_panel"])
-    sls_row.pack(fill="x")
-    tk.Label(sls_row, text="Canopy tip defl.", font=FONT, fg=COLORS["fg"],
-             bg=COLORS["bg_panel"], width=16, anchor="w").pack(side="left")
-    tk.Label(sls_row, text="wind P/", font=FONT, fg=COLORS["fg"],
-             bg=COLORS["bg_panel"]).pack(side="left")
-    tk.Entry(sls_row, textvariable=app.canopy_tip_ratio_wind, width=5,
-             font=FONT, bg=COLORS["bg_input"], fg=COLORS["fg"],
-             insertbackground=COLORS["fg"]).pack(side="left", padx=(0, 8))
-    tk.Label(sls_row, text="EQ P/", font=FONT, fg=COLORS["fg"],
-             bg=COLORS["bg_panel"]).pack(side="left")
-    tk.Entry(sls_row, textvariable=app.canopy_tip_ratio_eq, width=5,
-             font=FONT, bg=COLORS["bg_input"], fg=COLORS["fg"],
-             insertbackground=COLORS["fg"]).pack(side="left")
-
-    # Store toggle callback for persistence.py to call
-    app._on_canopy_toggle = _on_canopy_toggle
 
 
 def on_frame_change(app, *args):
@@ -466,14 +487,9 @@ def _open_optimiser(app):
     available = list(app.section_library.keys())
     held_col = getattr(app, "_column_stiffener_layout", None)
     held_raf = getattr(app, "_rafter_stiffener_layout", None)
-    # When "Member varies along beam" is OFF, force the optimiser to consider
-    # only uniform single-section layouts (no splits).
     allow_splits = bool(app.stiffeners_enabled.get())
 
     def _apply_single_section(layout, set_combo):
-        """Pull the section name out of a uniform 1-segment layout and set it
-        on the base combo. No-op if the result is multi-segment.
-        """
         if layout is None or not layout.segments:
             return False
         if len(layout.segments) != 1:
@@ -589,9 +605,6 @@ def build_geometry(app) -> PortalFrameGeometry:
                 pitch_deg=float(getattr(app, f"{prefix}_pitch").get()),
                 section_name=getattr(app, f"{prefix}_section").get(),
                 le_factor=float(getattr(app, f"{prefix}_le_factor").get()),
-                wind_mode=getattr(app, f"{prefix}_wind_mode").get(),
-                manual_cpn_upper=float(getattr(app, f"{prefix}_cpn_upper").get()),
-                manual_cpn_lower=float(getattr(app, f"{prefix}_cpn_lower").get()),
             )
             setattr(geometry, f"canopy_{side}", cfg)
 

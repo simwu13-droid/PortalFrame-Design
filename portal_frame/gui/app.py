@@ -558,9 +558,6 @@ class PortalFrameApp(tk.Tk):
             pitch_deg=float(getattr(self, f"{prefix}_pitch").get()),
             section_name=getattr(self, f"{prefix}_section").get(),
             le_factor=float(getattr(self, f"{prefix}_le_factor").get()),
-            wind_mode=getattr(self, f"{prefix}_wind_mode").get(),
-            manual_cpn_upper=float(getattr(self, f"{prefix}_cpn_upper").get()),
-            manual_cpn_lower=float(getattr(self, f"{prefix}_cpn_lower").get()),
         )
 
     def _open_member_popout(self, mid):
