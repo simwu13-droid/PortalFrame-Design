@@ -1,0 +1,101 @@
+"""World-anchored QLabel overlays for the pyvistaqt canvas.
+
+Core M1 spike. Proves Qt widgets can be glued to 3D world coordinates
+on top of a VTK-rendered canvas. Reused by M2+ tabs for dimensions,
+utilisation badges, deflection ratios, reaction values, etc.
+
+Mechanism
+---------
+1. Each label stores a 3D anchor (x, y, z).
+2. A VTK ``EndEvent`` observer on the renderer fires after every render
+   (pan, zoom, programmatic camera changes, resize) and reprojects the
+   anchor to display coords, then moves the QLabel.
+3. VTK display Y is bottom-up; Qt Y is top-down — flip via render height.
+4. The label is a child of the same QWidget that holds the QtInteractor;
+   ``mapTo`` translates from the plotter's local coords to the parent's.
+5. Drag support added in Task 5.
+"""
+from __future__ import annotations
+
+import vtk
+from PySide6.QtCore import QPoint
+from PySide6.QtWidgets import QLabel, QWidget
+from pyvistaqt import QtInteractor
+
+
+class WorldAnchoredLabel(QLabel):
+    """A QLabel glued to a 3D world coordinate via VTK projection."""
+
+    def __init__(
+        self,
+        text: str,
+        anchor_xyz: tuple[float, float, float],
+        plotter: QtInteractor,
+        parent: QWidget,
+        draggable: bool = True,
+    ) -> None:
+        super().__init__(text, parent)
+        self.anchor_xyz = anchor_xyz
+        self._plotter = plotter
+        self._renderer = plotter.renderer
+        self._screen_offset = QPoint(0, 0)
+        self._draggable = draggable
+        self._drag_start_local: QPoint | None = None
+        self._drag_start_offset: QPoint | None = None
+
+        # Default style — caller may override with setStyleSheet.
+        self.setStyleSheet(
+            "QLabel { background: rgba(40, 40, 48, 220); "
+            "color: #ffffff; padding: 3px 6px; "
+            "border: 1px solid #007acc; }"
+        )
+        self.adjustSize()
+
+        # EndEvent fires after every VTK render.
+        self._observer_tag = self._renderer.AddObserver(
+            vtk.vtkCommand.EndEvent, self._on_render
+        )
+        self._observer_attached = True
+        self.reposition()
+
+    # --- Public API ------------------------------------------------------
+
+    def set_anchor(self, x: float, y: float, z: float = 0.0) -> None:
+        self.anchor_xyz = (x, y, z)
+        self.reposition()
+
+    def reposition(self) -> None:
+        """Project anchor world point to screen and move the label."""
+        x, y, z = self.anchor_xyz
+        self._renderer.SetWorldPoint(x, y, z, 1.0)
+        self._renderer.WorldToDisplay()
+        dx, dy, _ = self._renderer.GetDisplayPoint()
+
+        # VTK Y is bottom-up; Qt Y is top-down.
+        h = self._plotter.height()
+        screen_x = int(round(dx)) - self.width() // 2 + self._screen_offset.x()
+        screen_y = int(round(h - dy)) - self.height() // 2 + self._screen_offset.y()
+
+        # Translate from plotter-local to parent coords.
+        if self.parent() is self._plotter:
+            self.move(screen_x, screen_y)
+        else:
+            origin = self._plotter.mapTo(self.parent(), QPoint(0, 0))
+            self.move(origin.x() + screen_x, origin.y() + screen_y)
+
+        self.show()
+        self.raise_()
+
+    def cleanup(self) -> None:
+        """Detach VTK observer. Idempotent."""
+        if getattr(self, "_observer_attached", False):
+            try:
+                self._renderer.RemoveObserver(self._observer_tag)
+            except Exception:
+                pass
+            self._observer_attached = False
+
+    # --- VTK callback ----------------------------------------------------
+
+    def _on_render(self, caller, event) -> None:
+        self.reposition()
