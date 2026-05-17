@@ -76,3 +76,69 @@ class LabeledLineEdit(QWidget):
 
     def bind_change(self, callback: Callable[[], None]) -> None:
         self.value_changed.connect(lambda _: callback())
+
+
+class LabeledCombo(QWidget):
+    """A label + QComboBox (M1: simple, non-searchable).
+
+    Mirrors the basic select-from-list functionality of ``LabeledCombo``
+    from ``gui/widgets.py``. The searchable popup with substring filter
+    is deferred to M2 when actual tabs need it.
+
+    Public API: ``get() -> str``, ``set(value)``, ``set_values(values)``,
+    ``bind_change(callback)``, and a ``value_changed`` signal emitting
+    the new text on selection.
+    """
+
+    value_changed = Signal(str)
+
+    def __init__(
+        self,
+        label: str,
+        values: Iterable[str] | None = None,
+        default: str = "",
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+
+        self._label = QLabel(label)
+        self._label.setFont(FONT)
+        layout.addWidget(self._label)
+
+        self.combo = QComboBox()
+        self.combo.setFont(FONT_MONO)
+        self.combo.setMinimumWidth(120)
+        if values:
+            self.combo.addItems(list(values))
+        if default:
+            idx = self.combo.findText(default)
+            if idx >= 0:
+                self.combo.setCurrentIndex(idx)
+        self.combo.currentTextChanged.connect(self.value_changed.emit)
+        layout.addWidget(self.combo, stretch=1)
+
+    def get(self) -> str:
+        return self.combo.currentText()
+
+    def set(self, value: str) -> None:
+        idx = self.combo.findText(value)
+        if idx >= 0:
+            self.combo.setCurrentIndex(idx)
+
+    def set_values(self, values: Iterable[str]) -> None:
+        current = self.get()
+        self.combo.blockSignals(True)
+        self.combo.clear()
+        items = list(values)
+        self.combo.addItems(items)
+        self.combo.blockSignals(False)
+        if current in items:
+            self.set(current)
+        elif items:
+            self.set(items[0])
+
+    def bind_change(self, callback: Callable[[], None]) -> None:
+        self.value_changed.connect(lambda _: callback())

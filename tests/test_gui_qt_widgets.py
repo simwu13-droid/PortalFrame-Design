@@ -38,3 +38,49 @@ def test_labeled_line_edit_bind_change_fires(qtbot):
     w.bind_change(lambda: calls.append(True))
     w.edit.setText("42")
     assert calls == [True]
+
+
+from portal_frame.gui_qt.widgets import LabeledCombo
+
+
+@pytest.mark.usefixtures("qtbot")
+def test_labeled_combo_populates_values(qtbot):
+    w = LabeledCombo("Section", values=["C150", "C200", "C250"], default="C200")
+    qtbot.addWidget(w)
+    assert w.get() == "C200"
+    assert w.combo.count() == 3
+
+
+@pytest.mark.usefixtures("qtbot")
+def test_labeled_combo_set_value(qtbot):
+    w = LabeledCombo("Section", values=["C150", "C200", "C250"])
+    qtbot.addWidget(w)
+    w.set("C250")
+    assert w.get() == "C250"
+
+
+@pytest.mark.usefixtures("qtbot")
+def test_labeled_combo_set_values_preserves_current(qtbot):
+    w = LabeledCombo("Section", values=["C150", "C200"], default="C200")
+    qtbot.addWidget(w)
+    w.set_values(["C150", "C200", "C250"])
+    assert w.get() == "C200"
+    assert w.combo.count() == 3
+
+
+@pytest.mark.usefixtures("qtbot")
+def test_labeled_combo_set_values_clears_if_invalid(qtbot):
+    w = LabeledCombo("Section", values=["C150", "C200"], default="C200")
+    qtbot.addWidget(w)
+    w.set_values(["C300", "C400"])  # current "C200" no longer in list
+    assert w.get() == "C300"  # first item
+
+
+@pytest.mark.usefixtures("qtbot")
+def test_labeled_combo_bind_change_fires(qtbot):
+    w = LabeledCombo("Section", values=["A", "B"], default="A")
+    qtbot.addWidget(w)
+    calls = []
+    w.bind_change(lambda: calls.append(True))
+    w.set("B")
+    assert calls == [True]
