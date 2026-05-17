@@ -124,7 +124,7 @@ class WorldAnchoredLabel(QLabel):
             super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
-        if event.button() == Qt.MouseButton.LeftButton:
+        if self._draggable and event.button() == Qt.MouseButton.LeftButton:
             self._drag_start_local = None
             self._drag_start_offset = None
             event.accept()
