@@ -43,11 +43,14 @@ class FrameCanvas(QWidget):
 
     def render_topology(self, topology: FrameTopology) -> None:
         """Render topology and place node-coordinate labels."""
+        # Clear stale labels first so their cleanup doesn't mid-render.
         self._clear_node_labels()
-        render_frame(self.plotter, topology)
-        self._place_node_labels(topology)
+        # Reset camera BEFORE rendering, so the single render in
+        # render_frame() shows the new frame with the right view.
         self.plotter.reset_camera()
-        self.plotter.render()
+        render_frame(self.plotter, topology)
+        # Place labels after render_frame so the projection is fresh.
+        self._place_node_labels(topology)
 
     def clear(self) -> None:
         """Remove all frame actors and node labels."""

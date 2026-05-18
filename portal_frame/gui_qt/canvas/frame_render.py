@@ -4,8 +4,11 @@ Each Member becomes one pv.Line actor named
 ``f"{FRAME_ACTOR_PREFIX}{member_id}"`` so subsequent code (picker, overlays)
 can look up actors by member id.
 
-On each call, existing frame actors are removed first — re-rendering is the
-only way to refresh after geometry changes (pull-based sync).
+Actor management strategy: ``add_mesh(name=...)`` replaces in place, so we
+only remove actors whose member IDs are no longer present in the new topology.
+This avoids the visible "blank frame" gap that occurs when you remove-then-add
+(each ``remove_actor`` without ``render=False`` would trigger an intermediate
+VTK render, producing progressive "frame disappearing" frames).
 """
 from __future__ import annotations
 
@@ -29,19 +32,30 @@ def render_frame(
 ) -> None:
     """Draw every member of topology as a coloured line on plotter.
 
-    Existing frame actors (names starting with FRAME_ACTOR_PREFIX) are
-    removed first.
+    Actor management strategy: ``add_mesh(name=...)`` replaces in place,
+    so we only remove actors whose member IDs are no longer present in
+    the new topology. This avoids the visible "blank frame" gap that
+    occurs when you remove-then-add (each ``remove_actor`` would otherwise
+    trigger an intermediate render).
     """
     col_color = column_color or COLORS["frame_col"]
     raf_color = rafter_color or COLORS["frame_raf"]
 
+    # IDs we'll have after this call.
+    new_names = {
+        f"{FRAME_ACTOR_PREFIX}{m.id}" for m in topology.members.values()
+    }
+
+    # Remove only stale member actors (not present in new topology).
+    # render=False prevents intermediate renders during cleanup.
     existing = [
         name for name in list(plotter.renderer.actors.keys())
-        if name.startswith(FRAME_ACTOR_PREFIX)
+        if name.startswith(FRAME_ACTOR_PREFIX) and name not in new_names
     ]
     for name in existing:
-        plotter.remove_actor(name)
+        plotter.remove_actor(name, render=False)
 
+    # Add (or replace) one actor per member, all silent.
     for member in topology.members.values():
         a = topology.nodes[member.node_start]
         b = topology.nodes[member.node_end]
@@ -63,7 +77,8 @@ def render_frame(
             line_width=line_width,
             name=actor_name,
             reset_camera=False,
-            render=False,  # batch adds; caller renders once at end
+            render=False,
         )
 
+    # Single visible render at the very end.
     plotter.render()
