@@ -72,7 +72,7 @@ def build_walls_page(panel, parent: QWidget) -> None:
         grid.addWidget(_sub_hdr(text), 1, col)
 
     row = 2
-    _add_row(panel, grid, row, "windward", "Windward", "All", 0.7, 0.7)
+    _add_row(panel, grid, row, "windward", "Windward", "All", 1.0, 0.7)
     row += 1
     _add_row(panel, grid, row, "leeward", "Leeward", "", 1.0, -0.5)
     row += 1

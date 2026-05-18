@@ -66,3 +66,64 @@ def test_panel_add_and_hide_sub_tab(qtbot):
     assert not p._sub_tab_btns["Canopy"].isVisible()
     p.set_sub_tab_visible("Canopy", True)
     assert p._sub_tab_btns["Canopy"].isVisibleTo(p)
+
+
+from portal_frame.gui_qt.dialogs.wall_builders import build_walls_page
+from portal_frame.gui_qt.dialogs.roof_builders import build_roof_page
+
+
+@pytest.mark.usefixtures("qtbot")
+def test_populate_sets_windward_and_leeward(qtbot):
+    p = WindSurfacePanel(get_wind_params_fn=lambda: {
+        "qu": 1.2, "qs": 0.9, "kc_e": 0.8, "kc_i": 1.0,
+        "cpi_uplift": 0.2, "cpi_downward": -0.3})
+    qtbot.addWidget(p)
+    build_walls_page(p, p._sub_tabs["Walls"])
+    build_roof_page(p, p._sub_tabs["Roof"])
+    p.populate({
+        "walls": {"windward_cpe": 0.8, "leeward_cpe": -0.5,
+                  "side_zones": []},
+        "roof": {"type": "zones", "left_uniform": None, "right_uniform": None},
+        "building_depth": 30.0,
+    })
+    assert p._wall_vars["windward_cpe"].get() == "0.8"
+    assert p._wall_vars["leeward_cpe"].get() == "-0.5"
+
+
+@pytest.mark.usefixtures("qtbot")
+def test_recalc_pressures_writes_pnet_labels(qtbot):
+    p = WindSurfacePanel(get_wind_params_fn=lambda: {
+        "qu": 1.2, "qs": 0.9, "kc_e": 0.8, "kc_i": 1.0,
+        "cpi_uplift": 0.2, "cpi_downward": -0.3})
+    qtbot.addWidget(p)
+    build_walls_page(p, p._sub_tabs["Walls"])
+    build_roof_page(p, p._sub_tabs["Roof"])
+    p._wall_vars["windward_cpe"].set("0.7")
+    qtbot.wait(20)  # let QTimer.singleShot fire
+    # Cfig = 0.7*1*0.8 - 0.2*1.0 = 0.36; pnet = 0.36 * 1.2 = 0.432
+    lbl = p._pnet_labels["wall_windward_uplift"]
+    assert "0.43" in lbl.text() or "+0.43" in lbl.text()
+
+
+@pytest.mark.usefixtures("qtbot")
+def test_get_surface_data_round_trip(qtbot):
+    p = WindSurfacePanel()
+    qtbot.addWidget(p)
+    build_walls_page(p, p._sub_tabs["Walls"])
+    build_roof_page(p, p._sub_tabs["Roof"])
+    p._wall_vars["windward_cpe"].set("0.8")
+    sd = p.get_surface_data()
+    assert sd["windward_cpe"] == pytest.approx(0.8)
+
+
+@pytest.mark.usefixtures("qtbot")
+def test_editor_state_round_trip(qtbot):
+    p = WindSurfacePanel()
+    qtbot.addWidget(p)
+    build_walls_page(p, p._sub_tabs["Walls"])
+    build_roof_page(p, p._sub_tabs["Roof"])
+    p._wall_vars["windward_cpe"].set("0.9")
+    state = p.get_editor_state()
+    p._wall_vars["windward_cpe"].set("0.1")
+    p.set_editor_state(state)
+    assert p._wall_vars["windward_cpe"].get() == "0.9"

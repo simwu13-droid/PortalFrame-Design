@@ -259,6 +259,132 @@ class WindSurfacePanel(QWidget):
         QTimer.singleShot(0, self._recalc_pressures)
 
     def _recalc_pressures(self) -> None:
-        """No-op until Task 6 (needs wall/roof builders). Emits signal."""
         self._recalc_scheduled = False
+        if self.get_wind_params_fn is None:
+            self.surface_changed.emit()
+            return
+        try:
+            p = self.get_wind_params_fn()
+        except Exception:
+            return
+        qu = p.get("qu", 0)
+        kc_e = p.get("kc_e", 0.8)
+        kc_i = p.get("kc_i", 1.0)
+        cpi_up = p.get("cpi_uplift", 0.2)
+        cpi_dn = p.get("cpi_downward", -0.3)
+
+        def _fmt(v):
+            return f"{v:+.2f}" if v != 0 else "0.00"
+
+        wall_keys = ["windward", "leeward"] + [f"side_{i}" for i in range(4)]
+        for key in wall_keys:
+            ka_v = self._wall_vars.get(f"{key}_ka")
+            cpe_v = self._wall_vars.get(f"{key}_cpe")
+            if not ka_v or not cpe_v:
+                continue
+            try:
+                ka = float(ka_v.get())
+                cpe = float(cpe_v.get())
+            except ValueError:
+                continue
+            for env, cpi in (("uplift", cpi_up), ("downward", cpi_dn)):
+                cfig_v = round(cpe * ka * kc_e - cpi * kc_i, 4)
+                pnet = round(cfig_v * qu, 4)
+                if (lbl := self._cfig_labels.get(f"wall_{key}_{env}")):
+                    lbl.setText(_fmt(cfig_v))
+                if (lbl := self._pnet_labels.get(f"wall_{key}_{env}")):
+                    lbl.setText(_fmt(pnet))
+
+        roof_keys = {k[:-3] for k in self._roof_vars if k.endswith("_ka")}
+        for key in sorted(roof_keys):
+            ka_v = self._roof_vars.get(f"{key}_ka")
+            up_v = self._roof_vars.get(f"{key}_cpe_up")
+            dn_v = self._roof_vars.get(f"{key}_cpe_dn")
+            if not ka_v or not up_v or not dn_v:
+                continue
+            try:
+                ka = float(ka_v.get())
+                cpe_up = float(up_v.get())
+                cpe_dn = float(dn_v.get())
+            except ValueError:
+                continue
+            for env, cpi, cpe in (("uplift", cpi_up, cpe_up),
+                                  ("downward", cpi_dn, cpe_dn)):
+                cfig_v = round(cpe * ka * kc_e - cpi * kc_i, 4)
+                pnet = round(cfig_v * qu, 4)
+                if (lbl := self._cfig_labels.get(f"roof_{key}_{env}")):
+                    lbl.setText(_fmt(cfig_v))
+                if (lbl := self._pnet_labels.get(f"roof_{key}_{env}")):
+                    lbl.setText(_fmt(pnet))
+
         self.surface_changed.emit()
+
+    def populate(self, surface_data: dict) -> None:
+        """Fill table from get_surface_coefficients() output."""
+        self._roof_edits = {}
+        walls = surface_data.get("walls", {})
+        roof = surface_data.get("roof", {})
+        self._roof_uniform = {
+            "type": roof.get("type", "zones"),
+            "left_uniform": roof.get("left_uniform"),
+            "right_uniform": roof.get("right_uniform"),
+        }
+        if (v := self._wall_vars.get("windward_cpe")):
+            v.set(str(walls.get("windward_cpe", 0.7)))
+        if (v := self._wall_vars.get("leeward_cpe")):
+            v.set(str(walls.get("leeward_cpe", -0.5)))
+        for i, zone_data in enumerate(walls.get("side_zones", [])):
+            cpe = zone_data[2] if len(zone_data) > 2 else 0.0
+            if (v := self._wall_vars.get(f"side_{i}_cpe")):
+                v.set(str(cpe))
+
+        if self._active_case:
+            self._rebuild_roof_table_for(self._active_case)
+        else:
+            try:
+                from portal_frame.gui_qt.dialogs.roof_builders import rebuild_roof_table
+                rebuild_roof_table(self, "crosswind")
+            except ImportError:
+                pass
+
+        self._recalc_pressures()
+
+    def get_editor_state(self) -> dict:
+        return {
+            "wall_vars": {k: v.get() for k, v in self._wall_vars.items()},
+            "roof_edits": {c: dict(e) for c, e in self._roof_edits.items()},
+        }
+
+    def set_editor_state(self, state: dict) -> None:
+        for k, val in state.get("wall_vars", {}).items():
+            if (v := self._wall_vars.get(k)):
+                v.set(val)
+        self._roof_edits = {c: dict(e) for c, e in state.get("roof_edits", {}).items()}
+        if self._active_case:
+            self._restore_roof_edits(self._active_case)
+        self._recalc_pressures()
+
+    def get_surface_data(self) -> dict:
+        def _fv(var_dict, key, default=0.0):
+            v = var_dict.get(key)
+            if v is None:
+                return default
+            try:
+                return float(v.get())
+            except ValueError:
+                return default
+
+        ww_cpe = _fv(self._wall_vars, "windward_cpe")
+        lw_cpe = _fv(self._wall_vars, "leeward_cpe")
+        side_cpes = [
+            _fv(self._wall_vars, f"side_{i}_cpe")
+            for i in range(4)
+        ]
+        return {
+            "windward_cpe": ww_cpe,
+            "leeward_cpe": lw_cpe,
+            "side_cpes": side_cpes,
+            "roof_zones_up": [],
+            "roof_zones_dn": [],
+            "roof_uniform": self._roof_uniform,
+        }
