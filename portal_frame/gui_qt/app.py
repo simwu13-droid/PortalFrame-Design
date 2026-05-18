@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 from portal_frame.gui_qt.analysis_runner import build_request, run_pynite_analysis
 from portal_frame.gui_qt.canvas.frame_canvas import FrameCanvas
 from portal_frame.gui_qt.tabs.frame_tab import FrameTab
+from portal_frame.gui_qt.tabs.wind_tab import WindTab
 from portal_frame.io.section_library import load_all_sections
 from portal_frame.standards.cfs_check import check_all_members
 from portal_frame.standards.serviceability import (
@@ -65,8 +66,12 @@ class PortalFrameQtApp(QMainWindow):
 
         self.tabs = QTabWidget(splitter)
         self.frame_tab = FrameTab(sections=sorted(self._sections.keys()))
+        self.wind_tab = WindTab()
+        self.wind_tab.set_geometry_provider(self._geometry_for_wind)
+
         self.tabs.addTab(self.frame_tab, TAB_NAMES[0])
-        for name in TAB_NAMES[1:]:
+        self.tabs.addTab(self.wind_tab, TAB_NAMES[1])
+        for name in TAB_NAMES[2:]:
             self.tabs.addTab(QWidget(), name)
         splitter.addWidget(self.tabs)
 
@@ -87,6 +92,17 @@ class PortalFrameQtApp(QMainWindow):
     def _wire_signals(self) -> None:
         self.frame_tab.render_requested.connect(self._on_render)
         self.frame_tab.analyse_requested.connect(self._on_analyse)
+
+    def _geometry_for_wind(self) -> dict:
+        i = self.frame_tab.get_inputs()
+        return {
+            "span": i["span"],
+            "eave_height": i["eave_height"],
+            "roof_pitch": i["roof_pitch"],
+            "roof_pitch_2": i["roof_pitch_2"],
+            "building_depth": i.get("building_depth", i["span"]),
+            "roof_type": i.get("roof_type", "gable"),
+        }
 
     # --- Signal handlers ------------------------------------------------
 
@@ -129,6 +145,7 @@ class PortalFrameQtApp(QMainWindow):
                 dead_load_roof=inputs["dead_load_roof"],
                 dead_load_wall=inputs["dead_load_wall"],
                 live_load_roof=inputs["live_load_roof"],
+                wind_cases=self.wind_tab.get_wind_cases(),
             )
             self.canvas.set_geometry_inputs(inputs)
             self.canvas.render_topology(req.topology)

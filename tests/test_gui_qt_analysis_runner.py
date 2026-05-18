@@ -73,3 +73,23 @@ def test_build_request_load_input_uses_supplied_loads(sections):
     assert req.load_input.dead_load_roof == 0.40
     assert req.load_input.dead_load_wall == 0.15
     assert req.load_input.live_load_roof == 0.50
+
+
+def test_build_request_accepts_wind_cases():
+    from portal_frame.models.loads import WindCase
+    from portal_frame.gui_qt.analysis_runner import build_request
+    from portal_frame.io.section_library import load_all_sections
+
+    sections = load_all_sections()
+    wc = WindCase(name="W1", description="test", direction="crosswind_LR",
+                  envelope="max_uplift", is_crosswind=False,
+                  left_wall=0.3, right_wall=-0.2,
+                  left_rafter=-0.4, right_rafter=-0.4)
+    req = build_request(
+        span=20.0, eave_height=6.0, roof_pitch=10.0, bay_spacing=6.0,
+        column_section_name=next(iter(sections)),
+        rafter_section_name=next(iter(sections)),
+        sections=sections,
+        wind_cases=[wc],
+    )
+    assert req.load_input.wind_cases == [wc]
