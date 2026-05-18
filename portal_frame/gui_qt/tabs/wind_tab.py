@@ -88,6 +88,15 @@ class WindTab(QWidget):
         build_walls_page(self.panel, self.panel._sub_tabs["Walls"])
         build_roof_page(self.panel, self.panel._sub_tabs["Roof"])
 
+        # Canopy sub-tab — hidden by default.
+        self._canopy_cpn_vars: dict[str, dict] = {}
+        self._canopy_configs: dict[str, object] = {}
+        self._canopy_page = self.panel.add_sub_tab("Canopy")
+        from PySide6.QtWidgets import QVBoxLayout as _QVL
+        self._canopy_layout = _QVL()
+        self._canopy_page.layout().addLayout(self._canopy_layout)
+        self.panel.set_sub_tab_visible("Canopy", False)
+
     # ---- Public API --------------------------------------------------------
 
     def set_geometry_provider(self, fn: Callable[[], dict]) -> None:
@@ -195,3 +204,140 @@ class WindTab(QWidget):
 
     def _on_params_changed(self) -> None:
         self.panel._schedule_recalc()
+
+    # ---- Canopy sub-tab ----------------------------------------------------
+
+    def enable_canopy(self, side: str, cfg) -> None:
+        """Register a canopy side; builds its row group. Idempotent for updates."""
+        from portal_frame.gui_qt.dialogs.helpers import TextVar, styled_line_edit
+        from PySide6.QtWidgets import QHBoxLayout, QLabel, QGridLayout
+
+        self._canopy_configs[side] = cfg
+
+        if side in self._canopy_cpn_vars:
+            # Already built — just refresh coefficients
+            self._refresh_canopy_ratios()
+            self._auto_generate_canopy_coeffs(force=True)
+            self.panel.set_sub_tab_visible("Canopy", True)
+            return
+
+        title = QLabel(f"EXTERNAL — {side.title()} Canopy (NZS §B.4 Table B.9)")
+        title.setStyleSheet(f"color: {COLORS['fg_dim']}; font-weight: bold;")
+        self._canopy_layout.addWidget(title)
+
+        ratios = QHBoxLayout()
+        hc_lbl, wc_lbl, h_lbl = QLabel("--"), QLabel("--"), QLabel("--")
+        hch_lbl, hcwc_lbl = QLabel("--"), QLabel("--")
+        for lab, val in (("hc:", hc_lbl), ("wc:", wc_lbl), ("h (avg):", h_lbl),
+                         ("hc/h:", hch_lbl), ("hc/wc:", hcwc_lbl)):
+            l_lbl = QLabel(lab)
+            l_lbl.setStyleSheet(f"color: {COLORS['fg_dim']};")
+            ratios.addWidget(l_lbl)
+            ratios.addWidget(val)
+            ratios.addSpacing(8)
+        ratios.addStretch(1)
+        self._canopy_layout.addLayout(ratios)
+
+        grid = QGridLayout()
+        for col, hdr in enumerate(("Surface", "Ka", "Cp,n", "pnet (kPa)")):
+            l_lbl = QLabel(hdr)
+            l_lbl.setStyleSheet(f"color: {COLORS['fg_dim']}; font-weight: bold;")
+            grid.addWidget(l_lbl, 0, col)
+
+        side_vars: dict = {}
+        self._canopy_cpn_vars[side] = side_vars
+        side_vars["_ratio_labels"] = {
+            "hc": hc_lbl, "wc": wc_lbl, "h": h_lbl,
+            "hch": hch_lbl, "hcwc": hcwc_lbl,
+        }
+
+        rows = [("normal_up", "W1,W3 uplift"),
+                ("normal_dn", "W2,W4 down"),
+                ("parallel",  "W5-W8 parallel")]
+        for r, (key, label) in enumerate(rows, start=1):
+            grid.addWidget(QLabel(label), r, 0)
+            ka_v = TextVar("1.0")
+            cpn_v = TextVar("0.0")
+            side_vars[f"{key}_ka"] = ka_v
+            side_vars[f"{key}_cpn"] = cpn_v
+            grid.addWidget(styled_line_edit(self, ka_v, width=50), r, 1)
+            grid.addWidget(styled_line_edit(self, cpn_v, width=60), r, 2)
+            pnet_lbl = QLabel("--")
+            pnet_lbl.setStyleSheet(f"color: {COLORS['success']};")
+            grid.addWidget(pnet_lbl, r, 3)
+            side_vars[f"{key}_pnet_lbl"] = pnet_lbl
+            ka_v.changed.connect(lambda *_: self._recalc_canopy())
+            cpn_v.changed.connect(lambda *_: self._recalc_canopy())
+        self._canopy_layout.addLayout(grid)
+
+        self._refresh_canopy_ratios()
+        self._auto_generate_canopy_coeffs(force=True)
+        self.panel.set_sub_tab_visible("Canopy", True)
+
+    def disable_canopy(self, side: str) -> None:
+        self._canopy_configs.pop(side, None)
+        if not self._canopy_configs:
+            self.panel.set_sub_tab_visible("Canopy", False)
+        self.cases_changed.emit()
+
+    def _refresh_canopy_ratios(self) -> None:
+        if self._geom_provider is None:
+            return
+        h = self._panel_geometry()["h"]
+        for side, cfg in self._canopy_configs.items():
+            row = self._canopy_cpn_vars.get(side, {})
+            labs = row.get("_ratio_labels", {})
+            hc = float(getattr(cfg, "attach_height", 0.0))
+            wc = float(getattr(cfg, "projection", 0.0))
+            if labs.get("hc"):
+                labs["hc"].setText(f"{hc:.2f} m")
+            if labs.get("wc"):
+                labs["wc"].setText(f"{wc:.2f} m")
+            if labs.get("h"):
+                labs["h"].setText(f"{h:.2f} m")
+            if labs.get("hch"):
+                labs["hch"].setText(f"{hc/h:.3f}" if h > 0 else "--")
+            if labs.get("hcwc"):
+                labs["hcwc"].setText(f"{hc/wc:.3f}" if wc > 0 else "--")
+
+    def _auto_generate_canopy_coeffs(self, force: bool = False) -> None:
+        try:
+            from portal_frame.standards.wind_canopy import attached_canopy_cpn
+        except ImportError:
+            return
+        h = self._panel_geometry()["h"]
+        for side, cfg in self._canopy_configs.items():
+            if not getattr(cfg, "enabled", False):
+                continue
+            side_vars = self._canopy_cpn_vars.get(side, {})
+            if not side_vars:
+                continue
+            try:
+                cpn_pos, cpn_neg, _ = attached_canopy_cpn(
+                    hc=cfg.attach_height, h=h, wc=cfg.projection,
+                    canopy_pitch_deg=cfg.pitch_deg, case_type="normal")
+                par_pos, _, _ = attached_canopy_cpn(
+                    hc=cfg.attach_height, h=h, wc=cfg.projection,
+                    canopy_pitch_deg=cfg.pitch_deg, case_type="parallel")
+            except Exception:
+                continue
+            if force or side_vars["normal_up_cpn"].get() in ("0.0", "0"):
+                side_vars["normal_up_cpn"].set(f"{cpn_neg:.3f}")
+                side_vars["normal_dn_cpn"].set(f"{cpn_pos:.3f}")
+                side_vars["parallel_cpn"].set(f"{par_pos:.3f}")
+        self._recalc_canopy()
+
+    def _recalc_canopy(self) -> None:
+        qu = self.qu.get()
+        for side_vars in self._canopy_cpn_vars.values():
+            for key in ("normal_up", "normal_dn", "parallel"):
+                try:
+                    pnet = (float(side_vars[f"{key}_ka"].get())
+                            * float(side_vars[f"{key}_cpn"].get())
+                            * qu)
+                    side_vars[f"{key}_pnet_lbl"].setText(f"{pnet:+.2f}")
+                except (ValueError, KeyError):
+                    lbl = side_vars.get(f"{key}_pnet_lbl")
+                    if lbl:
+                        lbl.setText("--")
+        self.cases_changed.emit()

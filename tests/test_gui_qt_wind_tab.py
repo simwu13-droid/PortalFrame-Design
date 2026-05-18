@@ -69,3 +69,41 @@ def test_case_selection_signal_re_emitted(qtbot):
     t.case_selected.connect(lambda name: sink.append(name))
     t.panel._select_case("W2")
     assert sink == ["W2"]
+
+
+# ----- Task 10: Canopy sub-tab -----
+
+
+@pytest.mark.usefixtures("qtbot")
+def test_canopy_subtab_hidden_by_default(qtbot):
+    t = WindTab()
+    qtbot.addWidget(t)
+    # Canopy sub-tab should exist in panel but be hidden
+    assert "Canopy" in t.panel._sub_tabs
+    assert not t.panel._sub_tab_btns["Canopy"].isVisibleTo(t.panel)
+
+
+@pytest.mark.usefixtures("qtbot")
+def test_enable_canopy_shows_subtab(qtbot):
+    from portal_frame.models.geometry import CanopyConfig
+    t = WindTab()
+    qtbot.addWidget(t)
+    t.set_geometry_provider(_provider)
+    cfg = CanopyConfig(enabled=True, attach_height=4.5, projection=2.5, pitch_deg=5.0)
+    t.enable_canopy("left", cfg)
+    assert t.panel._sub_tab_btns["Canopy"].isVisibleTo(t.panel)
+
+
+@pytest.mark.usefixtures("qtbot")
+def test_canopy_auto_generate_populates_cpn_rows(qtbot):
+    from portal_frame.models.geometry import CanopyConfig
+    t = WindTab()
+    qtbot.addWidget(t)
+    t.set_geometry_provider(_provider)
+    cfg = CanopyConfig(enabled=True, attach_height=4.5, projection=2.5, pitch_deg=5.0)
+    t.enable_canopy("left", cfg)
+    rows = t._canopy_cpn_vars["left"]
+    for k in ("normal_up_ka", "normal_up_cpn",
+               "normal_dn_ka", "normal_dn_cpn",
+               "parallel_ka", "parallel_cpn"):
+        assert k in rows
