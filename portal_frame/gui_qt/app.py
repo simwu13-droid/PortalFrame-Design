@@ -101,6 +101,7 @@ class PortalFrameQtApp(QMainWindow):
                 dead_load_wall=inputs["dead_load_wall"],
                 live_load_roof=inputs["live_load_roof"],
             )
+            self.canvas.set_geometry_inputs(inputs)
             self.canvas.render_topology(req.topology)
             self.statusBar().showMessage(
                 f"Rendered: span={inputs['span']} m  eave={inputs['eave_height']} m"
@@ -124,20 +125,17 @@ class PortalFrameQtApp(QMainWindow):
                 dead_load_wall=inputs["dead_load_wall"],
                 live_load_roof=inputs["live_load_roof"],
             )
+            self.canvas.set_geometry_inputs(inputs)
             self.canvas.render_topology(req.topology)
             output = run_pynite_analysis(req)
+            self.canvas.set_analysis_output(output)
             first_case = next(iter(output.case_results))
             reactions = output.case_results[first_case].reactions
             parts = []
             for nid in sorted(reactions.keys()):
                 r = reactions[nid]
-                # ReactionResult dataclass uses lowercase field names (fx, fy)
-                if isinstance(r, dict):
-                    fx = r.get("fx", r.get("FX", 0.0))
-                    fy = r.get("fy", r.get("FY", 0.0))
-                else:
-                    fx = getattr(r, "fx", getattr(r, "FX", 0.0))
-                    fy = getattr(r, "fy", getattr(r, "FY", 0.0))
+                fx = getattr(r, "fx", 0.0)
+                fy = getattr(r, "fy", 0.0)
                 parts.append(f"N{nid}: FX={fx:+.2f} FY={fy:+.2f} kN")
             self.statusBar().showMessage(
                 f"Analysed ({first_case}): " + "  ".join(parts)
