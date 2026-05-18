@@ -33,6 +33,9 @@ def build_request(
     roof_pitch_2: float | None = None,
     supports: SupportCondition | None = None,
     load_input: LoadInput | None = None,
+    dead_load_roof: float = 0.0,
+    dead_load_wall: float = 0.0,
+    live_load_roof: float = 0.25,
 ) -> AnalysisRequest:
     """Compose an AnalysisRequest from explicit primitive inputs.
 
@@ -52,12 +55,19 @@ def build_request(
         column_section_name, rafter_section_name
     )
 
+    if load_input is None:
+        load_input = LoadInput(
+            dead_load_roof=dead_load_roof,
+            dead_load_wall=dead_load_wall,
+            live_load_roof=live_load_roof,
+        )
+
     return AnalysisRequest(
         topology=topology,
         column_section=col_sec,
         rafter_section=raf_sec,
         supports=supports or SupportCondition(),
-        load_input=load_input or LoadInput(),
+        load_input=load_input,
         span=span,
         eave_height=eave_height,
         roof_pitch=roof_pitch,

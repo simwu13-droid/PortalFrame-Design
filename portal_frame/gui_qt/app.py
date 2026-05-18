@@ -97,6 +97,9 @@ class PortalFrameQtApp(QMainWindow):
                 column_section_name=inputs["column_section"],
                 rafter_section_name=inputs["rafter_section"],
                 sections=self._sections,
+                dead_load_roof=inputs["dead_load_roof"],
+                dead_load_wall=inputs["dead_load_wall"],
+                live_load_roof=inputs["live_load_roof"],
             )
             self.canvas.render_topology(req.topology)
             self.statusBar().showMessage(
@@ -117,6 +120,9 @@ class PortalFrameQtApp(QMainWindow):
                 column_section_name=inputs["column_section"],
                 rafter_section_name=inputs["rafter_section"],
                 sections=self._sections,
+                dead_load_roof=inputs["dead_load_roof"],
+                dead_load_wall=inputs["dead_load_wall"],
+                live_load_roof=inputs["live_load_roof"],
             )
             self.canvas.render_topology(req.topology)
             output = run_pynite_analysis(req)

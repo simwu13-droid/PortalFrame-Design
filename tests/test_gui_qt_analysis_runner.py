@@ -60,3 +60,16 @@ def test_build_request_invalid_section_raises(sections):
             rafter_section_name=next(iter(sections)),
             sections=sections,
         )
+
+
+def test_build_request_load_input_uses_supplied_loads(sections):
+    col = next(iter(sections)); raf = next(iter(sections))
+    req = build_request(
+        span=20.0, eave_height=6.0, roof_pitch=10.0, bay_spacing=6.0,
+        column_section_name=col, rafter_section_name=raf,
+        sections=sections,
+        dead_load_roof=0.40, dead_load_wall=0.15, live_load_roof=0.50,
+    )
+    assert req.load_input.dead_load_roof == 0.40
+    assert req.load_input.dead_load_wall == 0.15
+    assert req.load_input.live_load_roof == 0.50
