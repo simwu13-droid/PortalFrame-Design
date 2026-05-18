@@ -26,6 +26,11 @@ from portal_frame.gui_qt.analysis_runner import build_request, run_pynite_analys
 from portal_frame.gui_qt.canvas.frame_canvas import FrameCanvas
 from portal_frame.gui_qt.tabs.frame_tab import FrameTab
 from portal_frame.io.section_library import load_all_sections
+from portal_frame.standards.cfs_check import check_all_members
+from portal_frame.standards.serviceability import (
+    check_apex_deflection,
+    check_eave_drift,
+)
 
 
 TAB_NAMES = ("Frame", "Wind", "Earthquake", "Crane", "Combos")
@@ -128,6 +133,48 @@ class PortalFrameQtApp(QMainWindow):
             self.canvas.set_geometry_inputs(inputs)
             self.canvas.render_topology(req.topology)
             output = run_pynite_analysis(req)
+
+            # Compute ULS design checks per member
+            try:
+                col_Le = inputs.get("col_Le", req.eave_height)
+                raf_Le = inputs.get("raf_Le", 1.5)
+                output.design_checks = check_all_members(
+                    req.topology,
+                    output.uls_envelope_curves,
+                    req.column_section,
+                    req.rafter_section,
+                    L_col=col_Le,
+                    L_raf=raf_Le,
+                    combo_results=output.combo_results or None,
+                )
+            except Exception:
+                output.design_checks = []
+
+            # Compute SLS checks (apex deflection + eave drift)
+            try:
+                sls_checks = []
+                sls_checks.extend(
+                    check_apex_deflection(
+                        req.topology,
+                        output.combo_results,
+                        output.combo_descriptions,
+                        limit_ratio_wind=180,
+                        limit_ratio_eq=360,
+                    )
+                )
+                sls_checks.extend(
+                    check_eave_drift(
+                        req.topology,
+                        output.combo_results,
+                        output.combo_descriptions,
+                        limit_ratio_wind=150,
+                        limit_ratio_eq=300,
+                    )
+                )
+                output.sls_checks = sls_checks
+            except Exception:
+                output.sls_checks = []
+
             self.canvas.set_analysis_output(output)
             first_case = next(iter(output.case_results))
             reactions = output.case_results[first_case].reactions

@@ -29,6 +29,8 @@ from portal_frame.gui_qt.canvas.frame_render import (
     render_frame,
 )
 from portal_frame.gui_qt.canvas.hud import Hud
+from portal_frame.gui_qt.canvas.sls_overlay import apply_sls_overlay, clear_sls_overlay
+from portal_frame.gui_qt.canvas.uls_overlay import apply_uls_overlay, clear_uls_overlay
 from portal_frame.gui_qt.canvas.world_label import WorldAnchoredLabel
 from portal_frame.gui_qt.theme import COLORS
 from portal_frame.models.geometry import FrameTopology
@@ -57,6 +59,8 @@ class FrameCanvas(QWidget):
         self._node_labels: list[WorldAnchoredLabel] = []
         self._dim_labels: list = []
         self._fd_labels: list = []
+        self._uls_labels: list = []
+        self._sls_labels: list = []
         self._geometry_inputs: dict = {}
         self._topology: FrameTopology | None = None
         self._analysis_output: AnalysisOutput | None = None
@@ -67,6 +71,8 @@ class FrameCanvas(QWidget):
         self.hud.diagram_type_changed.connect(lambda _t: self._redraw_force_diagram())
         self.hud.amplitude_changed.connect(lambda _t, _v: self._redraw_force_diagram())
         self.hud.normalize_requested.connect(self._redraw_force_diagram)
+        self.hud.uls_toggled.connect(self._redraw_uls)
+        self.hud.sls_toggled.connect(self._redraw_sls)
 
     # --- Public API ------------------------------------------------------
 
@@ -92,13 +98,17 @@ class FrameCanvas(QWidget):
         self.plotter.render()
 
     def clear(self) -> None:
-        """Remove all frame actors, dimension overlays, force diagrams, labels."""
+        """Remove all frame actors, overlays, and labels."""
         self._clear_node_labels()
         clear_dimensions(self.plotter, self._dim_labels)
         self._dim_labels = []
         clear_force_diagram(self.plotter, self._fd_labels)
         self._fd_labels = []
         clear_deflection(self.plotter)
+        clear_uls_overlay(self.plotter, self._uls_labels)
+        self._uls_labels = []
+        clear_sls_overlay(self._sls_labels)
+        self._sls_labels = []
         existing = [
             name for name in list(self.plotter.renderer.actors.keys())
             if name.startswith(FRAME_ACTOR_PREFIX)
@@ -130,6 +140,8 @@ class FrameCanvas(QWidget):
         else:
             self._active_case = case_name
         self._redraw_force_diagram()
+        self._redraw_uls()
+        self._redraw_sls()
 
     def showEvent(self, event):  # noqa: N802 — Qt API
         super().showEvent(event)
@@ -180,6 +192,32 @@ class FrameCanvas(QWidget):
             self._fd_labels = draw_force_diagram(
                 self.plotter, self, self._topology, case,
                 diagram_type, amplitude,
+            )
+        self.plotter.render()
+
+    def _redraw_uls(self) -> None:
+        clear_uls_overlay(self.plotter, self._uls_labels)
+        self._uls_labels = []
+        if (
+            self.hud.uls_visible
+            and self._analysis_output is not None
+            and self._topology is not None
+        ):
+            self._uls_labels = apply_uls_overlay(
+                self.plotter, self, self._topology, self._analysis_output,
+            )
+        self.plotter.render()
+
+    def _redraw_sls(self) -> None:
+        clear_sls_overlay(self._sls_labels)
+        self._sls_labels = []
+        if (
+            self.hud.sls_visible
+            and self._analysis_output is not None
+            and self._topology is not None
+        ):
+            self._sls_labels = apply_sls_overlay(
+                self.plotter, self, self._topology, self._analysis_output,
             )
         self.plotter.render()
 
