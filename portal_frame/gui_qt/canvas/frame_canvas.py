@@ -48,6 +48,7 @@ class FrameCanvas(QWidget):
         self.plotter.enable_parallel_projection()
         self.plotter.view_xy()
         self.plotter.set_background(COLORS["canvas_bg"])
+        self.plotter.hide_axes()
         layout.addWidget(self.plotter)
 
         # HUD overlay — child of the canvas, not the layout.
@@ -59,6 +60,7 @@ class FrameCanvas(QWidget):
         self._node_labels: list[WorldAnchoredLabel] = []
         self._dim_labels: list = []
         self._fd_labels: list = []
+        self._defl_labels: list = []
         self._uls_labels: list = []
         self._sls_labels: list = []
         self._geometry_inputs: dict = {}
@@ -67,6 +69,8 @@ class FrameCanvas(QWidget):
         self._active_case: str | None = None
 
         # Wire HUD signals
+        self.hud.fit_requested.connect(self.fit_to_extents)
+        self.hud.nodes_toggled.connect(self._toggle_node_labels)
         self.hud.dim_toggled.connect(lambda _v: self._redraw_dimensions())
         self.hud.diagram_type_changed.connect(lambda _t: self._redraw_force_diagram())
         self.hud.amplitude_changed.connect(lambda _t, _v: self._redraw_force_diagram())
@@ -105,6 +109,9 @@ class FrameCanvas(QWidget):
         clear_force_diagram(self.plotter, self._fd_labels)
         self._fd_labels = []
         clear_deflection(self.plotter)
+        for lbl in self._defl_labels:
+            lbl.cleanup(); lbl.deleteLater()
+        self._defl_labels = []
         clear_uls_overlay(self.plotter, self._uls_labels)
         self._uls_labels = []
         clear_sls_overlay(self._sls_labels)
@@ -179,6 +186,9 @@ class FrameCanvas(QWidget):
         clear_force_diagram(self.plotter, self._fd_labels)
         self._fd_labels = []
         clear_deflection(self.plotter)
+        for lbl in self._defl_labels:
+            lbl.cleanup(); lbl.deleteLater()
+        self._defl_labels = []
 
         case = self._active_case_result()
         if case is None or self._topology is None:
@@ -186,8 +196,10 @@ class FrameCanvas(QWidget):
             return
         diagram_type = self.hud.current_diagram_type
         amplitude = self.hud.amplitudes[diagram_type]
-        if diagram_type == "δ":
-            draw_deflection(self.plotter, self._topology, case, amplitude * 50.0)
+        if diagram_type == "d":
+            self._defl_labels = draw_deflection(
+                self.plotter, self._topology, case, amplitude, parent=self,
+            )
         else:
             self._fd_labels = draw_force_diagram(
                 self.plotter, self, self._topology, case,
@@ -220,6 +232,10 @@ class FrameCanvas(QWidget):
                 self.plotter, self, self._topology, self._analysis_output,
             )
         self.plotter.render()
+
+    def _toggle_node_labels(self, visible: bool) -> None:
+        for lbl in self._node_labels:
+            lbl.setVisible(visible)
 
     def _clear_node_labels(self) -> None:
         for lbl in self._node_labels:

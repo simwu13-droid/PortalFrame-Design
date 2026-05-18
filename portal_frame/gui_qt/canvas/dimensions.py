@@ -59,6 +59,8 @@ def draw_dimensions(
     left_x = base_nodes[0].x
     right_x = base_nodes[-1].x
     _add_line(plotter, "span", (left_x, y_dim, 0), (right_x, y_dim, 0))
+    _add_tick(plotter, "span_l", (left_x, y_dim, 0), vertical=True)
+    _add_tick(plotter, "span_r", (right_x, y_dim, 0), vertical=True)
     labels.append(_add_label(
         parent, plotter, f"Span: {span:.1f} m",
         ((left_x + right_x) / 2, y_dim - 0.3, 0),
@@ -67,6 +69,8 @@ def draw_dimensions(
     # Eave height: vertical line on left side
     x_dim = base_nodes[0].x - _DIM_OFFSET
     _add_line(plotter, "eave", (x_dim, 0, 0), (x_dim, eave_height, 0))
+    _add_tick(plotter, "eave_b", (x_dim, 0, 0), vertical=False)
+    _add_tick(plotter, "eave_t", (x_dim, eave_height, 0), vertical=False)
     labels.append(_add_label(
         parent, plotter, f"Eave: {eave_height:.1f} m",
         (x_dim - 0.3, eave_height / 2, 0),
@@ -83,6 +87,8 @@ def draw_dimensions(
         apex = max(apex_candidates, key=lambda n: n.y)
         x_dim_r = base_nodes[-1].x + _DIM_OFFSET
         _add_line(plotter, "ridge", (x_dim_r, 0, 0), (x_dim_r, apex.y, 0))
+        _add_tick(plotter, "ridge_b", (x_dim_r, 0, 0), vertical=False)
+        _add_tick(plotter, "ridge_t", (x_dim_r, apex.y, 0), vertical=False)
         labels.append(_add_label(
             parent, plotter, f"Ridge: {apex.y:.1f} m",
             (x_dim_r + 0.3, apex.y / 2, 0),
@@ -124,6 +130,9 @@ def clear_dimensions(
 # --- Internals -----------------------------------------------------------
 
 
+_TICK_SIZE = 0.25  # half-length of each end tick mark (m)
+
+
 def _add_line(
     plotter: QtInteractor, tag: str,
     a: tuple[float, float, float], b: tuple[float, float, float],
@@ -134,6 +143,36 @@ def _add_line(
         color=_DIM_COLOR,
         line_width=1.0,
         name=f"{DIM_ACTOR_PREFIX}{tag}",
+        reset_camera=False,
+        render=False,
+    )
+
+
+def _add_tick(
+    plotter: QtInteractor,
+    tag: str,
+    point: tuple[float, float, float],
+    *,
+    vertical: bool,
+) -> None:
+    """Add a small tick mark perpendicular to the dim line at point.
+
+    vertical=True  → tick is vertical (for horizontal span line ends)
+    vertical=False → tick is horizontal (for vertical eave/ridge line ends)
+    """
+    x, y, z = point
+    if vertical:
+        a = (x, y - _TICK_SIZE, z)
+        b = (x, y + _TICK_SIZE, z)
+    else:
+        a = (x - _TICK_SIZE, y, z)
+        b = (x + _TICK_SIZE, y, z)
+    line = pv.Line(a, b)
+    plotter.add_mesh(
+        line,
+        color=_DIM_COLOR,
+        line_width=1.0,
+        name=f"{DIM_ACTOR_PREFIX}tick_{tag}",
         reset_camera=False,
         render=False,
     )

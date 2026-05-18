@@ -75,8 +75,8 @@ def test_frame_canvas_has_hud(qtbot):
     c.show()
     qtbot.waitExposed(c)
     assert isinstance(c.hud, Hud)
-    # HUD is positioned somewhere in the top-right region
-    assert c.hud.x() > c.width() // 2
+    # HUD right edge is in the right half of the canvas
+    assert c.hud.x() + c.hud.width() > c.width() // 2
 
 
 @pytest.mark.usefixtures("qtbot")

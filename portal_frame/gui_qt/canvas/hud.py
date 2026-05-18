@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 
-DIAGRAM_TYPES: tuple[str, ...] = ("M", "V", "N", "δ")
+DIAGRAM_TYPES: tuple[str, ...] = ("M", "V", "N", "d")
 
 _AMPLITUDE_STEP_UP = 1.5
 _AMPLITUDE_STEP_DOWN = 1 / 1.5
@@ -38,11 +38,13 @@ class Hud(QWidget):
     """Overlay toolbar — buttons + amplitude controls."""
 
     dim_toggled = Signal(bool)
+    nodes_toggled = Signal(bool)
     uls_toggled = Signal(bool)
     sls_toggled = Signal(bool)
     diagram_type_changed = Signal(str)
     amplitude_changed = Signal(str, float)
     normalize_requested = Signal()
+    fit_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -50,11 +52,12 @@ class Hud(QWidget):
         self.setStyleSheet(
             "Hud { background: rgba(45, 45, 48, 220); border-radius: 4px; }"
             "QPushButton { padding: 4px 8px; min-width: 30px; }"
-            "QPushButton[active=true] { background: #007acc; color: white; }"
+            "QPushButton:checked { background: #007acc; color: white; }"
         )
 
         # State
         self.dim_visible = True
+        self.nodes_visible = True
         self.uls_visible = False
         self.sls_visible = False
         self.current_diagram_type = DIAGRAM_TYPES[0]
@@ -63,6 +66,16 @@ class Hud(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
         layout.setSpacing(4)
+
+        self.fit_button = QPushButton("Fit")
+        self.fit_button.clicked.connect(self.fit_requested.emit)
+        layout.addWidget(self.fit_button)
+
+        self.nodes_button = QPushButton("Nodes")
+        self.nodes_button.setCheckable(True)
+        self.nodes_button.setChecked(True)
+        self.nodes_button.clicked.connect(self._on_nodes_clicked)
+        layout.addWidget(self.nodes_button)
 
         self.dim_button = QPushButton("DIM")
         self.dim_button.setCheckable(True)
@@ -99,6 +112,10 @@ class Hud(QWidget):
         self.adjustSize()
 
     # --- Handlers --------------------------------------------------------
+
+    def _on_nodes_clicked(self) -> None:
+        self.nodes_visible = self.nodes_button.isChecked()
+        self.nodes_toggled.emit(self.nodes_visible)
 
     def _on_dim_clicked(self) -> None:
         self.dim_visible = self.dim_button.isChecked()

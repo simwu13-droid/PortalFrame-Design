@@ -44,6 +44,7 @@ class WorldAnchoredLabel(QLabel):
         self._drag_start_local: QPoint | None = None
         self._drag_start_offset: QPoint | None = None
         self._dragging = False
+        self._user_visible = True
 
         # Default style — caller may override with setStyleSheet.
         self.setStyleSheet(
@@ -85,8 +86,13 @@ class WorldAnchoredLabel(QLabel):
             origin = self._plotter.mapTo(self.parent(), QPoint(0, 0))
             self.move(origin.x() + screen_x, origin.y() + screen_y)
 
-        self.show()
-        self.raise_()
+        if self._user_visible:
+            self.show()
+            self.raise_()
+
+    def setVisible(self, visible: bool) -> None:  # noqa: N802 — Qt API
+        self._user_visible = bool(visible)
+        super().setVisible(self._user_visible)
 
     def cleanup(self) -> None:
         """Detach VTK observer. Idempotent."""

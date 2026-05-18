@@ -77,16 +77,25 @@ def draw_force_diagram(
         points: list[tuple[float, float, float]] = [(a.x, a.y, 0.0)]
         peak_value = 0.0
         peak_world = (a.x, a.y, 0.0)
-        for stn in member_result.stations:
+        peak_pos = -1.0
+        start_value = 0.0; start_world = (a.x, a.y, 0.0)
+        end_value = 0.0; end_world = (b.x, b.y, 0.0)
+        for i, stn in enumerate(member_result.stations):
             s_pos = stn.position
             wx = a.x + s_pos * mdx
             wy = a.y + s_pos * mdy
             val = _station_value(stn, diagram_type)
             offset = scale * val
-            points.append((wx + nx * offset, wy + ny * offset, 0.0))
+            ox, oy = wx + nx * offset, wy + ny * offset
+            points.append((ox, oy, 0.0))
+            if i == 0:
+                start_value = val; start_world = (ox, oy, 0.0)
+            if i == len(member_result.stations) - 1:
+                end_value = val; end_world = (ox, oy, 0.0)
             if abs(val) > abs(peak_value):
                 peak_value = val
-                peak_world = (wx + nx * offset, wy + ny * offset, 0.0)
+                peak_world = (ox, oy, 0.0)
+                peak_pos = s_pos
         points.append((b.x, b.y, 0.0))
 
         poly = pv.PolyData()
@@ -104,16 +113,29 @@ def draw_force_diagram(
             render=False,
         )
 
-        if abs(peak_value) > 1e-6:
-            unit = "kNm" if diagram_type == "M" else "kN"
+        unit = "kNm" if diagram_type == "M" else "kN"
+        member_length = length
+
+        def _add(value: float, world: tuple[float, float, float]) -> None:
+            if abs(value) < 1e-6:
+                return
             lbl = WorldAnchoredLabel(
-                f"{peak_value:+.1f} {unit}",
-                anchor_xyz=peak_world,
+                f"{value:+.1f} {unit}",
+                anchor_xyz=world,
                 plotter=plotter, parent=parent, draggable=True,
             )
-            lbl.show()
-            lbl.raise_()
+            lbl.show(); lbl.raise_()
             labels.append(lbl)
+
+        _add(start_value, start_world)
+        _add(end_value, end_world)
+        # Interior peak only — skip if peak coincides with an endpoint.
+        if (
+            peak_pos > 0.05 * member_length
+            and peak_pos < 0.95 * member_length
+            and abs(peak_value) > max(abs(start_value), abs(end_value)) * 1.05
+        ):
+            _add(peak_value, peak_world)
 
     plotter.render()
     return labels
