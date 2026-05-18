@@ -74,3 +74,15 @@ def test_frame_tab_load_inputs_reflect_state(qtbot):
     assert inputs["dead_load_roof"] == 0.4
     assert inputs["dead_load_wall"] == 0.2
     assert inputs["live_load_roof"] == 0.6
+
+
+@pytest.mark.usefixtures("qtbot")
+def test_frame_tab_has_building_depth_and_roof_type(qtbot):
+    tab = FrameTab(sections=["S1"])
+    qtbot.addWidget(tab)
+    assert hasattr(tab, "building_depth")
+    assert hasattr(tab, "roof_type")
+    inputs = tab.get_inputs()
+    assert "building_depth" in inputs
+    assert "roof_type" in inputs
+    assert inputs["roof_type"] in ("gable", "mono")

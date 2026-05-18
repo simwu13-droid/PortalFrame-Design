@@ -54,9 +54,13 @@ class FrameTab(QWidget):
         self.pitch_l = LabeledLineEdit("Pitch (L)", default="10.0", unit="deg")
         self.pitch_r = LabeledLineEdit("Pitch (R)", default="10.0", unit="deg")
         self.bay_spacing = LabeledLineEdit("Bay spacing", default="6.0", unit="m")
+        self.building_depth = LabeledLineEdit("Building depth", default="30.0", unit="m")
+        self.roof_type = LabeledCombo(
+            "Roof type", values=["gable", "mono"], default="gable")
 
         for row, w in enumerate(
-            [self.span, self.eave, self.pitch_l, self.pitch_r, self.bay_spacing]
+            [self.span, self.eave, self.pitch_l, self.pitch_r, self.bay_spacing,
+             self.building_depth, self.roof_type]
         ):
             geom_grid.addWidget(w, row, 0)
         layout.addLayout(geom_grid)
@@ -109,6 +113,8 @@ class FrameTab(QWidget):
             "roof_pitch": self.pitch_l.get(),
             "roof_pitch_2": self.pitch_r.get(),
             "bay_spacing": self.bay_spacing.get(),
+            "building_depth": self.building_depth.get(),
+            "roof_type": self.roof_type.get(),
             "column_section": self.column_section.get(),
             "rafter_section": self.rafter_section.get(),
             "dead_load_roof": self.dead_roof.get(),
