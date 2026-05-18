@@ -74,6 +74,22 @@ class FrameTab(QWidget):
         layout.addWidget(self.column_section)
         layout.addWidget(self.rafter_section)
 
+        # --- Loads group ----------------------------------------------
+        load_header = QLabel("LOADS")
+        load_header.setFont(FONT_HEADER)
+        layout.addWidget(load_header)
+
+        load_grid = QGridLayout()
+        load_grid.setHorizontalSpacing(8)
+        load_grid.setVerticalSpacing(6)
+
+        self.dead_roof = LabeledLineEdit("Dead — roof", default="0.20", unit="kPa")
+        self.dead_wall = LabeledLineEdit("Dead — wall", default="0.10", unit="kPa")
+        self.live_roof = LabeledLineEdit("Live — roof", default="0.25", unit="kPa")
+        for row, w in enumerate([self.dead_roof, self.dead_wall, self.live_roof]):
+            load_grid.addWidget(w, row, 0)
+        layout.addLayout(load_grid)
+
         layout.addStretch(1)
 
         btn_row = QHBoxLayout()
@@ -95,4 +111,7 @@ class FrameTab(QWidget):
             "bay_spacing": self.bay_spacing.get(),
             "column_section": self.column_section.get(),
             "rafter_section": self.rafter_section.get(),
+            "dead_load_roof": self.dead_roof.get(),
+            "dead_load_wall": self.dead_wall.get(),
+            "live_load_roof": self.live_roof.get(),
         }

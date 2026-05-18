@@ -46,3 +46,31 @@ def test_frame_tab_analyse_signal_fires_on_button(qtbot):
     qtbot.addWidget(tab)
     with qtbot.waitSignal(tab.analyse_requested, timeout=500):
         tab.analyse_button.click()
+
+
+@pytest.mark.usefixtures("qtbot")
+def test_frame_tab_has_load_inputs(qtbot):
+    tab = FrameTab(sections=["S1"])
+    qtbot.addWidget(tab)
+    assert hasattr(tab, "dead_roof")
+    assert hasattr(tab, "dead_wall")
+    assert hasattr(tab, "live_roof")
+    inputs = tab.get_inputs()
+    assert "dead_load_roof" in inputs
+    assert "dead_load_wall" in inputs
+    assert "live_load_roof" in inputs
+    # Sensible defaults
+    assert inputs["live_load_roof"] >= 0.0
+
+
+@pytest.mark.usefixtures("qtbot")
+def test_frame_tab_load_inputs_reflect_state(qtbot):
+    tab = FrameTab(sections=["S1"])
+    qtbot.addWidget(tab)
+    tab.dead_roof.set("0.4")
+    tab.dead_wall.set("0.2")
+    tab.live_roof.set("0.6")
+    inputs = tab.get_inputs()
+    assert inputs["dead_load_roof"] == 0.4
+    assert inputs["dead_load_wall"] == 0.2
+    assert inputs["live_load_roof"] == 0.6
