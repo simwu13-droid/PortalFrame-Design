@@ -63,6 +63,7 @@ def render_frame(
             line_width=line_width,
             name=actor_name,
             reset_camera=False,
+            render=False,  # batch adds; caller renders once at end
         )
 
     plotter.render()

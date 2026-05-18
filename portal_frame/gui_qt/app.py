@@ -125,8 +125,13 @@ class PortalFrameQtApp(QMainWindow):
             parts = []
             for nid in sorted(reactions.keys()):
                 r = reactions[nid]
-                fx = r.get("FX", 0.0) if isinstance(r, dict) else getattr(r, "FX", 0.0)
-                fy = r.get("FY", 0.0) if isinstance(r, dict) else getattr(r, "FY", 0.0)
+                # ReactionResult dataclass uses lowercase field names (fx, fy)
+                if isinstance(r, dict):
+                    fx = r.get("fx", r.get("FX", 0.0))
+                    fy = r.get("fy", r.get("FY", 0.0))
+                else:
+                    fx = getattr(r, "fx", getattr(r, "FX", 0.0))
+                    fy = getattr(r, "fy", getattr(r, "FY", 0.0))
                 parts.append(f"N{nid}: FX={fx:+.2f} FY={fy:+.2f} kN")
             self.statusBar().showMessage(
                 f"Analysed ({first_case}): " + "  ".join(parts)
