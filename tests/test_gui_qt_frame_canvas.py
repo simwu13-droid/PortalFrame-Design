@@ -64,3 +64,29 @@ def test_frame_canvas_re_render_replaces_old_topology(qtbot):
     c.render_topology(t2)
     n2 = sum(1 for k in c.plotter.renderer.actors if k.startswith("member_"))
     assert n1 == n2  # same member count, not accumulated
+
+
+@pytest.mark.usefixtures("qtbot")
+def test_frame_canvas_has_hud(qtbot):
+    from portal_frame.gui_qt.canvas.hud import Hud
+    c = FrameCanvas()
+    qtbot.addWidget(c)
+    c.resize(1000, 700)
+    c.show()
+    qtbot.waitExposed(c)
+    assert isinstance(c.hud, Hud)
+    # HUD is positioned somewhere in the top-right region
+    assert c.hud.x() > c.width() // 2
+
+
+@pytest.mark.usefixtures("qtbot")
+def test_frame_canvas_hud_repositions_on_resize(qtbot):
+    c = FrameCanvas()
+    qtbot.addWidget(c)
+    c.resize(800, 600)
+    c.show()
+    qtbot.waitExposed(c)
+    x_before = c.hud.x()
+    c.resize(1200, 800)
+    qtbot.wait(50)  # let event loop flush
+    assert c.hud.x() != x_before  # repositioned

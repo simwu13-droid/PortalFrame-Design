@@ -18,6 +18,7 @@ from portal_frame.gui_qt.canvas.frame_render import (
     FRAME_ACTOR_PREFIX,
     render_frame,
 )
+from portal_frame.gui_qt.canvas.hud import Hud
 from portal_frame.gui_qt.canvas.world_label import WorldAnchoredLabel
 from portal_frame.gui_qt.theme import COLORS
 from portal_frame.models.geometry import FrameTopology
@@ -36,6 +37,12 @@ class FrameCanvas(QWidget):
         self.plotter.view_xy()
         self.plotter.set_background(COLORS["canvas_bg"])
         layout.addWidget(self.plotter)
+
+        # HUD overlay — child of the canvas, not the layout.
+        self.hud = Hud(self)
+        self.hud.show()
+        self.hud.raise_()
+        self._reposition_hud()
 
         self._node_labels: list[WorldAnchoredLabel] = []
 
@@ -81,6 +88,21 @@ class FrameCanvas(QWidget):
         """Reset camera to fit current geometry."""
         self.plotter.reset_camera()
         self.plotter.render()
+
+    def showEvent(self, event):  # noqa: N802 — Qt API
+        super().showEvent(event)
+        self._reposition_hud()
+
+    def resizeEvent(self, event):  # noqa: N802 — Qt API
+        super().resizeEvent(event)
+        self._reposition_hud()
+
+    def _reposition_hud(self) -> None:
+        """Pin the HUD to the top-right corner with a small margin."""
+        margin = 8
+        x = self.width() - self.hud.width() - margin
+        y = margin
+        self.hud.move(max(0, x), y)
 
     # --- Internals -------------------------------------------------------
 
