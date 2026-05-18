@@ -42,15 +42,29 @@ class FrameCanvas(QWidget):
     # --- Public API ------------------------------------------------------
 
     def render_topology(self, topology: FrameTopology) -> None:
-        """Render topology and place node-coordinate labels."""
-        # Clear stale labels first so their cleanup doesn't mid-render.
+        """Render topology and place node-coordinate labels.
+
+        Order matters: reset_camera + render BEFORE label placement so
+        each WorldAnchoredLabel's initial projection sees the correct
+        camera. Otherwise on first launch the labels project against
+        the default uninitialised camera state and end up at the wrong
+        screen positions.
+        """
+        from PySide6.QtWidgets import QApplication
+
         self._clear_node_labels()
-        # Reset camera BEFORE rendering, so the single render in
-        # render_frame() shows the new frame with the right view.
-        self.plotter.reset_camera()
         render_frame(self.plotter, topology)
-        # Place labels after render_frame so the projection is fresh.
+        # Reset camera + render BEFORE labels so their initial reposition
+        # uses the final view.
+        self.plotter.reset_camera()
+        self.plotter.render()
+        # Process pending paint events so the VTK render window has its
+        # final dimensions before we project label positions. Fixes the
+        # "first render shows only one label" bug on app startup.
+        QApplication.processEvents()
         self._place_node_labels(topology)
+        # One more render to flush label positions through any observers.
+        self.plotter.render()
 
     def clear(self) -> None:
         """Remove all frame actors and node labels."""
