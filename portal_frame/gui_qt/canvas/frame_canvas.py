@@ -5,15 +5,25 @@ Wraps QtInteractor with:
 - Themed background colour
 - render_topology(topology) public API
 - Automatic node-coordinate WorldAnchoredLabels at base/eave/apex
+- set_geometry_inputs(inputs) — stores geometry dict, redraws dimensions
+- set_analysis_output(output, case_name) — stores analysis, redraws diagrams
 - clear() to wipe everything
-
-M3+ will extend with overlays, HUD, picker.
 """
 from __future__ import annotations
 
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 from pyvistaqt import QtInteractor
 
+from portal_frame.analysis.results import AnalysisOutput, CaseResult
+from portal_frame.gui_qt.canvas.deflection import clear_deflection, draw_deflection
+from portal_frame.gui_qt.canvas.dimensions import (
+    clear_dimensions,
+    draw_dimensions,
+)
+from portal_frame.gui_qt.canvas.force_diagrams import (
+    clear_force_diagram,
+    draw_force_diagram,
+)
 from portal_frame.gui_qt.canvas.frame_render import (
     FRAME_ACTOR_PREFIX,
     render_frame,
@@ -45,20 +55,26 @@ class FrameCanvas(QWidget):
         self._reposition_hud()
 
         self._node_labels: list[WorldAnchoredLabel] = []
+        self._dim_labels: list = []
+        self._fd_labels: list = []
+        self._geometry_inputs: dict = {}
+        self._topology: FrameTopology | None = None
+        self._analysis_output: AnalysisOutput | None = None
+        self._active_case: str | None = None
+
+        # Wire HUD signals
+        self.hud.dim_toggled.connect(lambda _v: self._redraw_dimensions())
+        self.hud.diagram_type_changed.connect(lambda _t: self._redraw_force_diagram())
+        self.hud.amplitude_changed.connect(lambda _t, _v: self._redraw_force_diagram())
+        self.hud.normalize_requested.connect(self._redraw_force_diagram)
 
     # --- Public API ------------------------------------------------------
 
     def render_topology(self, topology: FrameTopology) -> None:
-        """Render topology and place node-coordinate labels.
-
-        Order matters: reset_camera + render BEFORE label placement so
-        each WorldAnchoredLabel's initial projection sees the correct
-        camera. Otherwise on first launch the labels project against
-        the default uninitialised camera state and end up at the wrong
-        screen positions.
-        """
+        """Render topology, place node labels, redraw dimension/diagram overlays."""
         from PySide6.QtWidgets import QApplication
 
+        self._topology = topology
         self._clear_node_labels()
         render_frame(self.plotter, topology)
         # Reset camera + render BEFORE labels so their initial reposition
@@ -70,12 +86,19 @@ class FrameCanvas(QWidget):
         # "first render shows only one label" bug on app startup.
         QApplication.processEvents()
         self._place_node_labels(topology)
+        self._redraw_dimensions()
+        self._redraw_force_diagram()
         # One more render to flush label positions through any observers.
         self.plotter.render()
 
     def clear(self) -> None:
-        """Remove all frame actors and node labels."""
+        """Remove all frame actors, dimension overlays, force diagrams, labels."""
         self._clear_node_labels()
+        clear_dimensions(self.plotter, self._dim_labels)
+        self._dim_labels = []
+        clear_force_diagram(self.plotter, self._fd_labels)
+        self._fd_labels = []
+        clear_deflection(self.plotter)
         existing = [
             name for name in list(self.plotter.renderer.actors.keys())
             if name.startswith(FRAME_ACTOR_PREFIX)
@@ -88,6 +111,25 @@ class FrameCanvas(QWidget):
         """Reset camera to fit current geometry."""
         self.plotter.reset_camera()
         self.plotter.render()
+
+    def set_geometry_inputs(self, inputs: dict) -> None:
+        """Store geometry inputs (used for dimension labels)."""
+        self._geometry_inputs = dict(inputs)
+        if self._topology is not None:
+            self._redraw_dimensions()
+
+    def set_analysis_output(
+        self,
+        output: AnalysisOutput,
+        case_name: str | None = None,
+    ) -> None:
+        """Store analysis result. case_name defaults to first available."""
+        self._analysis_output = output
+        if case_name is None:
+            self._active_case = next(iter(output.case_results), None)
+        else:
+            self._active_case = case_name
+        self._redraw_force_diagram()
 
     def showEvent(self, event):  # noqa: N802 — Qt API
         super().showEvent(event)
@@ -105,6 +147,41 @@ class FrameCanvas(QWidget):
         self.hud.move(max(0, x), y)
 
     # --- Internals -------------------------------------------------------
+
+    def _redraw_dimensions(self) -> None:
+        clear_dimensions(self.plotter, self._dim_labels)
+        self._dim_labels = []
+        if self._topology is not None and self.hud.dim_visible:
+            self._dim_labels = draw_dimensions(
+                self.plotter, self, self._topology,
+                self._geometry_inputs, visible=True,
+            )
+        self.plotter.render()
+
+    def _active_case_result(self) -> CaseResult | None:
+        if self._analysis_output is None or self._active_case is None:
+            return None
+        return self._analysis_output.case_results.get(self._active_case)
+
+    def _redraw_force_diagram(self) -> None:
+        clear_force_diagram(self.plotter, self._fd_labels)
+        self._fd_labels = []
+        clear_deflection(self.plotter)
+
+        case = self._active_case_result()
+        if case is None or self._topology is None:
+            self.plotter.render()
+            return
+        diagram_type = self.hud.current_diagram_type
+        amplitude = self.hud.amplitudes[diagram_type]
+        if diagram_type == "δ":
+            draw_deflection(self.plotter, self._topology, case, amplitude * 50.0)
+        else:
+            self._fd_labels = draw_force_diagram(
+                self.plotter, self, self._topology, case,
+                diagram_type, amplitude,
+            )
+        self.plotter.render()
 
     def _clear_node_labels(self) -> None:
         for lbl in self._node_labels:

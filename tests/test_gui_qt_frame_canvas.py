@@ -90,3 +90,29 @@ def test_frame_canvas_hud_repositions_on_resize(qtbot):
     c.resize(1200, 800)
     qtbot.wait(50)  # let event loop flush
     assert c.hud.x() != x_before  # repositioned
+
+
+@pytest.mark.usefixtures("qtbot")
+def test_frame_canvas_dim_toggles_draw_dimensions(qtbot):
+    from portal_frame.gui_qt.canvas.dimensions import DIM_ACTOR_PREFIX
+
+    c = FrameCanvas()
+    qtbot.addWidget(c)
+    c.show()
+    qtbot.waitExposed(c)
+    c.set_geometry_inputs({
+        "span": 20.0, "eave_height": 6.0, "roof_pitch": 10.0,
+        "roof_pitch_2": 10.0,
+    })
+    c.render_topology(_topology())
+    # HUD defaults to dim_visible=True → dim actors should be present
+    has_dim = any(
+        k.startswith(DIM_ACTOR_PREFIX) for k in c.plotter.renderer.actors
+    )
+    assert has_dim
+    # Toggle DIM off via the HUD button → dim actors gone
+    c.hud.dim_button.click()
+    has_dim_after = any(
+        k.startswith(DIM_ACTOR_PREFIX) for k in c.plotter.renderer.actors
+    )
+    assert not has_dim_after
