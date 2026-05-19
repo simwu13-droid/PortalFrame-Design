@@ -1,11 +1,7 @@
-"""Qt main window — M2 vertical slice.
+"""Qt main window.
 
-Hosts:
-- FrameTab widget in the first tab (replaces empty placeholder).
-- FrameCanvas widget on the right (replaces bare QtInteractor).
-- Live wiring: Frame tab signals drive canvas rendering and analysis.
-
-Other tabs (Wind/Earthquake/Crane/Combos) remain empty placeholders.
+Tabs: Frame, Wind, Earthquake, Crane (all real widgets), Combos (placeholder).
+FrameCanvas on the right shows live geometry + force diagrams.
 """
 from __future__ import annotations
 
