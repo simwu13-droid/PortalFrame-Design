@@ -56,3 +56,49 @@ def test_eq_tab_inputs_changed_fires_on_enable(qtbot):
     t.inputs_changed.connect(lambda: sink.append(1))
     t.enabled.setChecked(True)
     assert sink
+
+
+from portal_frame.models.geometry import PortalFrameGeometry
+
+
+def _geom():
+    return PortalFrameGeometry(
+        span=20.0, eave_height=6.0,
+        roof_pitch=10.0, roof_pitch_2=10.0,
+        bay_spacing=6.0, roof_type="gable",
+    )
+
+
+def _loads():
+    return {"dead_load_roof": 0.20, "dead_load_wall": 0.10}
+
+
+@pytest.mark.usefixtures("qtbot")
+def test_eq_tab_results_show_calculated_values(qtbot):
+    t = EarthquakeTab()
+    qtbot.addWidget(t)
+    t.set_geometry_provider(_geom)
+    t.set_loads_provider(_loads)
+    t.enabled.setChecked(True)
+    text = t.results_label.text()
+    assert "T1 =" in text
+    assert "Cd(T1) ULS =" in text
+    assert "V_uls =" in text
+    assert "F_node ULS =" in text
+
+
+@pytest.mark.usefixtures("qtbot")
+def test_eq_tab_results_include_crane_seismic_when_provider_returns_crane(qtbot):
+    from portal_frame.models.crane import CraneInputs
+    t = EarthquakeTab()
+    qtbot.addWidget(t)
+    t.set_geometry_provider(_geom)
+    t.set_loads_provider(_loads)
+    t.set_crane_provider(lambda: CraneInputs(
+        dead_left=10.0, dead_right=10.0,
+        live_left=5.0, live_right=5.0,
+    ))
+    t.enabled.setChecked(True)
+    text = t.results_label.text()
+    assert "Crane seismic" in text
+    assert "F_crane ULS" in text

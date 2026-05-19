@@ -18,6 +18,7 @@ from portal_frame.models.loads import EarthquakeInputs
 from portal_frame.standards.earthquake_nzs1170_5 import (
     NZ_FAULT_DISTANCES,
     NZ_HAZARD_FACTORS,
+    calculate_earthquake_forces,
 )
 
 _DUCTILITY_PRESETS = [
@@ -208,4 +209,51 @@ class EarthquakeTab(QWidget):
     def _refresh_results(self) -> None:
         if not self.enabled.isChecked():
             return
-        self.results_label.setText("(awaiting geometry provider)")
+        if self._geom_provider is None or self._loads_provider is None:
+            self.results_label.setText("(awaiting providers)")
+            return
+        try:
+            geom = self._geom_provider()
+            loads = self._loads_provider()
+            eq = self.get_inputs()
+            if eq is None:
+                return
+            result = calculate_earthquake_forces(
+                geom,
+                loads.get("dead_load_roof", 0.0),
+                loads.get("dead_load_wall", 0.0),
+                eq,
+            )
+            t1_val = self.T1_override.get()
+            t1_label = f"T1 = {result['T1']:.3f} s"
+            t1_label += " (user override)" if t1_val > 0 else " (auto)"
+            text = (
+                f"{t1_label}\n"
+                f"Ch(T1) = {result['Ch']:.3f}\n"
+                f"k_mu = {result['k_mu']:.3f}\n"
+                f"Cd(T1) ULS = {result['Cd_uls']:.4f}\n"
+                f"Cd(T1) SLS = {result['Cd_sls']:.4f}\n"
+                f"Wt = {result['Wt']:.2f} kN\n"
+                f"V_uls = {result['V_uls']:.2f} kN\n"
+                f"V_sls = {result['V_sls']:.2f} kN\n"
+                f"F_node ULS = {result['F_node']:.2f} kN (per knee)\n"
+                f"F_node SLS = {result['F_node_sls']:.2f} kN (per knee)"
+            )
+            crane = self._crane_provider() if self._crane_provider else None
+            if crane is not None:
+                gc_total = crane.dead_left + crane.dead_right
+                qc_total = crane.live_left + crane.live_right
+                crane_wt = gc_total + 0.6 * qc_total
+                if crane_wt > 0:
+                    fc_uls = result['Cd_uls'] * crane_wt / 2.0
+                    fc_sls = result['Cd_sls'] * crane_wt / 2.0
+                    text += (
+                        f"\n--- Crane seismic (at bracket nodes) ---\n"
+                        f"Wt_crane = Gc + 0.6Qc = {gc_total:.1f} + "
+                        f"0.6x{qc_total:.1f} = {crane_wt:.2f} kN\n"
+                        f"F_crane ULS = {fc_uls:.2f} kN (per bracket)\n"
+                        f"F_crane SLS = {fc_sls:.2f} kN (per bracket)"
+                    )
+            self.results_label.setText(text)
+        except Exception as e:  # noqa: BLE001
+            self.results_label.setText(f"Error: {e}")
