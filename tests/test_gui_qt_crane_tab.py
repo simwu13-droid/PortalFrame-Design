@@ -84,3 +84,14 @@ def test_crane_tab_inputs_changed_signal_fires_on_toggle(qtbot):
     t.inputs_changed.connect(lambda: sink.append(1))
     t.enabled.setChecked(True)
     assert sink
+
+
+@pytest.mark.usefixtures("qtbot")
+def test_crane_tab_remove_last_sls_row(qtbot):
+    t = CraneTab()
+    qtbot.addWidget(t)
+    t.enabled.setChecked(True)
+    t.add_sls_row()
+    t.add_sls_row()
+    t.remove_last_sls_row()
+    assert len(t._sls_rows) == 1

@@ -13,8 +13,9 @@ directly into the backend with the smallest possible surface.
 from __future__ import annotations
 
 from portal_frame.analysis.results import AnalysisOutput
+from portal_frame.models.crane import CraneInputs
 from portal_frame.models.geometry import PortalFrameGeometry
-from portal_frame.models.loads import LoadInput
+from portal_frame.models.loads import EarthquakeInputs, LoadInput
 from portal_frame.models.sections import CFS_Section
 from portal_frame.models.supports import SupportCondition
 from portal_frame.solvers.base import AnalysisRequest
@@ -38,8 +39,8 @@ def build_request(
     dead_load_wall: float = 0.0,
     live_load_roof: float = 0.25,
     wind_cases: list | None = None,
-    earthquake=None,
-    crane=None,
+    earthquake: EarthquakeInputs | None = None,
+    crane: CraneInputs | None = None,
 ) -> AnalysisRequest:
     """Compose an AnalysisRequest from explicit primitive inputs.
 

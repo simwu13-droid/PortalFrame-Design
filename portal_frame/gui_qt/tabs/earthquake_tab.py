@@ -167,7 +167,7 @@ class EarthquakeTab(QWidget):
 
     def _on_enable_toggled(self, checked: bool) -> None:
         self._content.setVisible(checked)
-        self._refresh_results()
+        self.refresh_results()
         self.inputs_changed.emit()
 
     def _on_location_change(self) -> None:
@@ -203,10 +203,10 @@ class EarthquakeTab(QWidget):
         self._on_any_value_change()
 
     def _on_any_value_change(self) -> None:
-        self._refresh_results()
+        self.refresh_results()
         self.inputs_changed.emit()
 
-    def _refresh_results(self) -> None:
+    def refresh_results(self) -> None:
         if not self.enabled.isChecked():
             return
         if self._geom_provider is None or self._loads_provider is None:

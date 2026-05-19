@@ -100,7 +100,7 @@ class PortalFrameQtApp(QMainWindow):
         self.eq_tab.set_loads_provider(self._eq_loads)
         self.eq_tab.inputs_changed.connect(self._on_analyse)
         self.crane_tab.inputs_changed.connect(self._on_analyse)
-        self.crane_tab.inputs_changed.connect(self.eq_tab._refresh_results)
+        self.crane_tab.inputs_changed.connect(self.eq_tab.refresh_results)
         # Auto-render default geometry once the event loop is running.
         QTimer.singleShot(0, self._on_render)
 
