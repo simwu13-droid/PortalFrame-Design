@@ -41,6 +41,7 @@ def build_roof_page(panel, parent: QWidget) -> None:
     inner.setContentsMargins(0, 0, 0, 0)
     inner.setSpacing(2)
     layout.addWidget(panel._roof_container)
+    layout.addStretch(1)
 
     rebuild_roof_table(panel, "crosswind")
 

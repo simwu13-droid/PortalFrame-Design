@@ -52,7 +52,7 @@ def draw_dimensions(
     span = geometry_inputs.get("span", 0.0)
     eave_height = geometry_inputs.get("eave_height", 0.0)
     pitch_l = geometry_inputs.get("roof_pitch", 0.0)
-    pitch_r = geometry_inputs.get("roof_pitch_2", pitch_l)
+    pitch_r = geometry_inputs.get("roof_pitch_2") or pitch_l  # None → same as left
 
     # Span: horizontal line below base, between bases
     y_dim = -_DIM_OFFSET

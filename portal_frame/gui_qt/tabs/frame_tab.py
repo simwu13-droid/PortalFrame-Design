@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Iterable
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QTimer, Signal
 from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
@@ -65,6 +65,18 @@ class FrameTab(QWidget):
             geom_grid.addWidget(w, row, 0)
         layout.addLayout(geom_grid)
 
+        self.roof_type.value_changed.connect(self._on_roof_type_changed)
+
+        # Auto-render on any input change (debounced so mid-typing doesn't thrash).
+        self._render_timer = QTimer(self)
+        self._render_timer.setSingleShot(True)
+        self._render_timer.setInterval(350)
+        self._render_timer.timeout.connect(self.render_requested.emit)
+
+        for w in (self.span, self.eave, self.pitch_l, self.pitch_r,
+                  self.bay_spacing, self.building_depth):
+            w.value_changed.connect(self._schedule_render)
+
         sec_header = QLabel("MEMBER SECTIONS")
         sec_header.setFont(FONT_HEADER)
         layout.addWidget(sec_header)
@@ -77,6 +89,8 @@ class FrameTab(QWidget):
         )
         layout.addWidget(self.column_section)
         layout.addWidget(self.rafter_section)
+        self.column_section.value_changed.connect(self._schedule_render)
+        self.rafter_section.value_changed.connect(self._schedule_render)
 
         # --- Loads group ----------------------------------------------
         load_header = QLabel("LOADS")
@@ -96,22 +110,28 @@ class FrameTab(QWidget):
 
         layout.addStretch(1)
 
-        btn_row = QHBoxLayout()
-        self.render_button = QPushButton("Render")
         self.analyse_button = QPushButton("Analyse")
-        self.render_button.clicked.connect(self.render_requested.emit)
         self.analyse_button.clicked.connect(self.analyse_requested.emit)
-        btn_row.addWidget(self.render_button)
-        btn_row.addWidget(self.analyse_button)
-        layout.addLayout(btn_row)
+        layout.addWidget(self.analyse_button)
+
+    def _schedule_render(self) -> None:
+        self._render_timer.start()
+
+    def _on_roof_type_changed(self, value: str) -> None:
+        is_mono = value == "mono"
+        self.pitch_l._label.setText("Roof pitch" if is_mono else "Pitch (L)")
+        self.pitch_r.setVisible(not is_mono)
+        self._render_timer.stop()
+        self.render_requested.emit()  # Immediate — discrete selection change.
 
     def get_inputs(self) -> dict:
         """Return current input values as a dict."""
+        is_mono = self.roof_type.get() == "mono"
         return {
             "span": self.span.get(),
             "eave_height": self.eave.get(),
             "roof_pitch": self.pitch_l.get(),
-            "roof_pitch_2": self.pitch_r.get(),
+            "roof_pitch_2": None if is_mono else self.pitch_r.get(),
             "bay_spacing": self.bay_spacing.get(),
             "building_depth": self.building_depth.get(),
             "roof_type": self.roof_type.get(),

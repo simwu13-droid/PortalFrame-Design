@@ -52,10 +52,9 @@ class FrameCanvas(QWidget):
         layout.addWidget(self.plotter)
 
         # HUD overlay — child of the canvas, not the layout.
+        # Keep hidden until showEvent so _reposition_hud() has the real size.
         self.hud = Hud(self)
-        self.hud.show()
-        self.hud.raise_()
-        self._reposition_hud()
+        self.hud.hide()
 
         self._node_labels: list[WorldAnchoredLabel] = []
         self._dim_labels: list = []
@@ -153,6 +152,8 @@ class FrameCanvas(QWidget):
     def showEvent(self, event):  # noqa: N802 — Qt API
         super().showEvent(event)
         self._reposition_hud()
+        self.hud.show()
+        self.hud.raise_()
 
     def resizeEvent(self, event):  # noqa: N802 — Qt API
         super().resizeEvent(event)

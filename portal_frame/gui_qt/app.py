@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import sys
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QApplication,
@@ -92,6 +92,8 @@ class PortalFrameQtApp(QMainWindow):
     def _wire_signals(self) -> None:
         self.frame_tab.render_requested.connect(self._on_render)
         self.frame_tab.analyse_requested.connect(self._on_analyse)
+        # Auto-render default geometry once the event loop is running.
+        QTimer.singleShot(0, self._on_render)
 
     def _geometry_for_wind(self) -> dict:
         i = self.frame_tab.get_inputs()
@@ -114,6 +116,7 @@ class PortalFrameQtApp(QMainWindow):
                 eave_height=inputs["eave_height"],
                 roof_pitch=inputs["roof_pitch"],
                 roof_pitch_2=inputs["roof_pitch_2"],
+                roof_type=inputs.get("roof_type", "gable"),
                 bay_spacing=inputs["bay_spacing"],
                 column_section_name=inputs["column_section"],
                 rafter_section_name=inputs["rafter_section"],
@@ -138,6 +141,7 @@ class PortalFrameQtApp(QMainWindow):
                 eave_height=inputs["eave_height"],
                 roof_pitch=inputs["roof_pitch"],
                 roof_pitch_2=inputs["roof_pitch_2"],
+                roof_type=inputs.get("roof_type", "gable"),
                 bay_spacing=inputs["bay_spacing"],
                 column_section_name=inputs["column_section"],
                 rafter_section_name=inputs["rafter_section"],

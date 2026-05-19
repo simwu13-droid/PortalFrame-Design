@@ -31,6 +31,7 @@ def build_request(
     rafter_section_name: str,
     sections: dict[str, CFS_Section],
     roof_pitch_2: float | None = None,
+    roof_type: str = "gable",
     supports: SupportCondition | None = None,
     load_input: LoadInput | None = None,
     dead_load_roof: float = 0.0,
@@ -51,6 +52,7 @@ def build_request(
         roof_pitch=roof_pitch,
         roof_pitch_2=roof_pitch_2,
         bay_spacing=bay_spacing,
+        roof_type=roof_type,
     )
     topology = geometry.to_topology_with_sections(
         column_section_name, rafter_section_name

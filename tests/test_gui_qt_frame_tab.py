@@ -33,11 +33,12 @@ def test_frame_tab_get_inputs_reflects_widget_state(qtbot):
 
 
 @pytest.mark.usefixtures("qtbot")
-def test_frame_tab_render_signal_fires_on_button(qtbot):
+def test_frame_tab_render_signal_fires_on_input_change(qtbot):
     tab = FrameTab(sections=["S1"])
     qtbot.addWidget(tab)
-    with qtbot.waitSignal(tab.render_requested, timeout=500):
-        tab.render_button.click()
+    # render_requested fires automatically when geometry changes (debounced).
+    with qtbot.waitSignal(tab.render_requested, timeout=1000):
+        tab.span.set("25.0")
 
 
 @pytest.mark.usefixtures("qtbot")
