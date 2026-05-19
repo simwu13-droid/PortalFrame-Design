@@ -46,3 +46,13 @@ def test_eq_tab_ductility_preset_updates_mu_Sp(qtbot):
     t.ductility.set("Limited ductile (mu=2.0, Sp=0.7)")
     assert t.mu.get() == pytest.approx(2.0)
     assert t.Sp.get() == pytest.approx(0.7)
+
+
+@pytest.mark.usefixtures("qtbot")
+def test_eq_tab_inputs_changed_fires_on_enable(qtbot):
+    t = EarthquakeTab()
+    qtbot.addWidget(t)
+    sink = []
+    t.inputs_changed.connect(lambda: sink.append(1))
+    t.enabled.setChecked(True)
+    assert sink

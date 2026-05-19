@@ -130,6 +130,7 @@ class EarthquakeTab(QWidget):
                   self.extra_mass, self.T1_override):
             w.value_changed.connect(lambda *_: self._on_any_value_change())
         self._on_location_change()
+        self._on_ductility_change()
 
     # ---- Providers --------------------------------------------------------
 
