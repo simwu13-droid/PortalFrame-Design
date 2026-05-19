@@ -26,6 +26,8 @@ from portal_frame.gui_qt.canvas.force_diagrams import (
 )
 from portal_frame.gui_qt.canvas.frame_render import (
     FRAME_ACTOR_PREFIX,
+    NODE_ACTOR,
+    SUPPORT_ACTOR_PREFIX,
     render_frame,
 )
 from portal_frame.gui_qt.canvas.hud import Hud
@@ -117,7 +119,11 @@ class FrameCanvas(QWidget):
         self._sls_labels = []
         existing = [
             name for name in list(self.plotter.renderer.actors.keys())
-            if name.startswith(FRAME_ACTOR_PREFIX)
+            if (
+                name.startswith(FRAME_ACTOR_PREFIX)
+                or name.startswith(SUPPORT_ACTOR_PREFIX)
+                or name == NODE_ACTOR
+            )
         ]
         for name in existing:
             self.plotter.remove_actor(name)
@@ -126,6 +132,27 @@ class FrameCanvas(QWidget):
     def fit_to_extents(self) -> None:
         """Reset camera to fit current geometry."""
         self.plotter.reset_camera()
+        self.plotter.render()
+
+    def set_active_case(self, case_name: str) -> None:
+        """Switch the displayed load case and redraw diagrams."""
+        self._active_case = case_name
+        self._redraw_force_diagram()
+
+    def clear_analysis(self) -> None:
+        """Discard stale analysis results (call when geometry changes)."""
+        self._analysis_output = None
+        self._active_case = None
+        clear_force_diagram(self.plotter, self._fd_labels)
+        self._fd_labels = []
+        clear_deflection(self.plotter)
+        for lbl in self._defl_labels:
+            lbl.cleanup(); lbl.deleteLater()
+        self._defl_labels = []
+        clear_uls_overlay(self.plotter, self._uls_labels)
+        self._uls_labels = []
+        clear_sls_overlay(self._sls_labels)
+        self._sls_labels = []
         self.plotter.render()
 
     def set_geometry_inputs(self, inputs: dict) -> None:
@@ -181,7 +208,10 @@ class FrameCanvas(QWidget):
     def _active_case_result(self) -> CaseResult | None:
         if self._analysis_output is None or self._active_case is None:
             return None
-        return self._analysis_output.case_results.get(self._active_case)
+        result = self._analysis_output.case_results.get(self._active_case)
+        if result is None and self._analysis_output.combo_results:
+            result = self._analysis_output.combo_results.get(self._active_case)
+        return result
 
     def _redraw_force_diagram(self) -> None:
         clear_force_diagram(self.plotter, self._fd_labels)
@@ -245,6 +275,7 @@ class FrameCanvas(QWidget):
         self._node_labels = []
 
     def _place_node_labels(self, topology: FrameTopology) -> None:
+        nodes_on = self.hud.nodes_visible
         labelled_ids: set[int] = set()
         for n in topology.get_base_nodes():
             labelled_ids.add(n.id)
@@ -268,6 +299,9 @@ class FrameCanvas(QWidget):
                 parent=self,
                 draggable=True,
             )
-            lbl.show()
-            lbl.raise_()
+            # WorldAnchoredLabel auto-reshows on every render — use the
+            # overridden setVisible() to persistently suppress it.
+            lbl.setVisible(nodes_on)
+            if nodes_on:
+                lbl.raise_()
             self._node_labels.append(lbl)
