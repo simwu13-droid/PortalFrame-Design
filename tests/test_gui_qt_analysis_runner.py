@@ -93,3 +93,46 @@ def test_build_request_accepts_wind_cases():
         wind_cases=[wc],
     )
     assert req.load_input.wind_cases == [wc]
+
+
+def test_build_request_threads_earthquake_into_load_input(sections):
+    from portal_frame.models.loads import EarthquakeInputs
+    eq = EarthquakeInputs(Z=0.40, soil_class="C", mu=1.25, Sp=0.925)
+    col_name = next(iter(sections))
+    raf_name = next(iter(sections))
+    req = build_request(
+        span=20.0, eave_height=6.0, roof_pitch=10.0, bay_spacing=6.0,
+        column_section_name=col_name,
+        rafter_section_name=raf_name,
+        sections=sections,
+        earthquake=eq,
+    )
+    assert req.load_input.earthquake is eq
+
+
+def test_build_request_threads_crane_into_load_input(sections):
+    from portal_frame.models.crane import CraneInputs
+    crane = CraneInputs(rail_height=4.0, dead_left=12.0, dead_right=12.0)
+    col_name = next(iter(sections))
+    raf_name = next(iter(sections))
+    req = build_request(
+        span=20.0, eave_height=6.0, roof_pitch=10.0, bay_spacing=6.0,
+        column_section_name=col_name,
+        rafter_section_name=raf_name,
+        sections=sections,
+        crane=crane,
+    )
+    assert req.load_input.crane is crane
+
+
+def test_build_request_defaults_earthquake_and_crane_to_none(sections):
+    col_name = next(iter(sections))
+    raf_name = next(iter(sections))
+    req = build_request(
+        span=20.0, eave_height=6.0, roof_pitch=10.0, bay_spacing=6.0,
+        column_section_name=col_name,
+        rafter_section_name=raf_name,
+        sections=sections,
+    )
+    assert req.load_input.earthquake is None
+    assert req.load_input.crane is None

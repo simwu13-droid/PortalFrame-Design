@@ -38,6 +38,8 @@ def build_request(
     dead_load_wall: float = 0.0,
     live_load_roof: float = 0.25,
     wind_cases: list | None = None,
+    earthquake=None,
+    crane=None,
 ) -> AnalysisRequest:
     """Compose an AnalysisRequest from explicit primitive inputs.
 
@@ -64,6 +66,8 @@ def build_request(
             dead_load_wall=dead_load_wall,
             live_load_roof=live_load_roof,
             wind_cases=list(wind_cases) if wind_cases else [],
+            earthquake=earthquake,
+            crane=crane,
         )
 
     return AnalysisRequest(
