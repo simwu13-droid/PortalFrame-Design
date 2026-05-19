@@ -1,0 +1,210 @@
+"""Earthquake tab — NZS 1170.5:2004 equivalent static inputs."""
+from __future__ import annotations
+
+from typing import Callable
+
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QGridLayout,
+    QLabel,
+    QVBoxLayout,
+    QWidget,
+)
+
+from portal_frame.gui_qt.theme import COLORS, FONT_HEADER, FONT_MONO, FONT_SMALL
+from portal_frame.gui_qt.widgets import LabeledCombo, LabeledLineEdit
+from portal_frame.models.loads import EarthquakeInputs
+from portal_frame.standards.earthquake_nzs1170_5 import (
+    NZ_FAULT_DISTANCES,
+    NZ_HAZARD_FACTORS,
+)
+
+_DUCTILITY_PRESETS = [
+    "Nominally ductile (mu=1.25, Sp=0.925)",
+    "Limited ductile (mu=2.0, Sp=0.7)",
+    "Ductile (mu=4.0, Sp=0.7)",
+    "Elastic (mu=1.0, Sp=1.0)",
+    "Custom",
+]
+
+
+class EarthquakeTab(QWidget):
+    """Earthquake inputs + live results panel."""
+
+    inputs_changed = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._geom_provider: Callable[[], object] | None = None
+        self._crane_provider: Callable[[], object] | None = None
+        self._loads_provider: Callable[[], dict] | None = None
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(8)
+
+        header = QLabel("EARTHQUAKE  (NZS 1170.5:2004)")
+        header.setFont(FONT_HEADER)
+        layout.addWidget(header)
+
+        self.enabled = QCheckBox("Include earthquake loading")
+        self.enabled.toggled.connect(self._on_enable_toggled)
+        layout.addWidget(self.enabled)
+
+        self._content = QWidget()
+        content_layout = QVBoxLayout(self._content)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setSpacing(6)
+
+        hz_header = QLabel("SEISMIC HAZARD")
+        hz_header.setFont(FONT_HEADER)
+        content_layout.addWidget(hz_header)
+
+        self.location = LabeledCombo(
+            "Location", values=sorted(NZ_HAZARD_FACTORS.keys()),
+            default="Wellington",
+        )
+        self.location.value_changed.connect(lambda *_: self._on_location_change())
+        content_layout.addWidget(self.location)
+
+        self.Z = LabeledLineEdit("Z (hazard factor)", default="0.40")
+        content_layout.addWidget(self.Z)
+
+        self.fault_dist_label = QLabel("")
+        self.fault_dist_label.setFont(FONT_SMALL)
+        self.fault_dist_label.setStyleSheet(f"color: {COLORS['warning']};")
+        content_layout.addWidget(self.fault_dist_label)
+
+        self.soil = LabeledCombo(
+            "Soil Class", values=["A", "B", "C", "D", "E"], default="C")
+        content_layout.addWidget(self.soil)
+
+        dp_header = QLabel("DUCTILITY & IMPORTANCE")
+        dp_header.setFont(FONT_HEADER)
+        content_layout.addWidget(dp_header)
+
+        self.ductility = LabeledCombo(
+            "Ductility Preset", values=_DUCTILITY_PRESETS,
+            default=_DUCTILITY_PRESETS[0],
+        )
+        self.ductility.value_changed.connect(lambda *_: self._on_ductility_change())
+        content_layout.addWidget(self.ductility)
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(6)
+        self.mu = LabeledLineEdit("mu (ductility)", default="1.25")
+        self.Sp = LabeledLineEdit("Sp ULS", default="0.925")
+        self.Sp_sls = LabeledLineEdit("Sp SLS (Cl 4.4.4)", default="0.7")
+        self.R_uls = LabeledLineEdit("R (ULS return period)", default="1.0")
+        self.R_sls = LabeledLineEdit("R (SLS return period)", default="0.25")
+        self.near_fault = LabeledLineEdit("N(T,D) near-fault", default="1.0")
+        self.extra_mass = LabeledLineEdit("Extra seismic mass", default="0.0", unit="kN")
+        self.T1_override = LabeledLineEdit("T1 override (0=auto)", default="0.0", unit="s")
+        for row, w in enumerate([
+            self.mu, self.Sp, self.Sp_sls, self.R_uls, self.R_sls,
+            self.near_fault, self.extra_mass, self.T1_override,
+        ]):
+            grid.addWidget(w, row, 0)
+        content_layout.addLayout(grid)
+
+        calc_header = QLabel("CALCULATED VALUES")
+        calc_header.setFont(FONT_HEADER)
+        content_layout.addWidget(calc_header)
+
+        self.results_label = QLabel("(enable earthquake loading to see results)")
+        self.results_label.setFont(FONT_MONO)
+        self.results_label.setStyleSheet(f"color: {COLORS['fg_dim']};")
+        self.results_label.setWordWrap(True)
+        content_layout.addWidget(self.results_label)
+
+        layout.addWidget(self._content)
+        layout.addStretch(1)
+
+        self._content.setVisible(False)
+
+        # Wire input-changed signals after construction
+        for w in (self.Z, self.soil, self.mu, self.Sp, self.Sp_sls,
+                  self.R_uls, self.R_sls, self.near_fault,
+                  self.extra_mass, self.T1_override):
+            w.value_changed.connect(lambda *_: self._on_any_value_change())
+        self._on_location_change()
+
+    # ---- Providers --------------------------------------------------------
+
+    def set_geometry_provider(self, fn: Callable[[], object]) -> None:
+        self._geom_provider = fn
+
+    def set_crane_provider(self, fn: Callable[[], object]) -> None:
+        self._crane_provider = fn
+
+    def set_loads_provider(self, fn: Callable[[], dict]) -> None:
+        self._loads_provider = fn
+
+    # ---- Public API -------------------------------------------------------
+
+    def get_inputs(self) -> EarthquakeInputs | None:
+        if not self.enabled.isChecked():
+            return None
+        t1 = self.T1_override.get()
+        return EarthquakeInputs(
+            Z=self.Z.get(),
+            soil_class=self.soil.get(),
+            R_uls=self.R_uls.get(),
+            R_sls=self.R_sls.get(),
+            mu=self.mu.get(),
+            Sp=self.Sp.get(),
+            Sp_sls=self.Sp_sls.get(),
+            near_fault=self.near_fault.get(),
+            extra_seismic_mass=self.extra_mass.get(),
+            T1_override=t1 if t1 > 0 else 0.0,
+        )
+
+    # ---- Handlers ---------------------------------------------------------
+
+    def _on_enable_toggled(self, checked: bool) -> None:
+        self._content.setVisible(checked)
+        self._refresh_results()
+        self.inputs_changed.emit()
+
+    def _on_location_change(self) -> None:
+        loc = self.location.get()
+        if loc in NZ_HAZARD_FACTORS:
+            self.Z.set(NZ_HAZARD_FACTORS[loc])
+        d_value = NZ_FAULT_DISTANCES.get(loc)
+        if d_value:
+            self.fault_dist_label.setText(
+                f"D = {d_value} km  (shortest distance to a major fault) — "
+                f"set N(T,D) below per Table 3.6"
+            )
+        else:
+            self.fault_dist_label.setText(
+                "No specified fault distance — N(T,D) = 1.0"
+            )
+        self._on_any_value_change()
+
+    def _on_ductility_change(self) -> None:
+        preset = self.ductility.get()
+        if "Nominally" in preset:
+            self.mu.set(1.25)
+            self.Sp.set(0.925)
+        elif "Limited" in preset:
+            self.mu.set(2.0)
+            self.Sp.set(0.7)
+        elif preset.startswith("Ductile"):
+            self.mu.set(4.0)
+            self.Sp.set(0.7)
+        elif "Elastic" in preset:
+            self.mu.set(1.0)
+            self.Sp.set(1.0)
+        self._on_any_value_change()
+
+    def _on_any_value_change(self) -> None:
+        self._refresh_results()
+        self.inputs_changed.emit()
+
+    def _refresh_results(self) -> None:
+        if not self.enabled.isChecked():
+            return
+        self.results_label.setText("(awaiting geometry provider)")
