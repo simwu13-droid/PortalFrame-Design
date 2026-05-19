@@ -11,6 +11,9 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
+    QHBoxLayout,
+    QLabel,
     QMainWindow,
     QPushButton,
     QSplitter,
@@ -65,7 +68,7 @@ class PortalFrameQtApp(QMainWindow):
     def _build_central(self) -> None:
         splitter = QSplitter(Qt.Orientation.Horizontal, self)
 
-        # Left panel: tabs + persistent Analyse button
+        # Left panel: tabs + Analyse button
         left = QWidget(splitter)
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 0, 0)
@@ -98,8 +101,30 @@ class PortalFrameQtApp(QMainWindow):
 
         splitter.addWidget(left)
 
-        self.canvas = FrameCanvas(self)
-        splitter.addWidget(self.canvas)
+        # Right panel: case selector toolbar + canvas
+        right = QWidget(splitter)
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(0)
+
+        case_bar = QWidget(right)
+        case_bar.setFixedHeight(30)
+        case_bar_layout = QHBoxLayout(case_bar)
+        case_bar_layout.setContentsMargins(6, 2, 6, 2)
+        case_bar_layout.setSpacing(6)
+        case_lbl = QLabel("Case:")
+        case_lbl.setFixedWidth(36)
+        self.case_selector = QComboBox(case_bar)
+        self.case_selector.setEnabled(False)
+        self.case_selector.setToolTip("Switch the displayed load case")
+        case_bar_layout.addWidget(case_lbl)
+        case_bar_layout.addWidget(self.case_selector, stretch=1)
+        right_layout.addWidget(case_bar)
+
+        self.canvas = FrameCanvas(right)
+        right_layout.addWidget(self.canvas, stretch=1)
+
+        splitter.addWidget(right)
 
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
@@ -115,12 +140,18 @@ class PortalFrameQtApp(QMainWindow):
     def _wire_signals(self) -> None:
         self.frame_tab.render_requested.connect(self._on_render)
         self.analyse_button.clicked.connect(self._on_analyse)
+        self.case_selector.currentIndexChanged.connect(self._on_case_index_changed)
         self.eq_tab.set_geometry_provider(self._eq_geometry)
         self.eq_tab.set_crane_provider(self.crane_tab.get_inputs)
         self.eq_tab.set_loads_provider(self._eq_loads)
-        self.eq_tab.inputs_changed.connect(self._on_analyse)
-        self.crane_tab.inputs_changed.connect(self._on_analyse)
+        # Any input that affects results must clear stale diagrams immediately.
+        # Wind + crane: clear only — both significantly alter the structural model
+        # and the user should click Analyse to see updated results.
+        self.wind_tab.cases_changed.connect(self._clear_stale_results)
+        self.crane_tab.inputs_changed.connect(self._clear_stale_results)
         self.crane_tab.inputs_changed.connect(self.eq_tab.refresh_results)
+        # EQ: auto re-analyse (no topology change, just forces at existing nodes).
+        self.eq_tab.inputs_changed.connect(self._on_analyse)
         # Auto-render default geometry once the event loop is running.
         QTimer.singleShot(0, self._on_render)
 
@@ -155,6 +186,14 @@ class PortalFrameQtApp(QMainWindow):
 
     # --- Signal handlers ------------------------------------------------
 
+    def _clear_stale_results(self) -> None:
+        """Wipe analysis diagrams whenever any input that affects results changes."""
+        self.canvas.clear_analysis()
+        self.case_selector.blockSignals(True)
+        self.case_selector.clear()
+        self.case_selector.setEnabled(False)
+        self.case_selector.blockSignals(False)
+
     def _on_render(self) -> None:
         try:
             inputs = self.frame_tab.get_inputs()
@@ -172,6 +211,7 @@ class PortalFrameQtApp(QMainWindow):
                 dead_load_wall=inputs["dead_load_wall"],
                 live_load_roof=inputs["live_load_roof"],
             )
+            self._clear_stale_results()
             self.canvas.set_geometry_inputs(inputs)
             self.canvas.render_topology(req.topology)
             self.statusBar().showMessage(
@@ -181,6 +221,7 @@ class PortalFrameQtApp(QMainWindow):
             self.statusBar().showMessage(f"Render failed: {e}")
 
     def _on_analyse(self) -> None:
+        self._clear_stale_results()
         try:
             inputs = self.frame_tab.get_inputs()
             req = build_request(
@@ -246,6 +287,7 @@ class PortalFrameQtApp(QMainWindow):
                 output.sls_checks = []
 
             self.canvas.set_analysis_output(output)
+            self._populate_case_selector(output)
             first_case = next(iter(output.case_results))
             reactions = output.case_results[first_case].reactions
             parts = []
@@ -259,6 +301,30 @@ class PortalFrameQtApp(QMainWindow):
             )
         except Exception as e:  # noqa: BLE001
             self.statusBar().showMessage(f"Analyse failed: {e}")
+
+    def _populate_case_selector(self, output) -> None:
+        """Populate the case dropdown after a successful analysis."""
+        self.case_selector.blockSignals(True)
+        self.case_selector.clear()
+        # Unfactored cases: G, Q, W1-W8, E+, E- — show name only
+        for name in output.case_results:
+            self.case_selector.addItem(name, userData=name)
+        # Combo cases: show "ULS-1: 1.35G" style with key stored as userData
+        if output.combo_results:
+            self.case_selector.insertSeparator(self.case_selector.count())
+            descs = output.combo_descriptions or {}
+            for name in output.combo_results:
+                desc = descs.get(name, "")
+                label = f"{name}: {desc}" if desc else name
+                self.case_selector.addItem(label, userData=name)
+        self.case_selector.setCurrentIndex(0)
+        self.case_selector.setEnabled(True)
+        self.case_selector.blockSignals(False)
+
+    def _on_case_index_changed(self, index: int) -> None:
+        key = self.case_selector.itemData(index)
+        if key:
+            self.canvas.set_active_case(key)
 
     # --- Lifecycle ------------------------------------------------------
 

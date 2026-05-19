@@ -56,6 +56,7 @@ def build_request(
         roof_pitch_2=roof_pitch_2,
         bay_spacing=bay_spacing,
         roof_type=roof_type,
+        crane_rail_height=crane.rail_height if crane is not None else None,
     )
     topology = geometry.to_topology_with_sections(
         column_section_name, rafter_section_name
