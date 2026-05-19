@@ -1,8 +1,8 @@
-"""Frame tab — geometry inputs + section combos + Render/Analyse buttons.
+"""Frame tab — geometry inputs + section combos.
 
 Owns no analysis logic. Exposes:
 - get_inputs() returning a dict of current values.
-- render_requested / analyse_requested Qt signals wired by app.py.
+- render_requested signal wired by app.py (analyse button lives in app shell).
 """
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
-    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -23,10 +22,9 @@ from portal_frame.gui_qt.widgets import LabeledCombo, LabeledLineEdit
 
 
 class FrameTab(QWidget):
-    """Frame tab — geometry + sections + Render/Analyse buttons."""
+    """Frame tab — geometry + sections."""
 
     render_requested = Signal()
-    analyse_requested = Signal()
 
     def __init__(
         self,
@@ -109,10 +107,6 @@ class FrameTab(QWidget):
         layout.addLayout(load_grid)
 
         layout.addStretch(1)
-
-        self.analyse_button = QPushButton("Analyse")
-        self.analyse_button.clicked.connect(self.analyse_requested.emit)
-        layout.addWidget(self.analyse_button)
 
     def _schedule_render(self) -> None:
         self._render_timer.start()

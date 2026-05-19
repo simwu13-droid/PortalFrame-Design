@@ -42,11 +42,12 @@ def test_frame_tab_render_signal_fires_on_input_change(qtbot):
 
 
 @pytest.mark.usefixtures("qtbot")
-def test_frame_tab_analyse_signal_fires_on_button(qtbot):
+def test_frame_tab_has_no_analyse_button(qtbot):
+    """Analyse button lives in app shell, not FrameTab."""
     tab = FrameTab(sections=["S1"])
     qtbot.addWidget(tab)
-    with qtbot.waitSignal(tab.analyse_requested, timeout=500):
-        tab.analyse_button.click()
+    assert not hasattr(tab, "analyse_button")
+    assert not hasattr(tab, "analyse_requested")
 
 
 @pytest.mark.usefixtures("qtbot")

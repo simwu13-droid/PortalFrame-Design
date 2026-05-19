@@ -12,9 +12,11 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QApplication,
     QMainWindow,
+    QPushButton,
     QSplitter,
     QStatusBar,
     QTabWidget,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -63,7 +65,13 @@ class PortalFrameQtApp(QMainWindow):
     def _build_central(self) -> None:
         splitter = QSplitter(Qt.Orientation.Horizontal, self)
 
-        self.tabs = QTabWidget(splitter)
+        # Left panel: tabs + persistent Analyse button
+        left = QWidget(splitter)
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setSpacing(4)
+
+        self.tabs = QTabWidget(left)
         self.frame_tab = FrameTab(sections=sorted(self._sections.keys()))
         self.wind_tab = WindTab()
         self.wind_tab.set_geometry_provider(self._geometry_for_wind)
@@ -76,7 +84,19 @@ class PortalFrameQtApp(QMainWindow):
         self.tabs.addTab(self.eq_tab, TAB_NAMES[2])
         self.tabs.addTab(self.crane_tab, TAB_NAMES[3])
         self.tabs.addTab(QWidget(), TAB_NAMES[4])  # Combos placeholder
-        splitter.addWidget(self.tabs)
+        left_layout.addWidget(self.tabs, stretch=1)
+
+        self.analyse_button = QPushButton("Analyse")
+        self.analyse_button.setMinimumHeight(32)
+        self.analyse_button.setStyleSheet(
+            f"QPushButton {{ background: #007acc; color: #ffffff;"
+            f" font-weight: bold; padding: 6px; border: none; }}"
+            f"QPushButton:hover {{ background: #1a8ad4; }}"
+            f"QPushButton:pressed {{ background: #005f9e; }}"
+        )
+        left_layout.addWidget(self.analyse_button)
+
+        splitter.addWidget(left)
 
         self.canvas = FrameCanvas(self)
         splitter.addWidget(self.canvas)
@@ -94,7 +114,7 @@ class PortalFrameQtApp(QMainWindow):
 
     def _wire_signals(self) -> None:
         self.frame_tab.render_requested.connect(self._on_render)
-        self.frame_tab.analyse_requested.connect(self._on_analyse)
+        self.analyse_button.clicked.connect(self._on_analyse)
         self.eq_tab.set_geometry_provider(self._eq_geometry)
         self.eq_tab.set_crane_provider(self.crane_tab.get_inputs)
         self.eq_tab.set_loads_provider(self._eq_loads)
