@@ -163,7 +163,7 @@ class FrameTab(QWidget):
         # Use toggled (not buttonClicked) so programmatic setChecked() also fires.
         for btn in (self.left_base_pinned, self.left_base_fixed, self.left_base_partial,
                     self.right_base_pinned, self.right_base_fixed, self.right_base_partial):
-            btn.toggled.connect(lambda checked, _btn=btn: (
+            btn.toggled.connect(lambda checked: (
                 _update_fixity_enabled(),
                 self._schedule_render(),
             ) if checked else None)

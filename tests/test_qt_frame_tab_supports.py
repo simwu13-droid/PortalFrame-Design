@@ -84,8 +84,15 @@ def test_analyse_builds_support_condition(qtbot, monkeypatch):
     monkeypatch.setattr(app_mod, "build_request", spy_build_request)
 
     def fake_run(req):
+        class _FakeReaction:
+            fx = 0.0
+            fy = 0.0
+
+        class _FakeCaseResult:
+            reactions = {1: _FakeReaction()}
+
         class _Stub:
-            case_results = {}
+            case_results = {"G": _FakeCaseResult()}
             combo_results = {}
             combo_descriptions = {}
             uls_envelope_curves = {}
