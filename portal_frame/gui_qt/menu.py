@@ -40,6 +40,12 @@ def build_menu(app: QMainWindow) -> None:
     app._export_menu.addAction(sg_act)
     app._export_spacegass_action = sg_act
 
+    csv_act = QAction("Reactions &CSV...", app)
+    csv_act.setEnabled(False)
+    csv_act.triggered.connect(app._on_export_csv)
+    app._export_menu.addAction(csv_act)
+    app._export_csv_action = csv_act
+
     file_menu.addSeparator()
     quit_act = QAction("&Quit", app)
     quit_act.setShortcut("Ctrl+Q")

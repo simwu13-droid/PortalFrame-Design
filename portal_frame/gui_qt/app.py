@@ -36,6 +36,7 @@ from portal_frame.gui_qt.persistence import (
 )
 
 from portal_frame.gui_qt.analysis_runner import build_request, run_pynite_analysis
+from portal_frame.io.reactions_csv import write_reactions_csv
 from portal_frame.io.spacegass_writer import SpaceGassWriter
 from portal_frame.gui_qt.canvas.frame_canvas import FrameCanvas
 from portal_frame.gui_qt.tabs.combos_tab import CombosTab
@@ -219,6 +220,8 @@ class PortalFrameQtApp(QMainWindow):
         self._last_output = None
         if getattr(self, "_export_spacegass_action", None) is not None:
             self._export_spacegass_action.setEnabled(False)
+        if getattr(self, "_export_csv_action", None) is not None:
+            self._export_csv_action.setEnabled(False)
         if getattr(self, "combos_tab", None) is not None:
             self.combos_tab.clear_combos()
 
@@ -362,6 +365,8 @@ class PortalFrameQtApp(QMainWindow):
             self._last_output = output
             if getattr(self, "_export_spacegass_action", None) is not None:
                 self._export_spacegass_action.setEnabled(True)
+            if getattr(self, "_export_csv_action", None) is not None:
+                self._export_csv_action.setEnabled(True)
             self._populate_case_selector(output)
             first_case = next(iter(output.case_results))
             reactions = output.case_results[first_case].reactions
@@ -488,6 +493,25 @@ class PortalFrameQtApp(QMainWindow):
             text = writer.write()
             with open(path, "w") as f:
                 f.write(text)
+            self.statusBar().showMessage(
+                f"Exported: {os.path.basename(path)}")
+        except Exception as e:  # noqa: BLE001
+            self.statusBar().showMessage(f"Export failed: {e}")
+
+    def _on_export_csv(self) -> None:
+        """Export reactions to CSV using write_reactions_csv."""
+        if not getattr(self, "_last_output", None):
+            self.statusBar().showMessage("Export failed: run analysis first")
+            return
+        span_text = self.frame_tab.span.text()
+        eave_text = self.frame_tab.eave.text()
+        default_name = f"reactions_{span_text}m_{eave_text}m.csv"
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export Reactions CSV", default_name, "CSV (*.csv)")
+        if not path:
+            return
+        try:
+            write_reactions_csv(path, self._last_output)
             self.statusBar().showMessage(
                 f"Exported: {os.path.basename(path)}")
         except Exception as e:  # noqa: BLE001
