@@ -12,7 +12,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-import numpy as np
 import pyvista as pv
 from pyvistaqt import QtInteractor
 
@@ -128,6 +127,128 @@ def build_gravity_arrows(
                     vector=_scaled_vector(wall_w, max_w, vlen),
                     category=cat,
                 ))
+    return arrows
+
+
+def _split_rafter_by_pct(
+    topology: FrameTopology, mid: int, start_pct: float, end_pct: float,
+) -> list[tuple[float, float]]:
+    m = topology.members[mid]
+    a = topology.nodes[m.node_start]
+    b = topology.nodes[m.node_end]
+    dx, dy = b.x - a.x, b.y - a.y
+    L = max((dx * dx + dy * dy) ** 0.5, 1e-9)
+    seg_len = L * (end_pct - start_pct) / 100.0
+    n = max(2, min(_MAX_PER_MEMBER, int(seg_len / _ARROW_SPACING_M) + 1))
+    pts: list[tuple[float, float]] = []
+    for i in range(n):
+        t = (start_pct + (end_pct - start_pct) * (i + 0.5) / n) / 100.0
+        pts.append((a.x + dx * t, a.y + dy * t))
+    return pts
+
+
+def _rafter_split_by_side(topology: FrameTopology) -> tuple[list[int], list[int]]:
+    """Return (left_rafter_ids, right_rafter_ids) by midpoint x vs apex x."""
+    apex_node = max(topology.nodes.values(), key=lambda n: n.y)
+    apex_x = apex_node.x
+    left: list[int] = []
+    right: list[int] = []
+    for mid in _rafter_member_ids(topology):
+        m = topology.members[mid]
+        a = topology.nodes[m.node_start]
+        b = topology.nodes[m.node_end]
+        mid_x = 0.5 * (a.x + b.x)
+        (left if mid_x < apex_x else right).append(mid)
+    return left, right
+
+
+def _column_split_by_side(topology: FrameTopology) -> tuple[list[int], list[int]]:
+    columns = _column_member_ids(topology)
+    if not columns:
+        return [], []
+    xs = [topology.nodes[topology.members[m].node_start].x for m in columns]
+    min_x = min(xs)
+    left = [m for m in columns
+            if topology.nodes[topology.members[m].node_start].x == min_x]
+    right = [m for m in columns if m not in left]
+    return left, right
+
+
+def build_wind_arrows(
+    *, topology: FrameTopology, case, bay_spacing: float,
+) -> list[ArrowSpec]:
+    """Build wind arrows for a single WindCase. Returns [] if case is None."""
+    if case is None:
+        return []
+    arrows: list[ArrowSpec] = []
+
+    pressures = [
+        abs(case.left_wall), abs(case.right_wall),
+        abs(case.left_rafter), abs(case.right_rafter),
+    ]
+    for z in case.left_rafter_zones + case.right_rafter_zones:
+        pressures.append(abs(z.pressure))
+    max_p = max(pressures + [1e-9])
+    max_w = max_p * bay_spacing
+    vlen = _resolve_visual_length(topology)
+
+    left_rafters, right_rafters = _rafter_split_by_side(topology)
+    left_cols, right_cols = _column_split_by_side(topology)
+
+    def _add_rafter_zone_arrows(rafter_ids, zones, side):
+        for zone in zones:
+            w = zone.pressure * bay_spacing
+            for mid in rafter_ids:
+                for x, y in _split_rafter_by_pct(topology, mid, zone.start_pct, zone.end_pct):
+                    arrows.append(ArrowSpec(
+                        position=(x, y, 0.0),
+                        vector=_scaled_vector(w, max_w, vlen),
+                        category="wind",
+                        label=f"{side}_rafter_m{mid}",
+                    ))
+
+    def _add_rafter_uniform_arrows(rafter_ids, pressure_kpa, side):
+        if pressure_kpa == 0.0:
+            return
+        w = pressure_kpa * bay_spacing
+        for mid in rafter_ids:
+            for x, y in _sample_member(topology, mid):
+                arrows.append(ArrowSpec(
+                    position=(x, y, 0.0),
+                    vector=_scaled_vector(w, max_w, vlen),
+                    category="wind",
+                    label=f"{side}_rafter_m{mid}",
+                ))
+
+    def _add_wall_arrows(col_ids, pressure_kpa, side):
+        if pressure_kpa == 0.0 or not col_ids:
+            return
+        w = pressure_kpa * bay_spacing
+        sign_x = +1.0 if side == "left" else -1.0
+        if w < 0:
+            sign_x = -sign_x
+        visual = vlen * (abs(w) / max_w) if max_w > 0 else 0.0
+        for mid in col_ids:
+            for x, y in _sample_member(topology, mid):
+                arrows.append(ArrowSpec(
+                    position=(x, y, 0.0),
+                    vector=(sign_x * visual, 0.0, 0.0),
+                    category="wind",
+                    label=f"{side}_wall_m{mid}",
+                ))
+
+    if case.left_rafter_zones:
+        _add_rafter_zone_arrows(left_rafters, case.left_rafter_zones, "left")
+    else:
+        _add_rafter_uniform_arrows(left_rafters, case.left_rafter, "left")
+    if case.right_rafter_zones:
+        _add_rafter_zone_arrows(right_rafters, case.right_rafter_zones, "right")
+    else:
+        _add_rafter_uniform_arrows(right_rafters, case.right_rafter, "right")
+
+    _add_wall_arrows(left_cols, case.left_wall, "left")
+    _add_wall_arrows(right_cols, case.right_wall, "right")
+
     return arrows
 
 

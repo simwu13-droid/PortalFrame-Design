@@ -110,3 +110,53 @@ def test_arrows_have_position_on_a_rafter_member():
         px, py, _ = arrow.position
         min_dist = min(_dist_to_segment(px, py, *seg) for seg in rafter_segments)
         assert min_dist < 0.01, f"arrow at {(px, py)} is {min_dist:.3f} m off any rafter"
+
+
+def test_wind_arrows_for_uplift_zone():
+    """Negative roof pressure (uplift) → arrows tip UP (positive Y)."""
+    from portal_frame.gui_qt.canvas.load_arrows import build_wind_arrows
+    from portal_frame.models.loads import WindCase, RafterZoneLoad
+
+    topo = _ref_topology()
+    case = WindCase(
+        name="W1",
+        description="Crosswind LR, max uplift",
+        left_rafter_zones=[
+            RafterZoneLoad(start_pct=0, end_pct=100, pressure=-0.5),
+        ],
+        right_rafter_zones=[
+            RafterZoneLoad(start_pct=0, end_pct=100, pressure=-0.3),
+        ],
+        left_wall=0.8,
+        right_wall=-0.4,
+        is_crosswind=True,
+        direction="crosswind_LR",
+    )
+    arrows = build_wind_arrows(topology=topo, case=case, bay_spacing=6.0)
+    rafter_arrows = [a for a in arrows if a.category == "wind" and "rafter" in a.label]
+    assert all(a.vector[1] > 0 for a in rafter_arrows)  # uplift = tip UP
+    assert len(rafter_arrows) > 0
+    wall_arrows = [a for a in arrows if a.category == "wind" and "wall" in a.label]
+    assert len(wall_arrows) > 0
+
+
+def test_wind_arrows_use_uniform_pressure_when_no_zones():
+    """When no rafter zones, falls back to left_rafter/right_rafter."""
+    from portal_frame.gui_qt.canvas.load_arrows import build_wind_arrows
+    from portal_frame.models.loads import WindCase
+
+    topo = _ref_topology()
+    case = WindCase(
+        name="W5", description="Transverse",
+        left_rafter=-0.3, right_rafter=-0.3,
+        is_crosswind=False, direction="transverse",
+    )
+    arrows = build_wind_arrows(topology=topo, case=case, bay_spacing=6.0)
+    rafter_arrows = [a for a in arrows if "rafter" in a.label]
+    assert len(rafter_arrows) > 0
+
+
+def test_wind_arrows_empty_for_none():
+    from portal_frame.gui_qt.canvas.load_arrows import build_wind_arrows
+    topo = _ref_topology()
+    assert build_wind_arrows(topology=topo, case=None, bay_spacing=6.0) == []
