@@ -31,6 +31,8 @@ from portal_frame.gui_qt.persistence import (
     apply_config_qt,
     add_recent_qt,
     load_recent_qt,
+    write_last_session_qt,
+    try_restore_qt,
 )
 
 from portal_frame.gui_qt.analysis_runner import build_request, run_pynite_analysis
@@ -67,6 +69,10 @@ class PortalFrameQtApp(QMainWindow):
         self._build_central()
         self._build_status_bar()
         self._wire_signals()
+        # Deferred auto-restore so all tab signals are wired before widgets change.
+        # Suppressed if an explicit config is loaded before the event loop fires.
+        self._should_auto_restore = True
+        QTimer.singleShot(0, self._auto_restore)
 
     # --- UI construction ------------------------------------------------
 
@@ -420,6 +426,7 @@ class PortalFrameQtApp(QMainWindow):
             self.statusBar().showMessage(f"Save failed: {e}")
 
     def _open_recent(self, path: str) -> None:
+        self._should_auto_restore = False  # explicit load suppresses deferred restore
         try:
             with open(path, "r") as f:
                 cfg = json.load(f)
@@ -447,7 +454,13 @@ class PortalFrameQtApp(QMainWindow):
 
     # --- Lifecycle ------------------------------------------------------
 
+    def _auto_restore(self) -> None:
+        """Restore last session — only if no explicit config was loaded first."""
+        if self._should_auto_restore:
+            try_restore_qt(self)
+
     def closeEvent(self, event):  # noqa: N802
+        write_last_session_qt(self)
         try:
             self.canvas.plotter.close()
         except Exception:
