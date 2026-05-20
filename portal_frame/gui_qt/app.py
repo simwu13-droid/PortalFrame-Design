@@ -190,6 +190,9 @@ class PortalFrameQtApp(QMainWindow):
     def _clear_stale_results(self) -> None:
         """Wipe analysis diagrams whenever any input that affects results changes."""
         self.canvas.clear_analysis()
+        self.canvas.set_last_request(None)
+        self.canvas.set_crane_inputs(None)
+        self.canvas.set_eq_force(0.0)
         self.case_selector.blockSignals(True)
         self.case_selector.clear()
         self.case_selector.setEnabled(False)
@@ -302,6 +305,35 @@ class PortalFrameQtApp(QMainWindow):
                 output.sls_checks = []
 
             self.canvas.set_analysis_output(output)
+            # Stash request + EQ force for load-arrow rendering.
+            self.canvas.set_last_request(req)
+            self.canvas.set_crane_inputs(req.load_input.crane)
+            eq = req.load_input.earthquake
+            if eq is not None:
+                try:
+                    from types import SimpleNamespace
+                    from portal_frame.standards.earthquake_nzs1170_5 import (
+                        calculate_earthquake_forces,
+                    )
+                    geom_ns = SimpleNamespace(
+                        span=req.span,
+                        eave_height=req.eave_height,
+                        ridge_height=max(
+                            n.y for n in req.topology.nodes.values()
+                        ),
+                        bay_spacing=req.bay_spacing,
+                    )
+                    eq_result = calculate_earthquake_forces(
+                        geom_ns,
+                        dead_load_roof=req.load_input.dead_load_roof,
+                        dead_load_wall=req.load_input.dead_load_wall,
+                        eq=eq,
+                    )
+                    self.canvas.set_eq_force(eq_result.get("F_node", 0.0))
+                except Exception:
+                    self.canvas.set_eq_force(0.0)
+            else:
+                self.canvas.set_eq_force(0.0)
             self._populate_case_selector(output)
             first_case = next(iter(output.case_results))
             reactions = output.case_results[first_case].reactions

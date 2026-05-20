@@ -31,6 +31,15 @@ from portal_frame.gui_qt.canvas.frame_render import (
     render_frame,
 )
 from portal_frame.gui_qt.canvas.hud import Hud
+from portal_frame.gui_qt.canvas.load_arrows import (
+    ARROW_ACTOR_PREFIX,
+    build_crane_arrows,
+    build_eq_arrows,
+    build_gravity_arrows,
+    build_wind_arrows,
+    clear_arrows,
+    render_arrows,
+)
 from portal_frame.gui_qt.canvas.sls_overlay import apply_sls_overlay, clear_sls_overlay
 from portal_frame.gui_qt.canvas.uls_overlay import apply_uls_overlay, clear_uls_overlay
 from portal_frame.gui_qt.canvas.world_label import WorldAnchoredLabel
@@ -64,10 +73,14 @@ class FrameCanvas(QWidget):
         self._defl_labels: list = []
         self._uls_labels: list = []
         self._sls_labels: list = []
+        self._load_arrow_names: list[str] = []
         self._geometry_inputs: dict = {}
         self._topology: FrameTopology | None = None
         self._analysis_output: AnalysisOutput | None = None
         self._active_case: str | None = None
+        self._last_request = None          # AnalysisRequest — stashed for arrow lookup
+        self._crane_inputs = None          # CraneInputs — stashed for crane arrows
+        self._eq_force_kn: float = 0.0    # F_node per eave node — stashed from analyse
 
         # Wire HUD signals
         self.hud.fit_requested.connect(self.fit_to_extents)
@@ -78,6 +91,7 @@ class FrameCanvas(QWidget):
         self.hud.normalize_requested.connect(self._redraw_force_diagram)
         self.hud.uls_toggled.connect(self._redraw_uls)
         self.hud.sls_toggled.connect(self._redraw_sls)
+        self.hud.load_arrows_toggled.connect(self._on_load_arrows_toggled)
 
     # --- Public API ------------------------------------------------------
 
@@ -138,6 +152,7 @@ class FrameCanvas(QWidget):
         """Switch the displayed load case and redraw diagrams."""
         self._active_case = case_name
         self._redraw_force_diagram()
+        self._redraw_load_arrows()
 
     def clear_analysis(self) -> None:
         """Discard stale analysis results (call when geometry changes)."""
@@ -153,6 +168,8 @@ class FrameCanvas(QWidget):
         self._uls_labels = []
         clear_sls_overlay(self._sls_labels)
         self._sls_labels = []
+        clear_arrows(self.plotter, self._load_arrow_names)
+        self._load_arrow_names = []
         self.plotter.render()
 
     def set_geometry_inputs(self, inputs: dict) -> None:
@@ -160,6 +177,18 @@ class FrameCanvas(QWidget):
         self._geometry_inputs = dict(inputs)
         if self._topology is not None:
             self._redraw_dimensions()
+
+    def set_last_request(self, request) -> None:
+        """Stash the AnalysisRequest for wind-case lookup in load arrows."""
+        self._last_request = request
+
+    def set_crane_inputs(self, crane) -> None:
+        """Stash CraneInputs for crane arrow rendering."""
+        self._crane_inputs = crane
+
+    def set_eq_force(self, f_node_kn: float) -> None:
+        """Stash the per-eave-node EQ force (kN) for earthquake arrow rendering."""
+        self._eq_force_kn = float(f_node_kn or 0.0)
 
     def set_analysis_output(
         self,
@@ -263,6 +292,61 @@ class FrameCanvas(QWidget):
                 self.plotter, self, self._topology, self._analysis_output,
             )
         self.plotter.render()
+
+    def _on_load_arrows_toggled(self, on: bool) -> None:  # noqa: ARG002
+        self._redraw_load_arrows()
+
+    def _redraw_load_arrows(self) -> None:
+        clear_arrows(self.plotter, self._load_arrow_names)
+        self._load_arrow_names = []
+        if not self.hud.load_arrows_visible:
+            self.plotter.render()
+            return
+        case = self._active_case
+        topo = self._topology
+        if case is None or topo is None:
+            self.plotter.render()
+            return
+        gi = self._geometry_inputs or {}
+        bay = gi.get("bay_spacing", 6.0)
+
+        arrows: list = []
+        if case in ("G", "Q"):
+            arrows = build_gravity_arrows(
+                topology=topo,
+                dead_load_roof=gi.get("dead_load_roof", 0.0),
+                dead_load_wall=gi.get("dead_load_wall", 0.0),
+                live_load_roof=gi.get("live_load_roof", 0.0),
+                bay_spacing=bay,
+                case_name=case,
+            )
+        elif case.startswith("W"):
+            wc = self._wind_case_for(case)
+            arrows = build_wind_arrows(topology=topo, case=wc, bay_spacing=bay)
+        elif case in ("E+", "E-"):
+            sign = 1.0 if case == "E+" else -1.0
+            arrows = build_eq_arrows(
+                topology=topo,
+                eave_force_kn=sign * self._eq_force_kn,
+            )
+        elif case in ("Gc", "Qc"):
+            arrows = build_crane_arrows(
+                topology=topo,
+                crane=self._crane_inputs,
+                case_name=case,
+            )
+        # Combos: no arrows
+
+        self._load_arrow_names = render_arrows(self.plotter, arrows)
+        self.plotter.render()
+
+    def _wind_case_for(self, name: str):
+        if self._last_request is None:
+            return None
+        for wc in self._last_request.load_input.wind_cases:
+            if wc.name == name:
+                return wc
+        return None
 
     def _toggle_node_labels(self, visible: bool) -> None:
         for lbl in self._node_labels:

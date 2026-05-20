@@ -1,10 +1,11 @@
 """Heads-up display (HUD) overlay for the FrameCanvas.
 
 Buttons (left to right):
-    [DIM] [SLS] [ULS] [Normalize] [-] <type> [+]
+    [DIM] [SLS] [ULS] [L] [Normalize] [-] <type> [+]
 
 State:
 - dim_visible, uls_visible, sls_visible (uls/sls mutually exclusive)
+- load_arrows_visible (independent of uls/sls)
 - current_diagram_type in DIAGRAM_TYPES
 - amplitudes: dict[type -> float], default 1.0 each
 
@@ -12,6 +13,7 @@ Signals (Hud is purely declarative — consumers wire to these):
 - dim_toggled(bool)
 - uls_toggled(bool)
 - sls_toggled(bool)
+- load_arrows_toggled(bool)
 - diagram_type_changed(str)
 - amplitude_changed(str, float)
 - normalize_requested()
@@ -41,6 +43,7 @@ class Hud(QWidget):
     nodes_toggled = Signal(bool)
     uls_toggled = Signal(bool)
     sls_toggled = Signal(bool)
+    load_arrows_toggled = Signal(bool)
     diagram_type_changed = Signal(str)
     amplitude_changed = Signal(str, float)
     normalize_requested = Signal()
@@ -60,6 +63,7 @@ class Hud(QWidget):
         self.nodes_visible = True
         self.uls_visible = False
         self.sls_visible = False
+        self.load_arrows_visible = True
         self.current_diagram_type = DIAGRAM_TYPES[0]
         self.amplitudes: dict[str, float] = {t: 1.0 for t in DIAGRAM_TYPES}
 
@@ -92,6 +96,13 @@ class Hud(QWidget):
         self.uls_button.setCheckable(True)
         self.uls_button.clicked.connect(self._on_uls_clicked)
         layout.addWidget(self.uls_button)
+
+        self.load_arrows_button = QPushButton("L")
+        self.load_arrows_button.setCheckable(True)
+        self.load_arrows_button.setChecked(True)
+        self.load_arrows_button.setToolTip("Toggle load arrows")
+        self.load_arrows_button.clicked.connect(self._on_load_arrows_clicked)
+        layout.addWidget(self.load_arrows_button)
 
         self.normalize_button = QPushButton("Normalize")
         self.normalize_button.clicked.connect(self._on_normalize_clicked)
@@ -151,6 +162,16 @@ class Hud(QWidget):
         self.current_diagram_type = DIAGRAM_TYPES[(i + 1) % len(DIAGRAM_TYPES)]
         self.type_button.setText(self.current_diagram_type)
         self.diagram_type_changed.emit(self.current_diagram_type)
+
+    def _on_load_arrows_clicked(self) -> None:
+        self.load_arrows_visible = self.load_arrows_button.isChecked()
+        self.load_arrows_toggled.emit(self.load_arrows_visible)
+
+    def set_load_arrows_visible(self, on: bool) -> None:
+        """Set load-arrows state programmatically and emit the signal."""
+        self.load_arrows_visible = bool(on)
+        self.load_arrows_button.setChecked(self.load_arrows_visible)
+        self.load_arrows_toggled.emit(self.load_arrows_visible)
 
     def _scale(self, factor: float) -> None:
         t = self.current_diagram_type
