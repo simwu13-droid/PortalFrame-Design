@@ -5,6 +5,8 @@ FrameCanvas on the right shows live geometry + force diagrams.
 """
 from __future__ import annotations
 
+import json
+import os
 import sys
 
 from PySide6.QtCore import Qt, QTimer
@@ -12,6 +14,7 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
+    QFileDialog,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -21,6 +24,13 @@ from PySide6.QtWidgets import (
     QTabWidget,
     QVBoxLayout,
     QWidget,
+)
+
+from portal_frame.gui_qt.persistence import (
+    collect_config_qt,
+    apply_config_qt,
+    add_recent_qt,
+    load_recent_qt,
 )
 
 from portal_frame.gui_qt.analysis_runner import build_request, run_pynite_analysis
@@ -51,6 +61,7 @@ class PortalFrameQtApp(QMainWindow):
         self.resize(1400, 900)
 
         self._sections = load_all_sections()
+        self._current_path: str | None = None
 
         self._build_menu()
         self._build_central()
@@ -60,11 +71,8 @@ class PortalFrameQtApp(QMainWindow):
     # --- UI construction ------------------------------------------------
 
     def _build_menu(self) -> None:
-        file_menu = self.menuBar().addMenu("&File")
-        quit_action = QAction("&Quit", self)
-        quit_action.setShortcut("Ctrl+Q")
-        quit_action.triggered.connect(self.close)
-        file_menu.addAction(quit_action)
+        from portal_frame.gui_qt.menu import build_menu
+        build_menu(self)
 
     def _build_central(self) -> None:
         splitter = QSplitter(Qt.Orientation.Horizontal, self)
@@ -372,6 +380,70 @@ class PortalFrameQtApp(QMainWindow):
         key = self.case_selector.itemData(index)
         if key:
             self.canvas.set_active_case(key)
+
+    # --- File menu handlers ---------------------------------------------
+
+    def _on_open(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Open Configuration", "", "JSON (*.json)")
+        if path:
+            self._open_recent(path)
+
+    def _on_save_as(self) -> None:
+        span_text = self.frame_tab.span.text()
+        default_name = f"portal_{span_text}m.json"
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save Configuration", default_name, "JSON (*.json)")
+        if not path:
+            return
+        cfg = collect_config_qt(self)
+        try:
+            with open(path, "w") as f:
+                json.dump(cfg, f, indent=2)
+            add_recent_qt(path)
+            self._current_path = path
+            self.statusBar().showMessage(f"Saved: {os.path.basename(path)}")
+        except OSError as e:
+            self.statusBar().showMessage(f"Save failed: {e}")
+
+    def _on_save(self) -> None:
+        if not getattr(self, "_current_path", None):
+            return self._on_save_as()
+        cfg = collect_config_qt(self)
+        try:
+            with open(self._current_path, "w") as f:
+                json.dump(cfg, f, indent=2)
+            add_recent_qt(self._current_path)
+            self.statusBar().showMessage(
+                f"Saved: {os.path.basename(self._current_path)}")
+        except OSError as e:
+            self.statusBar().showMessage(f"Save failed: {e}")
+
+    def _open_recent(self, path: str) -> None:
+        try:
+            with open(path, "r") as f:
+                cfg = json.load(f)
+            apply_config_qt(self, cfg)
+            add_recent_qt(path)
+            self._current_path = path
+            self.statusBar().showMessage(f"Loaded: {os.path.basename(path)}")
+            self._on_render()
+        except Exception as e:  # noqa: BLE001
+            self.statusBar().showMessage(f"Open failed: {e}")
+
+    def _refresh_recent_menu(self) -> None:
+        self._recent_menu.clear()
+        recent = load_recent_qt()
+        if not recent:
+            act = QAction("(no recent files)", self)
+            act.setEnabled(False)
+            self._recent_menu.addAction(act)
+            return
+        for path in recent:
+            act = QAction(os.path.basename(path), self)
+            act.setToolTip(path)
+            act.triggered.connect(lambda _, p=path: self._open_recent(p))
+            self._recent_menu.addAction(act)
 
     # --- Lifecycle ------------------------------------------------------
 
