@@ -160,3 +160,51 @@ def test_wind_arrows_empty_for_none():
     from portal_frame.gui_qt.canvas.load_arrows import build_wind_arrows
     topo = _ref_topology()
     assert build_wind_arrows(topology=topo, case=None, bay_spacing=6.0) == []
+
+
+def test_eq_arrows_horizontal_at_eave_nodes():
+    from portal_frame.gui_qt.canvas.load_arrows import build_eq_arrows
+    topo = _ref_topology()
+    arrows = build_eq_arrows(topology=topo, eave_force_kn=15.0)
+    assert len(arrows) >= 2
+    for a in arrows:
+        assert a.category == "earthquake"
+        assert abs(a.vector[0]) > 0   # horizontal
+        assert a.vector[1] == 0       # not vertical
+
+
+def test_eq_arrows_empty_when_no_force():
+    from portal_frame.gui_qt.canvas.load_arrows import build_eq_arrows
+    topo = _ref_topology()
+    assert build_eq_arrows(topology=topo, eave_force_kn=0.0) == []
+
+
+def test_crane_arrows_at_bracket_nodes():
+    """Bracket nodes detected geometrically at y=rail_height on a column."""
+    from portal_frame.gui_qt.canvas.load_arrows import build_crane_arrows
+    from portal_frame.models.crane import CraneInputs
+    from portal_frame.models.geometry import PortalFrameGeometry
+    geom = PortalFrameGeometry(
+        span=12.0, eave_height=5.0, roof_pitch=10.0,
+        roof_pitch_2=10.0, bay_spacing=6.0, roof_type="gable",
+        crane_rail_height=3.0,
+    )
+    topo = geom.to_topology_with_sections("S1", "S1")
+    crane = CraneInputs(rail_height=3.0, dead_left=10.0, dead_right=8.0,
+                        live_left=20.0, live_right=18.0)
+    arrows = build_crane_arrows(topology=topo, crane=crane, case_name="Gc")
+    assert len(arrows) == 2
+    assert all(a.category == "crane" and a.vector[1] < 0 for a in arrows)
+    xs = sorted(a.position[0] for a in arrows)
+    assert xs[0] == pytest.approx(0.0)
+    assert xs[1] == pytest.approx(12.0)
+
+
+def test_crane_arrows_empty_when_no_brackets():
+    from portal_frame.gui_qt.canvas.load_arrows import build_crane_arrows
+    from portal_frame.models.crane import CraneInputs
+    topo = _ref_topology()  # no crane_rail_height
+    crane = CraneInputs(rail_height=3.0, dead_left=10.0, dead_right=8.0,
+                        live_left=20.0, live_right=18.0)
+    arrows = build_crane_arrows(topology=topo, crane=crane, case_name="Gc")
+    assert arrows == []

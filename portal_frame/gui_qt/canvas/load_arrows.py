@@ -252,6 +252,96 @@ def build_wind_arrows(
     return arrows
 
 
+def build_eq_arrows(
+    *, topology: FrameTopology, eave_force_kn: float,
+) -> list[ArrowSpec]:
+    """Horizontal point loads at every eave node (positive = +X direction)."""
+    if eave_force_kn == 0.0:
+        return []
+    eave_nodes = topology.get_eave_nodes()
+    vlen = _resolve_visual_length(topology)
+    arrows: list[ArrowSpec] = []
+    for n in eave_nodes:
+        sign_x = +1.0 if eave_force_kn >= 0 else -1.0
+        arrows.append(ArrowSpec(
+            position=(n.x, n.y, 0.0),
+            vector=(sign_x * vlen, 0.0, 0.0),
+            category="earthquake",
+            label=f"eq_node_{n.id}",
+        ))
+    return arrows
+
+
+def _find_crane_bracket_nodes(
+    topology: FrameTopology, rail_height: float,
+) -> dict[str, int]:
+    """Detect bracket node IDs geometrically.
+
+    Brackets are nodes at y==rail_height on a column line (vertical member).
+    Returns {} if no nodes match.
+    """
+    if rail_height <= 0:
+        return {}
+    col_xs: set[float] = set()
+    for m in topology.members.values():
+        a = topology.nodes[m.node_start]
+        b = topology.nodes[m.node_end]
+        if abs(a.x - b.x) < 1e-6 and abs(a.y - b.y) >= 1e-6:
+            col_xs.add(round(a.x, 6))
+    if not col_xs:
+        return {}
+    candidates = [
+        n for n in topology.nodes.values()
+        if abs(n.y - rail_height) < 1e-6 and round(n.x, 6) in col_xs
+    ]
+    if not candidates:
+        return {}
+    min_x = min(c.x for c in candidates)
+    max_x = max(c.x for c in candidates)
+    out: dict[str, int] = {}
+    for n in candidates:
+        if abs(n.x - min_x) < 1e-6:
+            out["left"] = n.id
+        elif abs(n.x - max_x) < 1e-6:
+            out["right"] = n.id
+    return out
+
+
+def build_crane_arrows(
+    *, topology: FrameTopology, crane, case_name: str,
+) -> list[ArrowSpec]:
+    """Vertical point loads at crane bracket nodes for cases Gc, Qc."""
+    if crane is None:
+        return []
+    brackets = _find_crane_bracket_nodes(topology, crane.rail_height)
+    if not brackets:
+        return []
+    if case_name == "Gc":
+        loads = (crane.dead_left, crane.dead_right)
+    elif case_name == "Qc":
+        loads = (crane.live_left, crane.live_right)
+    else:
+        return []
+    max_l = max(abs(loads[0]), abs(loads[1]), 1e-9)
+    vlen = _resolve_visual_length(topology)
+    arrows: list[ArrowSpec] = []
+    for side, load_kn in zip(("left", "right"), loads):
+        if load_kn == 0.0:
+            continue
+        nid = brackets.get(side)
+        if nid is None:
+            continue
+        n = topology.nodes[nid]
+        visual = vlen * (abs(load_kn) / max_l)
+        arrows.append(ArrowSpec(
+            position=(n.x, n.y, 0.0),
+            vector=(0.0, -visual, 0.0),  # gravity load = tip down
+            category="crane",
+            label=f"crane_{side}",
+        ))
+    return arrows
+
+
 def render_arrows(
     plotter: QtInteractor,
     arrows: list[ArrowSpec],
