@@ -31,6 +31,7 @@ from portal_frame.gui_qt.tabs.frame_tab import FrameTab
 from portal_frame.gui_qt.tabs.wind_tab import WindTab
 from portal_frame.io.section_library import load_all_sections
 from portal_frame.models.geometry import PortalFrameGeometry
+from portal_frame.models.supports import SupportCondition
 from portal_frame.standards.cfs_check import check_all_members
 from portal_frame.standards.serviceability import (
     check_apex_deflection,
@@ -197,6 +198,12 @@ class PortalFrameQtApp(QMainWindow):
     def _on_render(self) -> None:
         try:
             inputs = self.frame_tab.get_inputs()
+            supports = SupportCondition(
+                left_base=inputs["left_base"],
+                right_base=inputs["right_base"],
+                fixity_percent=inputs["fixity_percent"],
+                sls_partial_only=inputs["sls_partial_only"],
+            )
             req = build_request(
                 span=inputs["span"],
                 eave_height=inputs["eave_height"],
@@ -210,6 +217,7 @@ class PortalFrameQtApp(QMainWindow):
                 dead_load_roof=inputs["dead_load_roof"],
                 dead_load_wall=inputs["dead_load_wall"],
                 live_load_roof=inputs["live_load_roof"],
+                supports=supports,
             )
             self._clear_stale_results()
             self.canvas.set_geometry_inputs(inputs)
@@ -224,6 +232,12 @@ class PortalFrameQtApp(QMainWindow):
         self._clear_stale_results()
         try:
             inputs = self.frame_tab.get_inputs()
+            supports = SupportCondition(
+                left_base=inputs["left_base"],
+                right_base=inputs["right_base"],
+                fixity_percent=inputs["fixity_percent"],
+                sls_partial_only=inputs["sls_partial_only"],
+            )
             req = build_request(
                 span=inputs["span"],
                 eave_height=inputs["eave_height"],
@@ -240,6 +254,7 @@ class PortalFrameQtApp(QMainWindow):
                 wind_cases=self.wind_tab.get_wind_cases(),
                 earthquake=self.eq_tab.get_inputs(),
                 crane=self.crane_tab.get_inputs(),
+                supports=supports,
             )
             self.canvas.set_geometry_inputs(inputs)
             self.canvas.render_topology(req.topology)

@@ -10,9 +10,12 @@ from typing import Iterable
 
 from PySide6.QtCore import QTimer, Signal
 from PySide6.QtWidgets import (
+    QButtonGroup,
+    QCheckBox,
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QRadioButton,
     QVBoxLayout,
     QWidget,
 )
@@ -106,7 +109,92 @@ class FrameTab(QWidget):
             load_grid.addWidget(w, row, 0)
         layout.addLayout(load_grid)
 
+        # --- Supports group -------------------------------------------------
+        sup_header = QLabel("SUPPORTS")
+        sup_header.setFont(FONT_HEADER)
+        layout.addWidget(sup_header)
+
+        sup_grid = QGridLayout()
+        sup_grid.setHorizontalSpacing(8)
+        sup_grid.setVerticalSpacing(4)
+
+        self._left_group = QButtonGroup(self)
+        self.left_base_pinned = QRadioButton("Pinned")
+        self.left_base_fixed = QRadioButton("Fixed")
+        self.left_base_partial = QRadioButton("Partial")
+        self.left_base_pinned.setChecked(True)
+        for btn in (self.left_base_pinned, self.left_base_fixed, self.left_base_partial):
+            self._left_group.addButton(btn)
+
+        sup_grid.addWidget(QLabel("Left base"), 0, 0)
+        sup_grid.addWidget(self.left_base_pinned, 0, 1)
+        sup_grid.addWidget(self.left_base_fixed, 0, 2)
+        sup_grid.addWidget(self.left_base_partial, 0, 3)
+
+        self._right_group = QButtonGroup(self)
+        self.right_base_pinned = QRadioButton("Pinned")
+        self.right_base_fixed = QRadioButton("Fixed")
+        self.right_base_partial = QRadioButton("Partial")
+        self.right_base_pinned.setChecked(True)
+        for btn in (self.right_base_pinned, self.right_base_fixed, self.right_base_partial):
+            self._right_group.addButton(btn)
+
+        sup_grid.addWidget(QLabel("Right base"), 1, 0)
+        sup_grid.addWidget(self.right_base_pinned, 1, 1)
+        sup_grid.addWidget(self.right_base_fixed, 1, 2)
+        sup_grid.addWidget(self.right_base_partial, 1, 3)
+
+        self.fixity_pct = LabeledLineEdit("Fixity", default="0", unit="%")
+        self.fixity_pct.edit.setEnabled(False)
+        self.sls_partial_only = QCheckBox("Apply to SLS only (ULS uses pinned)")
+        self.sls_partial_only.setChecked(True)
+
+        sup_grid.addWidget(self.fixity_pct, 2, 0, 1, 2)
+        sup_grid.addWidget(self.sls_partial_only, 2, 2, 1, 2)
+        layout.addLayout(sup_grid)
+
+        def _update_fixity_enabled() -> None:
+            either_partial = (
+                self.left_base_partial.isChecked()
+                or self.right_base_partial.isChecked()
+            )
+            self.fixity_pct.edit.setEnabled(either_partial)
+
+        # Use toggled (not buttonClicked) so programmatic setChecked() also fires.
+        for btn in (self.left_base_pinned, self.left_base_fixed, self.left_base_partial,
+                    self.right_base_pinned, self.right_base_fixed, self.right_base_partial):
+            btn.toggled.connect(lambda checked, _btn=btn: (
+                _update_fixity_enabled(),
+                self._schedule_render(),
+            ) if checked else None)
+
+        def _clamp_fixity() -> None:
+            try:
+                v = float(self.fixity_pct.edit.text())
+            except ValueError:
+                return
+            clamped = max(0.0, min(100.0, v))
+            if clamped != v:
+                self.fixity_pct.set(f"{clamped:g}")
+            self._schedule_render()
+
+        self.fixity_pct.edit.editingFinished.connect(_clamp_fixity)
+        self.sls_partial_only.toggled.connect(lambda _: self._schedule_render())
+
         layout.addStretch(1)
+
+    def _radio_value(self) -> tuple[str, str]:
+        """Return (left_base, right_base) as strings: 'pinned', 'fixed', or 'partial'."""
+        def _val(pinned, fixed, partial) -> str:
+            if fixed.isChecked():
+                return "fixed"
+            if partial.isChecked():
+                return "partial"
+            return "pinned"
+        return (
+            _val(self.left_base_pinned, self.left_base_fixed, self.left_base_partial),
+            _val(self.right_base_pinned, self.right_base_fixed, self.right_base_partial),
+        )
 
     def _schedule_render(self) -> None:
         self._render_timer.start()
@@ -121,6 +209,11 @@ class FrameTab(QWidget):
     def get_inputs(self) -> dict:
         """Return current input values as a dict."""
         is_mono = self.roof_type.get() == "mono"
+        left_base, right_base = self._radio_value()
+        try:
+            fixity = float(self.fixity_pct.text())
+        except ValueError:
+            fixity = 0.0
         return {
             "span": self.span.get(),
             "eave_height": self.eave.get(),
@@ -134,4 +227,8 @@ class FrameTab(QWidget):
             "dead_load_roof": self.dead_roof.get(),
             "dead_load_wall": self.dead_wall.get(),
             "live_load_roof": self.live_roof.get(),
+            "left_base": left_base,
+            "right_base": right_base,
+            "fixity_percent": fixity,
+            "sls_partial_only": self.sls_partial_only.isChecked(),
         }
