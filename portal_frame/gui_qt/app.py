@@ -207,14 +207,21 @@ class PortalFrameQtApp(QMainWindow):
     # --- Signal handlers ------------------------------------------------
 
     def _clear_stale_results(self) -> None:
-        """Wipe analysis diagrams whenever any input that affects results changes."""
+        """Wipe analysis diagrams; keep unfactored cases in the selector."""
         self.canvas.clear_analysis()
         self.canvas.set_last_request(None)
         self.canvas.set_crane_inputs(None)
         self.canvas.set_eq_force(0.0)
+        # Remove combo items (everything from the first separator onward)
+        # but keep the unfactored cases that _populate_unfactored_cases() placed.
         self.case_selector.blockSignals(True)
-        self.case_selector.clear()
-        self.case_selector.setEnabled(False)
+        i = 0
+        while i < self.case_selector.count():
+            if self.case_selector.itemData(i) is None:  # separator
+                while self.case_selector.count() > i:
+                    self.case_selector.removeItem(i)
+                break
+            i += 1
         self.case_selector.blockSignals(False)
         self._last_request = None
         self._last_output = None
@@ -224,6 +231,45 @@ class PortalFrameQtApp(QMainWindow):
             self._export_csv_action.setEnabled(False)
         if getattr(self, "combos_tab", None) is not None:
             self.combos_tab.clear_combos()
+
+    def _populate_unfactored_cases(self, load_input) -> None:
+        """Populate the case selector with unfactored cases from the current load input.
+
+        Called on every render (no analysis needed). Preserves the current selection
+        if the same case name still exists.
+        """
+        self.case_selector.blockSignals(True)
+        prev_key = self.case_selector.currentData()
+        self.case_selector.clear()
+
+        # Always-present gravity cases.
+        for name in ("G", "Q"):
+            self.case_selector.addItem(name, userData=name)
+
+        # Wind cases from the load input.
+        for wc in (load_input.wind_cases or []):
+            self.case_selector.addItem(wc.name, userData=wc.name)
+
+        # EQ cases.
+        if load_input.earthquake is not None:
+            for name in ("E+", "E-"):
+                self.case_selector.addItem(name, userData=name)
+
+        # Crane cases.
+        if load_input.crane is not None:
+            for name in ("Gc", "Qc"):
+                self.case_selector.addItem(name, userData=name)
+
+        self.case_selector.setEnabled(True)
+
+        # Restore previous selection if still valid.
+        if prev_key:
+            for i in range(self.case_selector.count()):
+                if self.case_selector.itemData(i) == prev_key:
+                    self.case_selector.setCurrentIndex(i)
+                    break
+
+        self.case_selector.blockSignals(False)
 
     def _on_render(self) -> None:
         try:
@@ -247,6 +293,9 @@ class PortalFrameQtApp(QMainWindow):
                 dead_load_roof=inputs["dead_load_roof"],
                 dead_load_wall=inputs["dead_load_wall"],
                 live_load_roof=inputs["live_load_roof"],
+                wind_cases=self.wind_tab.get_wind_cases(),
+                earthquake=self.eq_tab.get_inputs(),
+                crane=self.crane_tab.get_inputs(),
                 supports=supports,
             )
             if "column_layout" in inputs:
@@ -254,6 +303,7 @@ class PortalFrameQtApp(QMainWindow):
                 build_request_kwargs["rafter_layout"] = inputs["rafter_layout"]
             req = build_request(**build_request_kwargs)
             self._clear_stale_results()
+            self._populate_unfactored_cases(req.load_input)
             self.canvas.set_geometry_inputs(inputs)
             self.canvas.render_topology(req.topology)
             self.statusBar().showMessage(
@@ -391,12 +441,15 @@ class PortalFrameQtApp(QMainWindow):
             self.statusBar().showMessage(f"Analyse failed: {e}")
 
     def _populate_case_selector(self, output) -> None:
-        """Populate the case dropdown after a successful analysis."""
+        """Add combo cases to the case selector after a successful analysis.
+
+        Unfactored cases are already present from _populate_unfactored_cases()
+        called during render. This method appends a separator and the combo items,
+        then restores the previous selection.
+        """
         self.case_selector.blockSignals(True)
-        self.case_selector.clear()
-        # Unfactored cases: G, Q, W1-W8, E+, E- — show name only
-        for name in output.case_results:
-            self.case_selector.addItem(name, userData=name)
+        prev_key = self.case_selector.currentData()
+
         # Combo cases: show "ULS-1: 1.35G" style with key stored as userData
         if output.combo_results:
             self.case_selector.insertSeparator(self.case_selector.count())
@@ -405,7 +458,18 @@ class PortalFrameQtApp(QMainWindow):
                 desc = descs.get(name, "")
                 label = f"{name}: {desc}" if desc else name
                 self.case_selector.addItem(label, userData=name)
-        self.case_selector.setCurrentIndex(0)
+
+        # Restore previous selection if still valid; otherwise go to index 0.
+        restored = False
+        if prev_key:
+            for i in range(self.case_selector.count()):
+                if self.case_selector.itemData(i) == prev_key:
+                    self.case_selector.setCurrentIndex(i)
+                    restored = True
+                    break
+        if not restored:
+            self.case_selector.setCurrentIndex(0)
+
         self.case_selector.setEnabled(True)
         self.case_selector.blockSignals(False)
         self.combos_tab.set_combos(output.combo_descriptions or {})

@@ -55,17 +55,28 @@ def test_hud_amplitude_buttons_scale_current_type(qtbot):
 
 
 @pytest.mark.usefixtures("qtbot")
-def test_hud_diagram_type_label_button_cycles(qtbot):
+def test_hud_diagram_type_buttons_radio_style(qtbot):
     hud = Hud()
     qtbot.addWidget(hud)
-    first = hud.current_diagram_type
-    hud.type_button.click()
-    second = hud.current_diagram_type
-    assert second != first
-    # Cycle through all four and back to second (4 more clicks = full cycle from second)
-    for _ in range(len(DIAGRAM_TYPES)):
-        hud.type_button.click()
-    assert hud.current_diagram_type == second  # back around
+    # All four diagram keys must have buttons.
+    for key in DIAGRAM_TYPES:
+        assert key in hud._diagram_buttons, f"Missing diagram button for key '{key}'"
+    # Default: first type is checked, others unchecked.
+    first = DIAGRAM_TYPES[0]
+    assert hud._diagram_buttons[first].isChecked()
+    for key in DIAGRAM_TYPES[1:]:
+        assert not hud._diagram_buttons[key].isChecked()
+    # Click a different button — only that one becomes checked.
+    second = DIAGRAM_TYPES[1]
+    hud._diagram_buttons[second].click()
+    assert hud.current_diagram_type == second
+    assert hud._diagram_buttons[second].isChecked()
+    assert not hud._diagram_buttons[first].isChecked()
+    # Clicking back to first restores it.
+    hud._diagram_buttons[first].click()
+    assert hud.current_diagram_type == first
+    assert hud._diagram_buttons[first].isChecked()
+    assert not hud._diagram_buttons[second].isChecked()
 
 
 @pytest.mark.usefixtures("qtbot")

@@ -165,6 +165,21 @@ class FrameTab(QWidget):
         for btn in (self.right_base_pinned, self.right_base_fixed, self.right_base_partial):
             self._right_group.addButton(btn)
 
+        _RADIO_SS = (
+            "QRadioButton { color: #cccccc; spacing: 6px; }"
+            "QRadioButton::indicator { width: 14px; height: 14px; border-radius: 7px; }"
+            "QRadioButton::indicator:unchecked { border: 2px solid #808080;"
+            " background: #2d2d30; }"
+            "QRadioButton::indicator:checked { border: 2px solid #007acc;"
+            " background: #007acc; }"
+            "QRadioButton::indicator:hover { border: 2px solid #1a8ad4; }"
+        )
+        for _btn in (
+            self.left_base_pinned, self.left_base_fixed, self.left_base_partial,
+            self.right_base_pinned, self.right_base_fixed, self.right_base_partial,
+        ):
+            _btn.setStyleSheet(_RADIO_SS)
+
         sup_grid.addWidget(QLabel("Right base"), 1, 0)
         sup_grid.addWidget(self.right_base_pinned, 1, 1)
         sup_grid.addWidget(self.right_base_fixed, 1, 2)
@@ -172,8 +187,22 @@ class FrameTab(QWidget):
 
         self.fixity_pct = LabeledLineEdit("Fixity", default="0", unit="%")
         self.fixity_pct.edit.setEnabled(False)
+        self.fixity_pct.edit.setStyleSheet(
+            "QLineEdit { color: #cccccc; background: #2d2d30;"
+            " border: 1px solid #3e3e42; padding: 2px; }"
+            "QLineEdit:disabled { color: #555555; background: #1e1e1e;"
+            " border: 1px solid #2d2d30; }"
+        )
         self.sls_partial_only = QCheckBox("Apply to SLS only (ULS uses pinned)")
         self.sls_partial_only.setChecked(True)
+        self.sls_partial_only.setStyleSheet(
+            "QCheckBox { color: #cccccc; spacing: 6px; }"
+            "QCheckBox::indicator { width: 14px; height: 14px; border-radius: 2px; }"
+            "QCheckBox::indicator:unchecked { border: 2px solid #808080;"
+            " background: #2d2d30; }"
+            "QCheckBox::indicator:checked { border: 2px solid #007acc;"
+            " background: #007acc; }"
+        )
 
         sup_grid.addWidget(self.fixity_pct, 2, 0, 1, 2)
         sup_grid.addWidget(self.sls_partial_only, 2, 2, 1, 2)

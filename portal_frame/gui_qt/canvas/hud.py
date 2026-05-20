@@ -54,8 +54,15 @@ class Hud(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
         self.setStyleSheet(
             "Hud { background: rgba(45, 45, 48, 220); border-radius: 4px; }"
-            "QPushButton { padding: 4px 8px; min-width: 30px; }"
-            "QPushButton:checked { background: #007acc; color: white; }"
+            "QPushButton {"
+            "  padding: 4px 8px; min-width: 30px;"
+            "  background: #3e3e42; color: #cccccc;"
+            "  border: none; border-radius: 2px;"
+            "}"
+            "QPushButton:hover { background: #4a4a4f; }"
+            "QPushButton:checked { background: #007acc; color: #ffffff; }"
+            "QPushButton:pressed { background: #005f9e; }"
+            "QPushButton:disabled { background: #2d2d30; color: #505050; }"
         )
 
         # State
@@ -112,9 +119,22 @@ class Hud(QWidget):
         self.minus_button.clicked.connect(lambda: self._scale(_AMPLITUDE_STEP_DOWN))
         layout.addWidget(self.minus_button)
 
-        self.type_button = QPushButton(self.current_diagram_type)
-        self.type_button.clicked.connect(self._on_type_clicked)
-        layout.addWidget(self.type_button)
+        self._diagram_buttons: dict[str, QPushButton] = {}
+        _btn_labels = {"M": "M", "V": "V", "N": "N", "d": "δ"}
+        _btn_tooltips = {
+            "M": "Bending moment",
+            "V": "Shear",
+            "N": "Axial force",
+            "d": "Deflection",
+        }
+        for key, label in _btn_labels.items():
+            btn = QPushButton(label)
+            btn.setCheckable(True)
+            btn.setChecked(key == self.current_diagram_type)
+            btn.setToolTip(_btn_tooltips[key])
+            btn.clicked.connect(lambda checked, k=key: self._on_diagram_btn_clicked(k))
+            self._diagram_buttons[key] = btn
+            layout.addWidget(btn)
 
         self.plus_button = QPushButton("+")
         self.plus_button.clicked.connect(lambda: self._scale(_AMPLITUDE_STEP_UP))
@@ -157,11 +177,12 @@ class Hud(QWidget):
             self.amplitudes[t] = 1.0
         self.normalize_requested.emit()
 
-    def _on_type_clicked(self) -> None:
-        i = DIAGRAM_TYPES.index(self.current_diagram_type)
-        self.current_diagram_type = DIAGRAM_TYPES[(i + 1) % len(DIAGRAM_TYPES)]
-        self.type_button.setText(self.current_diagram_type)
-        self.diagram_type_changed.emit(self.current_diagram_type)
+    def _on_diagram_btn_clicked(self, key: str) -> None:
+        """Activate diagram type `key`, deactivate others (radio-style)."""
+        self.current_diagram_type = key
+        for k, btn in self._diagram_buttons.items():
+            btn.setChecked(k == key)
+        self.diagram_type_changed.emit(key)
 
     def _on_load_arrows_clicked(self) -> None:
         self.load_arrows_visible = self.load_arrows_button.isChecked()
