@@ -201,8 +201,31 @@ class Hud(QWidget):
         self.load_arrows_button.setChecked(self.load_arrows_visible)
         self.load_arrows_toggled.emit(self.load_arrows_visible)
 
+    def scale_up(self) -> None:
+        """Public shortcut target — increase active diagram scale."""
+        self._scale(_AMPLITUDE_STEP_UP)
+
+    def scale_down(self) -> None:
+        """Public shortcut target — decrease active diagram scale."""
+        self._scale(_AMPLITUDE_STEP_DOWN)
+
+    def normalize(self) -> None:
+        """Public shortcut target — reset all diagram scales to 1.0."""
+        self._on_normalize_clicked()
+
+    def scale_type(self, dtype: str, factor: float) -> None:
+        """Scale a specific diagram type (used by held-key+scroll shortcuts)."""
+        if dtype not in self.amplitudes:
+            return
+        new = self.amplitudes[dtype] * factor
+        new = max(_AMPLITUDE_MIN, min(_AMPLITUDE_MAX, new))
+        self.amplitudes[dtype] = new
+        self.amplitude_changed.emit(dtype, new)
+
     def _scale(self, factor: float) -> None:
         t = self.current_diagram_type
+        if not t:
+            return  # no active diagram — nothing to scale
         new = self.amplitudes[t] * factor
         new = max(_AMPLITUDE_MIN, min(_AMPLITUDE_MAX, new))
         self.amplitudes[t] = new

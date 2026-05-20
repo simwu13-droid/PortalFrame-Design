@@ -138,6 +138,64 @@ def build_gravity_arrows(
     return arrows
 
 
+def build_gravity_arrows_grouped(
+    *,
+    topology: FrameTopology,
+    dead_load_roof: float,
+    dead_load_wall: float,
+    live_load_roof: float,
+    bay_spacing: float,
+    case_name: str,
+) -> tuple[list[ArrowSpec], list[list[ArrowSpec]]]:
+    """Like build_gravity_arrows but also returns per-member groups for baselines."""
+    if case_name not in ("G", "Q"):
+        return [], []
+
+    if case_name == "G":
+        roof_w = dead_load_roof * bay_spacing
+        wall_w = dead_load_wall * bay_spacing
+        cat = "dead"
+    else:
+        roof_w = live_load_roof * bay_spacing
+        wall_w = 0.0
+        cat = "live"
+
+    max_w = max(abs(roof_w), abs(wall_w), 1e-9)
+    vlen = _resolve_visual_length(topology)
+    arrows: list[ArrowSpec] = []
+    groups: list[list[ArrowSpec]] = []
+
+    if roof_w != 0.0:
+        for mid in _rafter_member_ids(topology):
+            grp: list[ArrowSpec] = []
+            for x, y in _sample_member(topology, mid):
+                a = ArrowSpec(
+                    position=(x, y, 0.0),
+                    vector=_scaled_vector(roof_w, max_w, vlen),
+                    category=cat,
+                )
+                grp.append(a)
+                arrows.append(a)
+            if grp:
+                groups.append(grp)
+
+    if wall_w != 0.0:
+        for mid in _column_member_ids(topology):
+            grp = []
+            for x, y in _sample_member(topology, mid):
+                a = ArrowSpec(
+                    position=(x, y, 0.0),
+                    vector=_scaled_vector(wall_w, max_w, vlen),
+                    category=cat,
+                )
+                grp.append(a)
+                arrows.append(a)
+            if grp:
+                groups.append(grp)
+
+    return arrows, groups
+
+
 def _split_rafter_by_pct(
     topology: FrameTopology, mid: int, start_pct: float, end_pct: float,
 ) -> list[tuple[float, float]]:
@@ -260,6 +318,109 @@ def build_wind_arrows(
     return arrows
 
 
+def build_wind_arrows_grouped(
+    *, topology: FrameTopology, case, bay_spacing: float,
+) -> tuple[list[ArrowSpec], list[list[ArrowSpec]]]:
+    """Like build_wind_arrows but returns (arrows, groups) for baseline rendering.
+
+    Each group corresponds to one member/zone section, so baselines are drawn
+    per-zone per-member (matching the Tk UDL outline behaviour).
+    """
+    if case is None:
+        return [], []
+
+    pressures = [
+        abs(case.left_wall), abs(case.right_wall),
+        abs(case.left_rafter), abs(case.right_rafter),
+    ]
+    for z in case.left_rafter_zones + case.right_rafter_zones:
+        pressures.append(abs(z.pressure))
+    max_p = max(pressures + [1e-9])
+    max_w = max_p * bay_spacing
+    vlen = _resolve_visual_length(topology)
+
+    left_rafters, right_rafters = _rafter_split_by_side(topology)
+    left_cols, right_cols = _column_split_by_side(topology)
+
+    arrows: list[ArrowSpec] = []
+    groups: list[list[ArrowSpec]] = []
+
+    def _zone_arrows(rafter_ids, zones, side):
+        for zone in zones:
+            w = zone.pressure * bay_spacing
+            for mid in rafter_ids:
+                grp: list[ArrowSpec] = []
+                for x, y in _split_rafter_by_pct(
+                    topology, mid, zone.start_pct, zone.end_pct
+                ):
+                    a = ArrowSpec(
+                        position=(x, y, 0.0),
+                        vector=_scaled_vector(w, max_w, vlen),
+                        category="wind",
+                        label=f"{side}_rafter_m{mid}",
+                    )
+                    grp.append(a)
+                    arrows.append(a)
+                if grp:
+                    groups.append(grp)
+
+    def _uniform_arrows(rafter_ids, pressure_kpa, side):
+        if pressure_kpa == 0.0:
+            return
+        w = pressure_kpa * bay_spacing
+        for mid in rafter_ids:
+            grp: list[ArrowSpec] = []
+            for x, y in _sample_member(topology, mid):
+                a = ArrowSpec(
+                    position=(x, y, 0.0),
+                    vector=_scaled_vector(w, max_w, vlen),
+                    category="wind",
+                    label=f"{side}_rafter_m{mid}",
+                )
+                grp.append(a)
+                arrows.append(a)
+            if grp:
+                groups.append(grp)
+
+    if case.left_rafter_zones:
+        _zone_arrows(left_rafters, case.left_rafter_zones, "left")
+    else:
+        _uniform_arrows(left_rafters, case.left_rafter, "left")
+
+    if case.right_rafter_zones:
+        _zone_arrows(right_rafters, case.right_rafter_zones, "right")
+    else:
+        _uniform_arrows(right_rafters, case.right_rafter, "right")
+
+    # Wall arrows (horizontal) — group per column member
+    for col_ids, pressure_kpa, side in (
+        (left_cols, case.left_wall, "left"),
+        (right_cols, case.right_wall, "right"),
+    ):
+        if pressure_kpa == 0.0 or not col_ids:
+            continue
+        w = pressure_kpa * bay_spacing
+        sign_x = +1.0 if side == "left" else -1.0
+        if w < 0:
+            sign_x = -sign_x
+        visual = vlen * (abs(w) / max_w) if max_w > 0 else 0.0
+        for mid in col_ids:
+            grp = []
+            for x, y in _sample_member(topology, mid):
+                a = ArrowSpec(
+                    position=(x, y, 0.0),
+                    vector=(sign_x * visual, 0.0, 0.0),
+                    category="wind",
+                    label=f"{side}_wall_m{mid}",
+                )
+                grp.append(a)
+                arrows.append(a)
+            if grp:
+                groups.append(grp)
+
+    return arrows, groups
+
+
 def build_eq_arrows(
     *, topology: FrameTopology, eave_force_kn: float,
 ) -> list[ArrowSpec]:
@@ -350,6 +511,13 @@ def build_crane_arrows(
     return arrows
 
 
+# Fixed world dimensions (metres) for all arrows regardless of length.
+# These stay constant so short and long arrows have the same visual weight.
+_TIP_LEN_ABS = 0.25    # arrowhead length in world-m
+_TIP_RAD_ABS = 0.08    # arrowhead radius in world-m
+_SHAFT_RAD_ABS = 0.025  # shaft radius in world-m
+
+
 def render_arrows(
     plotter: QtInteractor,
     arrows: list[ArrowSpec],
@@ -359,8 +527,8 @@ def render_arrows(
     """Add one PyVista arrow actor per ArrowSpec. Returns actor names.
 
     Tip lands AT a.position; shaft extends in the opposite direction.
-    Arrow length equals the vector magnitude so bbox-proportional sizing
-    is fully preserved.
+    Shaft radius and arrowhead size are absolute world constants so all
+    arrows have the same visual weight regardless of their length.
     """
     if not arrows:
         return []
@@ -378,12 +546,17 @@ def render_arrows(
         # Place tail so the tip lands exactly at a.position.
         # pv.Arrow: start=tail, tip in +direction * scale.
         start = (a.position[0] - vx, a.position[1] - vy, a.position[2] - vz)
+        # Express absolute tip/shaft sizes as fractions of arrow length so
+        # they stay constant in world space regardless of how long the arrow is.
+        tip_len_frac = min(_TIP_LEN_ABS / mag, 0.5)   # cap at 50% of total length
+        tip_rad_frac = _TIP_RAD_ABS / mag
+        shaft_rad_frac = _SHAFT_RAD_ABS / mag
         glyph = pv.Arrow(
             start=start,
             direction=(vx, vy, vz),
-            tip_length=0.25,
-            tip_radius=0.06,
-            shaft_radius=0.02,
+            tip_length=tip_len_frac,
+            tip_radius=tip_rad_frac,
+            shaft_radius=shaft_rad_frac,
             scale=mag,
         )
         name = f"{ARROW_ACTOR_PREFIX}{a.category}_{i}"
@@ -399,6 +572,59 @@ def render_arrows(
 
 
 def clear_arrows(plotter: QtInteractor, names: list[str]) -> None:
+    for n in names:
+        plotter.remove_actor(n, render=False)
+
+
+BASELINE_ACTOR_PREFIX = "load_baseline_"
+
+
+def render_baselines(
+    plotter: QtInteractor,
+    arrow_groups: list[list[ArrowSpec]],
+) -> list[str]:
+    """Render a polyline connecting the tails of each arrow group.
+
+    `arrow_groups` is a list of groups — each group is the arrows for one
+    member/zone. The baseline connects the tail endpoints (tail = pos - vec),
+    forming the UDL envelope outline that the Tk canvas draws as a line at
+    the top of the arrow block.
+    """
+    import numpy as np
+    from portal_frame.gui_qt.theme import COLORS
+    color = COLORS["frame_load"]
+    names: list[str] = []
+    for gi, group in enumerate(arrow_groups):
+        if len(group) < 2:
+            continue
+        tails = np.array(
+            [[a.position[0] - a.vector[0],
+              a.position[1] - a.vector[1],
+              a.position[2] - a.vector[2]] for a in group],
+            dtype=float,
+        )
+        n = len(tails)
+        lines = np.empty((n - 1) * 3, dtype=int)
+        for k in range(n - 1):
+            lines[k * 3]     = 2
+            lines[k * 3 + 1] = k
+            lines[k * 3 + 2] = k + 1
+        mesh = pv.PolyData(tails)
+        mesh.lines = lines
+        name = f"{BASELINE_ACTOR_PREFIX}{gi}"
+        plotter.add_mesh(
+            mesh,
+            color=color,
+            line_width=1.0,
+            name=name,
+            reset_camera=False,
+            render=False,
+        )
+        names.append(name)
+    return names
+
+
+def clear_baselines(plotter: QtInteractor, names: list[str]) -> None:
     for n in names:
         plotter.remove_actor(n, render=False)
 

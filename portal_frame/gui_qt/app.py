@@ -172,6 +172,9 @@ class PortalFrameQtApp(QMainWindow):
         self.crane_tab.inputs_changed.connect(self.eq_tab.refresh_results)
         # EQ: auto re-analyse (no topology change, just forces at existing nodes).
         self.eq_tab.inputs_changed.connect(self._on_analyse)
+        # Diagram scale shortcuts: hold m/s/n/d + scroll wheel in the canvas
+        # viewport (handled by FrameCanvas.eventFilter via plotter.installEventFilter).
+        # scale_up / scale_down / normalize remain available as public Hud API.
         # Auto-render default geometry once the event loop is running.
         QTimer.singleShot(0, self._on_render)
 

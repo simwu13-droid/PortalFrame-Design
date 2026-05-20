@@ -169,10 +169,12 @@ QSplitter::handle:horizontal {{
 }}
 """
 
+_ARROW_COLOR = COLORS["frame_load"]  # "#dcdcaa" — matches Tk ARROW_COLOR
+
 LOAD_ARROW_COLORS = {
-    "dead":       "#888888",
-    "live":       "#7ec8ff",
-    "wind":       "#e06c75",
-    "earthquake": "#e5c07b",
-    "crane":      "#c678dd",
+    "dead":       _ARROW_COLOR,
+    "live":       _ARROW_COLOR,
+    "wind":       _ARROW_COLOR,
+    "earthquake": _ARROW_COLOR,
+    "crane":      _ARROW_COLOR,
 }

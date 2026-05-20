@@ -34,16 +34,19 @@ from portal_frame.gui_qt.canvas.hud import Hud
 from portal_frame.gui_qt.canvas.load_arrows import (
     ARROW_ACTOR_PREFIX,
     ARROW_LABEL_PREFIX,
+    BASELINE_ACTOR_PREFIX,
     LabelSpec,
     build_crane_arrows,
     build_eq_arrows,
-    build_gravity_arrows,
+    build_gravity_arrows_grouped,
     build_gravity_labels,
-    build_wind_arrows,
+    build_wind_arrows_grouped,
     clear_arrow_labels,
     clear_arrows,
+    clear_baselines,
     render_arrow_labels,
     render_arrows,
+    render_baselines,
 )
 from portal_frame.gui_qt.canvas.sls_overlay import apply_sls_overlay, clear_sls_overlay
 from portal_frame.gui_qt.canvas.uls_overlay import apply_uls_overlay, clear_uls_overlay
@@ -72,6 +75,9 @@ class FrameCanvas(QWidget):
         self.hud = Hud(self)
         self.hud.hide()
 
+        self._held_key: str | None = None
+        self.plotter.installEventFilter(self)
+
         self._node_labels: list[WorldAnchoredLabel] = []
         self._dim_labels: list = []
         self._fd_labels: list = []
@@ -80,6 +86,7 @@ class FrameCanvas(QWidget):
         self._sls_labels: list = []
         self._load_arrow_names: list[str] = []
         self._load_label_names: list[str] = []
+        self._baseline_names: list[str] = []
         self._geometry_inputs: dict = {}
         self._topology: FrameTopology | None = None
         self._analysis_output: AnalysisOutput | None = None
@@ -98,6 +105,26 @@ class FrameCanvas(QWidget):
         self.hud.uls_toggled.connect(self._redraw_uls)
         self.hud.sls_toggled.connect(self._redraw_sls)
         self.hud.load_arrows_toggled.connect(self._on_load_arrows_toggled)
+
+    # Tk SCALE_KEYMAP: m=Moment, s=Shear(V), n=Axial(N), d=Deflection
+    _DIAGRAM_SCALE_KEYS: dict[str, str] = {"m": "M", "s": "V", "n": "N", "d": "d"}
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802 — Qt API
+        """Track held keys on the plotter; intercept wheel+held-key for diagram scaling."""
+        from PySide6.QtCore import QEvent
+        if obj is self.plotter:
+            t = event.type()
+            if t == QEvent.Type.KeyPress and not event.isAutoRepeat():
+                self._held_key = event.text().lower()
+            elif t == QEvent.Type.KeyRelease and not event.isAutoRepeat():
+                self._held_key = None
+            elif t == QEvent.Type.Wheel and self._held_key in self._DIAGRAM_SCALE_KEYS:
+                delta = event.angleDelta().y()
+                factor = 1.5 if delta > 0 else (1.0 / 1.5)
+                dtype = self._DIAGRAM_SCALE_KEYS[self._held_key]
+                self.hud.scale_type(dtype, factor)
+                return True  # consume — don't zoom camera
+        return False
 
     # --- Public API ------------------------------------------------------
 
@@ -178,6 +205,8 @@ class FrameCanvas(QWidget):
         self._load_arrow_names = []
         clear_arrow_labels(self.plotter, self._load_label_names)
         self._load_label_names = []
+        clear_baselines(self.plotter, self._baseline_names)
+        self._baseline_names = []
         self.plotter.render()
 
     def set_geometry_inputs(self, inputs: dict) -> None:
@@ -314,6 +343,8 @@ class FrameCanvas(QWidget):
         self._load_arrow_names = []
         clear_arrow_labels(self.plotter, self._load_label_names)
         self._load_label_names = []
+        clear_baselines(self.plotter, self._baseline_names)
+        self._baseline_names = []
         if not self.hud.load_arrows_visible:
             self.plotter.render()
             return
@@ -327,6 +358,7 @@ class FrameCanvas(QWidget):
 
         arrows: list = []
         labels: list = []
+        groups: list[list] = []
         if case in ("G", "Q"):
             gkwargs = dict(
                 topology=topo,
@@ -336,11 +368,11 @@ class FrameCanvas(QWidget):
                 bay_spacing=bay,
                 case_name=case,
             )
-            arrows = build_gravity_arrows(**gkwargs)
+            arrows, groups = build_gravity_arrows_grouped(**gkwargs)
             labels = build_gravity_labels(**gkwargs)
         elif case.startswith("W"):
             wc = self._wind_case_for(case)
-            arrows = build_wind_arrows(topology=topo, case=wc, bay_spacing=bay)
+            arrows, groups = build_wind_arrows_grouped(topology=topo, case=wc, bay_spacing=bay)
         elif case in ("E+", "E-"):
             sign = 1.0 if case == "E+" else -1.0
             arrows = build_eq_arrows(
@@ -357,6 +389,7 @@ class FrameCanvas(QWidget):
 
         self._load_arrow_names = render_arrows(self.plotter, arrows)
         self._load_label_names = render_arrow_labels(self.plotter, labels)
+        self._baseline_names = render_baselines(self.plotter, groups)
         self.plotter.render()
 
     def _wind_case_for(self, name: str):
