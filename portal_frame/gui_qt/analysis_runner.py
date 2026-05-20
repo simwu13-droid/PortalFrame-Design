@@ -17,6 +17,7 @@ from portal_frame.models.crane import CraneInputs
 from portal_frame.models.geometry import PortalFrameGeometry
 from portal_frame.models.loads import EarthquakeInputs, LoadInput
 from portal_frame.models.sections import CFS_Section
+from portal_frame.models.stiffeners import StiffenerLayout
 from portal_frame.models.supports import SupportCondition
 from portal_frame.solvers.base import AnalysisRequest
 from portal_frame.solvers.pynite_solver import PyNiteSolver
@@ -41,6 +42,8 @@ def build_request(
     wind_cases: list | None = None,
     earthquake: EarthquakeInputs | None = None,
     crane: CraneInputs | None = None,
+    column_layout: StiffenerLayout | None = None,
+    rafter_layout: StiffenerLayout | None = None,
 ) -> AnalysisRequest:
     """Compose an AnalysisRequest from explicit primitive inputs.
 
@@ -58,6 +61,8 @@ def build_request(
         roof_type=roof_type,
         crane_rail_height=crane.rail_height if crane is not None else None,
     )
+    geometry.column_stiffeners = column_layout
+    geometry.rafter_stiffeners = rafter_layout
     topology = geometry.to_topology_with_sections(
         column_section_name, rafter_section_name
     )

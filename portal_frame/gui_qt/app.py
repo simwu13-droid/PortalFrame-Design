@@ -234,7 +234,7 @@ class PortalFrameQtApp(QMainWindow):
                 fixity_percent=inputs["fixity_percent"],
                 sls_partial_only=inputs["sls_partial_only"],
             )
-            req = build_request(
+            build_request_kwargs = dict(
                 span=inputs["span"],
                 eave_height=inputs["eave_height"],
                 roof_pitch=inputs["roof_pitch"],
@@ -249,6 +249,10 @@ class PortalFrameQtApp(QMainWindow):
                 live_load_roof=inputs["live_load_roof"],
                 supports=supports,
             )
+            if "column_layout" in inputs:
+                build_request_kwargs["column_layout"] = inputs["column_layout"]
+                build_request_kwargs["rafter_layout"] = inputs["rafter_layout"]
+            req = build_request(**build_request_kwargs)
             self._clear_stale_results()
             self.canvas.set_geometry_inputs(inputs)
             self.canvas.render_topology(req.topology)
@@ -268,7 +272,7 @@ class PortalFrameQtApp(QMainWindow):
                 fixity_percent=inputs["fixity_percent"],
                 sls_partial_only=inputs["sls_partial_only"],
             )
-            req = build_request(
+            build_request_kwargs = dict(
                 span=inputs["span"],
                 eave_height=inputs["eave_height"],
                 roof_pitch=inputs["roof_pitch"],
@@ -286,6 +290,10 @@ class PortalFrameQtApp(QMainWindow):
                 crane=self.crane_tab.get_inputs(),
                 supports=supports,
             )
+            if "column_layout" in inputs:
+                build_request_kwargs["column_layout"] = inputs["column_layout"]
+                build_request_kwargs["rafter_layout"] = inputs["rafter_layout"]
+            req = build_request(**build_request_kwargs)
             self._last_request = req
             self.canvas.set_geometry_inputs(inputs)
             self.canvas.render_topology(req.topology)

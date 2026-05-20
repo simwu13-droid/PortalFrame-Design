@@ -6,6 +6,7 @@ Owns no analysis logic. Exposes:
 """
 from __future__ import annotations
 
+import math
 from typing import Iterable
 
 from PySide6.QtCore import QTimer, Signal
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import (
 
 from portal_frame.gui_qt.theme import FONT_HEADER
 from portal_frame.gui_qt.widgets import LabeledCombo, LabeledLineEdit
+from portal_frame.gui_qt.widgets.stiffener_editor import StiffenerEditor
 
 
 class FrameTab(QWidget):
@@ -92,6 +94,30 @@ class FrameTab(QWidget):
         layout.addWidget(self.rafter_section)
         self.column_section.value_changed.connect(self._schedule_render)
         self.rafter_section.value_changed.connect(self._schedule_render)
+
+        # --- Stiffener toggle -----------------------------------------------
+        self.stiffeners_enabled = QCheckBox("Member varies along beam")
+        layout.addWidget(self.stiffeners_enabled)
+
+        section_list_for_editors = list(section_list) or [""]
+        self.column_editor = StiffenerEditor(
+            section_names=section_list_for_editors,
+            base_section=first,
+            total_length_m=6.0,   # updated on render via _seed_editors_from_combos
+        )
+        self.rafter_editor = StiffenerEditor(
+            section_names=section_list_for_editors,
+            base_section=first,
+            total_length_m=10.0,
+        )
+        self.column_editor.setVisible(False)
+        self.rafter_editor.setVisible(False)
+        layout.addWidget(self.rafter_editor)  # rafter first (matching Tk order)
+        layout.addWidget(self.column_editor)
+
+        self.stiffeners_enabled.toggled.connect(self._on_stiffeners_toggle)
+        self.column_editor.value_changed.connect(self._schedule_render)
+        self.rafter_editor.value_changed.connect(self._schedule_render)
 
         # --- Loads group ----------------------------------------------
         load_header = QLabel("LOADS")
@@ -183,6 +209,41 @@ class FrameTab(QWidget):
 
         layout.addStretch(1)
 
+    def _on_stiffeners_toggle(self, on: bool) -> None:
+        self.column_section.setVisible(not on)
+        self.rafter_section.setVisible(not on)
+        self.column_editor.setVisible(on)
+        self.rafter_editor.setVisible(on)
+        if on:
+            self._seed_editors_from_combos()
+        self._schedule_render()
+
+    def _seed_editors_from_combos(self) -> None:
+        """Seed editors from current section combos (least surprise)."""
+        from portal_frame.models.stiffeners import StiffenerLayout, StiffenerSegment
+        col = self.column_section.get()
+        raf = self.rafter_section.get()
+        col_total = self._estimate_col_length()
+        raf_total = self._estimate_raf_length()
+        self.column_editor.set_total_length(col_total)
+        self.rafter_editor.set_total_length(raf_total)
+        self.column_editor.set_layout(StiffenerLayout(
+            base_section=col,
+            segments=[StiffenerSegment(length_m=col_total, section_name=col)]))
+        self.rafter_editor.set_layout(StiffenerLayout(
+            base_section=raf,
+            segments=[StiffenerSegment(length_m=raf_total, section_name=raf)]))
+
+    def _estimate_col_length(self) -> float:
+        return max(self.eave.get(), 0.5)
+
+    def _estimate_raf_length(self) -> float:
+        span = max(self.span.get(), 0.5)
+        pitch = math.radians(max(self.pitch_l.get(), 0.1))
+        if self.roof_type.get() == "mono":
+            return span / max(math.cos(pitch), 0.01)
+        return (span / 2.0) / max(math.cos(pitch), 0.01)
+
     def _radio_value(self) -> tuple[str, str]:
         """Return (left_base, right_base) as strings: 'pinned', 'fixed', or 'partial'."""
         def _val(pinned, fixed, partial) -> str:
@@ -214,7 +275,7 @@ class FrameTab(QWidget):
             fixity = float(self.fixity_pct.text())
         except ValueError:
             fixity = 0.0
-        return {
+        base = {
             "span": self.span.get(),
             "eave_height": self.eave.get(),
             "roof_pitch": self.pitch_l.get(),
@@ -232,3 +293,7 @@ class FrameTab(QWidget):
             "fixity_percent": fixity,
             "sls_partial_only": self.sls_partial_only.isChecked(),
         }
+        if self.stiffeners_enabled.isChecked():
+            base["column_layout"] = self.column_editor.get_layout()
+            base["rafter_layout"] = self.rafter_editor.get_layout()
+        return base
