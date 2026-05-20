@@ -32,6 +32,7 @@ def render_frame(
     column_color: str | None = None,
     rafter_color: str | None = None,
     line_width: float = 3.0,
+    supports=None,  # SupportCondition | None — Fix 9
 ) -> None:
     """Draw every member of topology as a coloured line on plotter.
 
@@ -84,7 +85,7 @@ def render_frame(
         )
 
     _draw_node_markers(plotter, topology)
-    _draw_support_icons(plotter, topology)
+    _draw_support_icons(plotter, topology, supports=supports)
 
     # Single visible render at the very end.
     plotter.render()
@@ -105,11 +106,23 @@ def _draw_node_markers(plotter: QtInteractor, topology: FrameTopology) -> None:
         name=NODE_ACTOR,
         reset_camera=False,
         render=False,
+        lighting=False,  # Fix 10: flat rendering, no shading
     )
 
 
-def _draw_support_icons(plotter: QtInteractor, topology: FrameTopology) -> None:
-    """Draw a pin-support triangle below each base node."""
+def _draw_support_icons(
+    plotter: QtInteractor,
+    topology: FrameTopology,
+    *,
+    supports=None,  # SupportCondition | None — Fix 9
+) -> None:
+    """Draw structural support symbols below each base node.
+
+    Fix 9: distinct icons per support type:
+    - Pinned: filled triangle + ground line
+    - Fixed: filled rectangle + ground line
+    - Partial: filled triangle + zigzag spring + ground line
+    """
     base_nodes = topology.get_base_nodes()
 
     # Size relative to a typical frame — 0.3 m wide, 0.25 m tall.
@@ -124,43 +137,146 @@ def _draw_support_icons(plotter: QtInteractor, topology: FrameTopology) -> None:
     for name in existing:
         plotter.remove_actor(name, render=False)
 
+    # Determine x range for left/right distinction.
+    if base_nodes:
+        xs = [n.x for n in base_nodes]
+        x_min = min(xs)
+        x_max = max(xs)
+    else:
+        x_min = x_max = 0.0
+
     for node in base_nodes:
         x, y, z = node.x, node.y, node.z
-        # Triangle tip at node, base extending downward.
-        pts = np.array([
-            [x,          y,       z],
-            [x - half_w, y - h,   z],
-            [x + half_w, y - h,   z],
-        ], dtype=float)
-        # Ground line below the triangle.
-        ground_pts = np.array([
-            [x - half_w * 1.5, y - h,   z],
-            [x + half_w * 1.5, y - h,   z],
-        ], dtype=float)
 
-        # Filled triangle.
-        faces = np.array([3, 0, 1, 2], dtype=int)
-        tri = pv.PolyData(pts, faces)
-        plotter.add_mesh(
-            tri,
-            color=COLORS["frame_support"],
-            style="surface",
-            show_edges=False,
-            name=f"{SUPPORT_ACTOR_PREFIX}{node.id}",
-            reset_camera=False,
-            render=False,
-        )
+        # Determine support type for this specific node.
+        support_type = "pinned"  # default
+        if supports is not None:
+            # Left node = smaller x, right node = larger x.
+            if len(base_nodes) == 1:
+                # Single node — use left_base.
+                support_type = getattr(supports, "left_base", "pinned")
+            else:
+                is_left = abs(x - x_min) <= abs(x - x_max)
+                if is_left:
+                    support_type = getattr(supports, "left_base", "pinned")
+                else:
+                    support_type = getattr(supports, "right_base", "pinned")
 
-        # Ground line as a separate actor.
-        ground_line = pv.Line(
-            (ground_pts[0, 0], ground_pts[0, 1], ground_pts[0, 2]),
-            (ground_pts[1, 0], ground_pts[1, 1], ground_pts[1, 2]),
-        )
-        plotter.add_mesh(
-            ground_line,
-            color=COLORS["frame_support"],
-            line_width=2.0,
-            name=f"{SUPPORT_ACTOR_PREFIX}{node.id}_ground",
-            reset_camera=False,
-            render=False,
-        )
+        actor_prefix = f"{SUPPORT_ACTOR_PREFIX}{node.id}"
+
+        if support_type == "fixed":
+            # Filled solid rectangle (no rotation, no translation).
+            pts = np.array([
+                [x - half_w, y - h,   z],
+                [x + half_w, y - h,   z],
+                [x + half_w, y,       z],
+                [x - half_w, y,       z],
+            ], dtype=float)
+            faces = np.array([4, 0, 1, 2, 3], dtype=int)
+            rect = pv.PolyData(pts, faces)
+            plotter.add_mesh(
+                rect,
+                color=COLORS["frame_support"],
+                style="surface",
+                show_edges=False,
+                name=f"{actor_prefix}",
+                reset_camera=False,
+                render=False,
+                lighting=False,  # Fix 10
+            )
+        elif support_type == "partial":
+            # Triangle (same as pinned) + zigzag spring below it.
+            tri_pts = np.array([
+                [x,          y,       z],
+                [x - half_w, y - h,   z],
+                [x + half_w, y - h,   z],
+            ], dtype=float)
+            faces = np.array([3, 0, 1, 2], dtype=int)
+            tri = pv.PolyData(tri_pts, faces)
+            plotter.add_mesh(
+                tri,
+                color=COLORS["frame_support"],
+                style="surface",
+                show_edges=False,
+                name=f"{actor_prefix}",
+                reset_camera=False,
+                render=False,
+                lighting=False,  # Fix 10
+            )
+            # Zigzag spring below the triangle.
+            spring_pts = np.array([
+                [x,          y - h,        z],
+                [x - half_w, y - h * 1.4,  z],
+                [x + half_w, y - h * 1.8,  z],
+                [x - half_w, y - h * 2.2,  z],
+                [x + half_w, y - h * 2.6,  z],
+                [x,          y - h * 3.0,  z],
+            ], dtype=float)
+            n_spring = len(spring_pts)
+            spring_poly = pv.PolyData()
+            spring_poly.points = spring_pts
+            spring_poly.lines = [n_spring] + list(range(n_spring))
+            plotter.add_mesh(
+                spring_poly,
+                color=COLORS["frame_support"],
+                line_width=2.0,
+                name=f"{actor_prefix}_spring",
+                reset_camera=False,
+                render=False,
+                lighting=False,  # Fix 10
+            )
+            # Ground line at the bottom of the spring.
+            ground_y = y - h * 3.0
+            ground_pts_spring = np.array([
+                [x - half_w * 1.5, ground_y, z],
+                [x + half_w * 1.5, ground_y, z],
+            ], dtype=float)
+            ground_line = pv.Line(
+                tuple(ground_pts_spring[0]),
+                tuple(ground_pts_spring[1]),
+            )
+            plotter.add_mesh(
+                ground_line,
+                color=COLORS["frame_support"],
+                line_width=2.0,
+                name=f"{actor_prefix}_ground",
+                reset_camera=False,
+                render=False,
+                lighting=False,  # Fix 10
+            )
+        else:
+            # Pinned: filled triangle + ground line (original code).
+            pts = np.array([
+                [x,          y,       z],
+                [x - half_w, y - h,   z],
+                [x + half_w, y - h,   z],
+            ], dtype=float)
+            ground_pts = np.array([
+                [x - half_w * 1.5, y - h,   z],
+                [x + half_w * 1.5, y - h,   z],
+            ], dtype=float)
+            faces = np.array([3, 0, 1, 2], dtype=int)
+            tri = pv.PolyData(pts, faces)
+            plotter.add_mesh(
+                tri,
+                color=COLORS["frame_support"],
+                style="surface",
+                show_edges=False,
+                name=f"{actor_prefix}",
+                reset_camera=False,
+                render=False,
+                lighting=False,  # Fix 10
+            )
+            ground_line = pv.Line(
+                (ground_pts[0, 0], ground_pts[0, 1], ground_pts[0, 2]),
+                (ground_pts[1, 0], ground_pts[1, 1], ground_pts[1, 2]),
+            )
+            plotter.add_mesh(
+                ground_line,
+                color=COLORS["frame_support"],
+                line_width=2.0,
+                name=f"{actor_prefix}_ground",
+                reset_camera=False,
+                render=False,
+                lighting=False,  # Fix 10
+            )

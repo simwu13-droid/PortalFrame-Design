@@ -1,12 +1,12 @@
 """Heads-up display (HUD) overlay for the FrameCanvas.
 
 Buttons (left to right):
-    [DIM] [SLS] [L] [ULS] [Normalize] [-] <type> [+]
+    [Fit] [Nodes] [DIM] [SLS] [L] [ULS]  [M] [V] [N] [d]  [-] [Normalize] [+]
 
 State:
 - dim_visible, uls_visible, sls_visible (uls/sls mutually exclusive)
-- load_arrows_visible (independent of uls/sls)
-- current_diagram_type in DIAGRAM_TYPES
+- load_arrows_visible (independent of uls/sls; default OFF)
+- active_diagram_types: set[str] — multiple simultaneous diagrams allowed
 - amplitudes: dict[type -> float], default 1.0 each
 
 Signals (Hud is purely declarative — consumers wire to these):
@@ -14,7 +14,7 @@ Signals (Hud is purely declarative — consumers wire to these):
 - uls_toggled(bool)
 - sls_toggled(bool)
 - load_arrows_toggled(bool)
-- diagram_type_changed(str)
+- diagram_type_changed(str)   — emits the toggled key (not state; consumers re-read active set)
 - amplitude_changed(str, float)
 - normalize_requested()
 """
@@ -70,8 +70,9 @@ class Hud(QWidget):
         self.nodes_visible = True
         self.uls_visible = False
         self.sls_visible = False
-        self.load_arrows_visible = True
-        self.current_diagram_type = DIAGRAM_TYPES[0]
+        self.load_arrows_visible = False  # Fix 4: default OFF
+        # Fix 5: multiple simultaneous diagram types
+        self.active_diagram_types: set[str] = set()  # all off by default
         self.amplitudes: dict[str, float] = {t: 1.0 for t in DIAGRAM_TYPES}
 
         layout = QHBoxLayout(self)
@@ -101,7 +102,7 @@ class Hud(QWidget):
 
         self.load_arrows_button = QPushButton("L")
         self.load_arrows_button.setCheckable(True)
-        self.load_arrows_button.setChecked(True)
+        self.load_arrows_button.setChecked(False)  # Fix 4: default OFF
         self.load_arrows_button.setToolTip("Toggle load arrows")
         self.load_arrows_button.clicked.connect(self._on_load_arrows_clicked)
         layout.addWidget(self.load_arrows_button)
@@ -111,14 +112,7 @@ class Hud(QWidget):
         self.uls_button.clicked.connect(self._on_uls_clicked)
         layout.addWidget(self.uls_button)
 
-        self.normalize_button = QPushButton("Normalize")
-        self.normalize_button.clicked.connect(self._on_normalize_clicked)
-        layout.addWidget(self.normalize_button)
-
-        self.minus_button = QPushButton("-")
-        self.minus_button.clicked.connect(lambda: self._scale(_AMPLITUDE_STEP_DOWN))
-        layout.addWidget(self.minus_button)
-
+        # Fix 5 + Fix 8: diagram buttons come BEFORE scale controls
         self._diagram_buttons: dict[str, QPushButton] = {}
         _btn_labels = {"M": "M", "V": "V", "N": "N", "d": "δ"}
         _btn_tooltips = {
@@ -130,11 +124,20 @@ class Hud(QWidget):
         for key, label in _btn_labels.items():
             btn = QPushButton(label)
             btn.setCheckable(True)
-            btn.setChecked(key == self.current_diagram_type)
+            btn.setChecked(False)  # Fix 5: all start unchecked
             btn.setToolTip(_btn_tooltips[key])
             btn.clicked.connect(lambda checked, k=key: self._on_diagram_btn_clicked(k))
             self._diagram_buttons[key] = btn
             layout.addWidget(btn)
+
+        # Fix 8: scale controls AFTER diagram buttons as a group
+        self.minus_button = QPushButton("-")
+        self.minus_button.clicked.connect(lambda: self._scale(_AMPLITUDE_STEP_DOWN))
+        layout.addWidget(self.minus_button)
+
+        self.normalize_button = QPushButton("Norm")
+        self.normalize_button.clicked.connect(self._on_normalize_clicked)
+        layout.addWidget(self.normalize_button)
 
         self.plus_button = QPushButton("+")
         self.plus_button.clicked.connect(lambda: self._scale(_AMPLITUDE_STEP_UP))
@@ -178,18 +181,14 @@ class Hud(QWidget):
         self.normalize_requested.emit()
 
     def _on_diagram_btn_clicked(self, key: str) -> None:
-        """Toggle diagram type `key`. Clicking the active button hides the diagram."""
-        if self.current_diagram_type == key:
-            # Toggle off — no diagram shown.
-            self.current_diagram_type = ""
+        """Toggle diagram type `key` independently (Fix 5)."""
+        if key in self.active_diagram_types:
+            self.active_diagram_types.discard(key)
             self._diagram_buttons[key].setChecked(False)
-            self.diagram_type_changed.emit("")
         else:
-            # Activate this type, deactivate others.
-            self.current_diagram_type = key
-            for k, btn in self._diagram_buttons.items():
-                btn.setChecked(k == key)
-            self.diagram_type_changed.emit(key)
+            self.active_diagram_types.add(key)
+            self._diagram_buttons[key].setChecked(True)
+        self.diagram_type_changed.emit(key)
 
     def _on_load_arrows_clicked(self) -> None:
         self.load_arrows_visible = self.load_arrows_button.isChecked()
@@ -223,10 +222,26 @@ class Hud(QWidget):
         self.amplitude_changed.emit(dtype, new)
 
     def _scale(self, factor: float) -> None:
-        t = self.current_diagram_type
-        if not t:
-            return  # no active diagram — nothing to scale
-        new = self.amplitudes[t] * factor
-        new = max(_AMPLITUDE_MIN, min(_AMPLITUDE_MAX, new))
-        self.amplitudes[t] = new
-        self.amplitude_changed.emit(t, new)
+        """Scale all active diagram types. Fix 5: operates on the whole active set."""
+        for t in list(self.active_diagram_types):
+            new = self.amplitudes[t] * factor
+            new = max(_AMPLITUDE_MIN, min(_AMPLITUDE_MAX, new))
+            self.amplitudes[t] = new
+            self.amplitude_changed.emit(t, new)
+
+    # --- Backward-compat property ----------------------------------------
+
+    @property
+    def current_diagram_type(self) -> str:
+        """First active type, or '' if none active. Backward-compat for canvas code."""
+        return next(iter(self.active_diagram_types), "")
+
+    @current_diagram_type.setter
+    def current_diagram_type(self, value: str) -> None:
+        """Backward-compat setter: clears active set and sets a single type (or '')."""
+        self.active_diagram_types.clear()
+        for btn in self._diagram_buttons.values():
+            btn.setChecked(False)
+        if value and value in DIAGRAM_TYPES:
+            self.active_diagram_types.add(value)
+            self._diagram_buttons[value].setChecked(True)

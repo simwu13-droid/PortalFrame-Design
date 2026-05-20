@@ -7,10 +7,12 @@ from portal_frame.gui_qt.app import PortalFrameQtApp
 
 
 @pytest.mark.usefixtures("qtbot")
-def test_export_action_disabled_before_analyse(qtbot):
+def test_export_action_enabled_before_analyse(qtbot):
+    """Fix 11: SpaceGass export is always available (only needs a render, not analysis)."""
     win = PortalFrameQtApp()
     qtbot.addWidget(win)
-    assert win._export_spacegass_action.isEnabled() is False
+    # SG export is always enabled — it uses _last_request set on first render.
+    assert win._export_spacegass_action.isEnabled() is True
 
 
 def _make_fake_run():

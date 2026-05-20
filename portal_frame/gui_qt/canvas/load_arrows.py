@@ -215,26 +215,32 @@ def build_gravity_arrows_grouped(
         vec = _scaled_vector(roof_w, max_w, vlen)
         for mid in _rafter_member_ids(topology):
             (sx, sy), (ex, ey) = _member_endpoints(mid)
-            grp: list[ArrowSpec] = [
-                ArrowSpec(position=(sx, sy, 0.0), vector=vec, category=cat)
-            ]
+            start_corner = ArrowSpec(position=(sx, sy, 0.0), vector=vec, category=cat)
+            end_corner = ArrowSpec(position=(ex, ey, 0.0), vector=vec, category=cat)
+            grp: list[ArrowSpec] = [start_corner]
+            arrows.append(start_corner)
             for x, y in _sample_member(topology, mid):
                 a = ArrowSpec(position=(x, y, 0.0), vector=vec, category=cat)
                 grp.append(a)
                 arrows.append(a)
-            grp.append(ArrowSpec(position=(ex, ey, 0.0), vector=vec, category=cat))
+            grp.append(end_corner)
+            arrows.append(end_corner)
             member_zone_groups.append([grp])
 
     if wall_w != 0.0:
         vec = _scaled_vector(wall_w, max_w, vlen)
         for mid in _column_member_ids(topology):
             (sx, sy), (ex, ey) = _member_endpoints(mid)
-            grp = [ArrowSpec(position=(sx, sy, 0.0), vector=vec, category=cat)]
+            start_corner = ArrowSpec(position=(sx, sy, 0.0), vector=vec, category=cat)
+            end_corner = ArrowSpec(position=(ex, ey, 0.0), vector=vec, category=cat)
+            grp = [start_corner]
+            arrows.append(start_corner)
             for x, y in _sample_member(topology, mid):
                 a = ArrowSpec(position=(x, y, 0.0), vector=vec, category=cat)
                 grp.append(a)
                 arrows.append(a)
-            grp.append(ArrowSpec(position=(ex, ey, 0.0), vector=vec, category=cat))
+            grp.append(end_corner)
+            arrows.append(end_corner)
             member_zone_groups.append([grp])
 
     return arrows, member_zone_groups
@@ -409,10 +415,12 @@ def build_wind_arrows_grouped(
                 vec = _perpendicular_member_vector(topology, mid, w, max_w, vlen)
                 grp: list[ArrowSpec] = []
 
-                # Exact zone-start corner — anchors the baseline to the zone boundary.
+                # Exact zone-start corner — anchors baseline AND is rendered as an arrow.
                 sx, sy = _member_point(mid, zone.start_pct)
-                grp.append(ArrowSpec(position=(sx, sy, 0.0), vector=vec,
-                                     category="wind", label=f"{side}_rafter_m{mid}"))
+                start_corner = ArrowSpec(position=(sx, sy, 0.0), vector=vec,
+                                         category="wind", label=f"{side}_rafter_m{mid}")
+                grp.append(start_corner)
+                arrows.append(start_corner)
 
                 # Interior sampled arrows.
                 for x, y in _split_rafter_by_pct(topology, mid, zone.start_pct, zone.end_pct):
@@ -423,8 +431,10 @@ def build_wind_arrows_grouped(
 
                 # Exact zone-end corner.
                 ex, ey = _member_point(mid, zone.end_pct)
-                grp.append(ArrowSpec(position=(ex, ey, 0.0), vector=vec,
-                                     category="wind", label=f"{side}_rafter_m{mid}"))
+                end_corner = ArrowSpec(position=(ex, ey, 0.0), vector=vec,
+                                       category="wind", label=f"{side}_rafter_m{mid}")
+                grp.append(end_corner)
+                arrows.append(end_corner)
 
                 if grp:
                     member_zones.append(grp)
@@ -437,16 +447,26 @@ def build_wind_arrows_grouped(
         w = pressure_kpa * bay_spacing
         for mid in rafter_ids:
             vec = _perpendicular_member_vector(topology, mid, w, max_w, vlen)
-            grp: list[ArrowSpec] = []
+            m = topology.members[mid]
+            a_node = topology.nodes[m.node_start]
+            b_node = topology.nodes[m.node_end]
+            start_corner = ArrowSpec(position=(a_node.x, a_node.y, 0.0), vector=vec,
+                                     category="wind", label=f"{side}_rafter_m{mid}")
+            end_corner = ArrowSpec(position=(b_node.x, b_node.y, 0.0), vector=vec,
+                                   category="wind", label=f"{side}_rafter_m{mid}")
+            grp: list[ArrowSpec] = [start_corner]
+            arrows.append(start_corner)
             for x, y in _sample_member(topology, mid):
-                a = ArrowSpec(
+                aspec = ArrowSpec(
                     position=(x, y, 0.0),
                     vector=vec,
                     category="wind",
                     label=f"{side}_rafter_m{mid}",
                 )
-                grp.append(a)
-                arrows.append(a)
+                grp.append(aspec)
+                arrows.append(aspec)
+            grp.append(end_corner)
+            arrows.append(end_corner)
             if grp:
                 member_zone_groups.append([grp])  # one zone per member
 
@@ -472,17 +492,28 @@ def build_wind_arrows_grouped(
         if w < 0:
             sign_x = -sign_x
         visual = vlen * (abs(w) / max_w) if max_w > 0 else 0.0
+        vec = (sign_x * visual, 0.0, 0.0)
         for mid in col_ids:
-            grp = []
+            m = topology.members[mid]
+            a_node = topology.nodes[m.node_start]
+            b_node = topology.nodes[m.node_end]
+            start_corner = ArrowSpec(position=(a_node.x, a_node.y, 0.0), vector=vec,
+                                     category="wind", label=f"{side}_wall_m{mid}")
+            end_corner = ArrowSpec(position=(b_node.x, b_node.y, 0.0), vector=vec,
+                                   category="wind", label=f"{side}_wall_m{mid}")
+            grp = [start_corner]
+            arrows.append(start_corner)
             for x, y in _sample_member(topology, mid):
-                a = ArrowSpec(
+                aspec = ArrowSpec(
                     position=(x, y, 0.0),
-                    vector=(sign_x * visual, 0.0, 0.0),
+                    vector=vec,
                     category="wind",
                     label=f"{side}_wall_m{mid}",
                 )
-                grp.append(a)
-                arrows.append(a)
+                grp.append(aspec)
+                arrows.append(aspec)
+            grp.append(end_corner)
+            arrows.append(end_corner)
             if grp:
                 member_zone_groups.append([grp])  # one zone per member
 

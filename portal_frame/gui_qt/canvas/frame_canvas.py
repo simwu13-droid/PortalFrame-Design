@@ -11,6 +11,7 @@ Wraps QtInteractor with:
 """
 from __future__ import annotations
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 from pyvistaqt import QtInteractor
 
@@ -79,6 +80,12 @@ class FrameCanvas(QWidget):
         self._held_key: str | None = None
         self.plotter.installEventFilter(self)
 
+        # Fix 7: debounce rapid amplitude-change events to avoid flicker.
+        self._scale_redraw_timer = QTimer(self)
+        self._scale_redraw_timer.setSingleShot(True)
+        self._scale_redraw_timer.setInterval(80)
+        self._scale_redraw_timer.timeout.connect(self._redraw_force_diagram)
+
         self._node_labels: list[WorldAnchoredLabel] = []
         self._dim_labels: list = []
         self._fd_labels: list = []
@@ -101,7 +108,8 @@ class FrameCanvas(QWidget):
         self.hud.nodes_toggled.connect(self._toggle_node_labels)
         self.hud.dim_toggled.connect(lambda _v: self._redraw_dimensions())
         self.hud.diagram_type_changed.connect(lambda _t: self._redraw_force_diagram())
-        self.hud.amplitude_changed.connect(lambda _t, _v: self._redraw_force_diagram())
+        # Fix 7: debounce amplitude changes — restart 80ms timer on each scroll event.
+        self.hud.amplitude_changed.connect(lambda _t, _v: self._scale_redraw_timer.start())
         self.hud.normalize_requested.connect(self._redraw_force_diagram)
         self.hud.uls_toggled.connect(self._redraw_uls)
         self.hud.sls_toggled.connect(self._redraw_sls)
@@ -116,7 +124,12 @@ class FrameCanvas(QWidget):
         if obj is self.plotter:
             t = event.type()
             if t == QEvent.Type.KeyPress and not event.isAutoRepeat():
-                self._held_key = event.text().lower()
+                key_text = event.text().lower()
+                self._held_key = key_text
+                # Fix 6: consume 'v' to prevent VTK's built-in view-reset shortcut
+                # (conflicts with v+scroll = shear diagram scale).
+                if key_text == 'v':
+                    return True
             elif t == QEvent.Type.KeyRelease and not event.isAutoRepeat():
                 self._held_key = None
             elif t == QEvent.Type.Wheel and self._held_key in self._DIAGRAM_SCALE_KEYS:
@@ -135,7 +148,9 @@ class FrameCanvas(QWidget):
 
         self._topology = topology
         self._clear_node_labels()
-        render_frame(self.plotter, topology)
+        # Fix 9: pass support condition so icons reflect actual base type.
+        _supports = getattr(self._last_request, "supports", None) if self._last_request is not None else None
+        render_frame(self.plotter, topology, supports=_supports)
         # Reset camera + render BEFORE labels so their initial reposition
         # uses the final view.
         self.plotter.reset_camera()
@@ -288,9 +303,9 @@ class FrameCanvas(QWidget):
             lbl.cleanup(); lbl.deleteLater()
         self._defl_labels = []
 
-        # If no diagram type is active (toggled off), just clear and return.
-        diagram_type = self.hud.current_diagram_type
-        if not diagram_type:
+        # Fix 5: draw ALL active diagram types simultaneously.
+        active = self.hud.active_diagram_types
+        if not active:
             self.plotter.render()
             return
 
@@ -298,16 +313,19 @@ class FrameCanvas(QWidget):
         if case is None or self._topology is None:
             self.plotter.render()
             return
-        amplitude = self.hud.amplitudes[diagram_type]
-        if diagram_type == "d":
-            self._defl_labels = draw_deflection(
-                self.plotter, self._topology, case, amplitude, parent=self,
-            )
-        else:
-            self._fd_labels = draw_force_diagram(
-                self.plotter, self, self._topology, case,
-                diagram_type, amplitude,
-            )
+
+        for diagram_type in active:
+            amplitude = self.hud.amplitudes.get(diagram_type, 1.0)
+            if diagram_type == "d":
+                self._defl_labels = draw_deflection(
+                    self.plotter, self._topology, case, amplitude, parent=self,
+                )
+            else:
+                labels = draw_force_diagram(
+                    self.plotter, self, self._topology, case,
+                    diagram_type, amplitude,
+                )
+                self._fd_labels.extend(labels)
         self.plotter.render()
 
     def _redraw_uls(self) -> None:

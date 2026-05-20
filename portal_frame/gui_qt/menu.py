@@ -35,7 +35,7 @@ def build_menu(app: QMainWindow) -> None:
     app._export_menu = file_menu.addMenu("&Export")
 
     sg_act = QAction("SpaceGass &.txt...", app)
-    sg_act.setEnabled(False)
+    sg_act.setEnabled(True)  # Fix 11: always available; guarded by _last_request check
     sg_act.triggered.connect(app._on_export_spacegass)
     app._export_menu.addAction(sg_act)
     app._export_spacegass_action = sg_act

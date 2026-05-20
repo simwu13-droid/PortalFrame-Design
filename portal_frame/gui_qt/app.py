@@ -168,10 +168,12 @@ class PortalFrameQtApp(QMainWindow):
         # and the user should click Analyse to see updated results.
         self.combos_tab.combo_selected.connect(self._on_combo_selected_in_tab)
         self.wind_tab.cases_changed.connect(self._clear_stale_results)
+        # Fix 3: crane changes rebuild topology (bracket nodes) → re-render immediately.
         self.crane_tab.inputs_changed.connect(self._clear_stale_results)
+        self.crane_tab.inputs_changed.connect(self._on_render)
         self.crane_tab.inputs_changed.connect(self.eq_tab.refresh_results)
-        # EQ: auto re-analyse (no topology change, just forces at existing nodes).
-        self.eq_tab.inputs_changed.connect(self._on_analyse)
+        # Fix 2: EQ changes clear stale results only; user must click Analyse manually.
+        self.eq_tab.inputs_changed.connect(self._clear_stale_results)
         # Diagram scale shortcuts: hold m/s/n/d + scroll wheel in the canvas
         # viewport (handled by FrameCanvas.eventFilter via plotter.installEventFilter).
         # scale_up / scale_down / normalize remain available as public Hud API.
@@ -231,8 +233,8 @@ class PortalFrameQtApp(QMainWindow):
             i += 1
         self.case_selector.blockSignals(False)
         self._last_output = None
-        if getattr(self, "_export_spacegass_action", None) is not None:
-            self._export_spacegass_action.setEnabled(False)
+        # Fix 11: SpaceGass export stays available — it only needs _last_request
+        # (set on every render), not a FEM solve. Only CSV needs analysis output.
         if getattr(self, "_export_csv_action", None) is not None:
             self._export_csv_action.setEnabled(False)
         if getattr(self, "combos_tab", None) is not None:
@@ -277,6 +279,37 @@ class PortalFrameQtApp(QMainWindow):
 
         self.case_selector.blockSignals(False)
 
+    def _compute_and_set_eq_force(self, req) -> None:
+        """Fix 1: Compute EQ F_node from inputs (no FEM) and stash on canvas.
+
+        Called from both _on_render and _on_analyse so EQ arrows are visible
+        before any analysis has been run.
+        """
+        eq = req.load_input.earthquake
+        if eq is None:
+            self.canvas.set_eq_force(0.0)
+            return
+        try:
+            from types import SimpleNamespace
+            from portal_frame.standards.earthquake_nzs1170_5 import (
+                calculate_earthquake_forces,
+            )
+            geom_ns = SimpleNamespace(
+                span=req.span,
+                eave_height=req.eave_height,
+                ridge_height=max(n.y for n in req.topology.nodes.values()),
+                bay_spacing=req.bay_spacing,
+            )
+            result = calculate_earthquake_forces(
+                geom_ns,
+                dead_load_roof=req.load_input.dead_load_roof,
+                dead_load_wall=req.load_input.dead_load_wall,
+                eq=eq,
+            )
+            self.canvas.set_eq_force(result.get("F_node", 0.0))
+        except Exception:
+            self.canvas.set_eq_force(0.0)
+
     def _on_render(self) -> None:
         try:
             inputs = self.frame_tab.get_inputs()
@@ -314,6 +347,8 @@ class PortalFrameQtApp(QMainWindow):
             self.canvas.set_last_request(req)
             self.canvas.set_crane_inputs(req.load_input.crane)
             self._last_request = req
+            # Fix 1: compute EQ force without FEM so arrows are visible pre-analysis.
+            self._compute_and_set_eq_force(req)
             self._populate_unfactored_cases(req.load_input)
             self.canvas.set_geometry_inputs(inputs)
             self.canvas.render_topology(req.topology)
@@ -402,35 +437,10 @@ class PortalFrameQtApp(QMainWindow):
                 output.sls_checks = []
 
             self.canvas.set_analysis_output(output)
-            # Stash request + EQ force for load-arrow rendering.
+            # Fix 1: use shared helper — no duplication.
             self.canvas.set_last_request(req)
             self.canvas.set_crane_inputs(req.load_input.crane)
-            eq = req.load_input.earthquake
-            if eq is not None:
-                try:
-                    from types import SimpleNamespace
-                    from portal_frame.standards.earthquake_nzs1170_5 import (
-                        calculate_earthquake_forces,
-                    )
-                    geom_ns = SimpleNamespace(
-                        span=req.span,
-                        eave_height=req.eave_height,
-                        ridge_height=max(
-                            n.y for n in req.topology.nodes.values()
-                        ),
-                        bay_spacing=req.bay_spacing,
-                    )
-                    eq_result = calculate_earthquake_forces(
-                        geom_ns,
-                        dead_load_roof=req.load_input.dead_load_roof,
-                        dead_load_wall=req.load_input.dead_load_wall,
-                        eq=eq,
-                    )
-                    self.canvas.set_eq_force(eq_result.get("F_node", 0.0))
-                except Exception:
-                    self.canvas.set_eq_force(0.0)
-            else:
-                self.canvas.set_eq_force(0.0)
+            self._compute_and_set_eq_force(req)
             self._last_output = output
             if getattr(self, "_export_spacegass_action", None) is not None:
                 self._export_spacegass_action.setEnabled(True)
@@ -549,7 +559,7 @@ class PortalFrameQtApp(QMainWindow):
     def _on_export_spacegass(self) -> None:
         """Export to SpaceGass v14 .txt format using SpaceGassWriter."""
         if not getattr(self, "_last_request", None):
-            self.statusBar().showMessage("Export failed: run analysis first")
+            self.statusBar().showMessage("Export failed: render frame first")
             return
         span_text = self.frame_tab.span.text()
         eave_text = self.frame_tab.eave.text()

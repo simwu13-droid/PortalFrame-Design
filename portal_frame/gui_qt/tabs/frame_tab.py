@@ -118,6 +118,20 @@ class FrameTab(QWidget):
         self.stiffeners_enabled.toggled.connect(self._on_stiffeners_toggle)
         self.column_editor.value_changed.connect(self._schedule_render)
         self.rafter_editor.value_changed.connect(self._schedule_render)
+        # Fix 12: Add/remove segment buttons trigger an immediate render (timer=0)
+        # so the canvas updates right away without waiting for the 350ms debounce.
+        self.column_editor.add_btn.clicked.connect(
+            lambda: QTimer.singleShot(0, self.render_requested.emit)
+        )
+        self.column_editor.remove_btn.clicked.connect(
+            lambda: QTimer.singleShot(0, self.render_requested.emit)
+        )
+        self.rafter_editor.add_btn.clicked.connect(
+            lambda: QTimer.singleShot(0, self.render_requested.emit)
+        )
+        self.rafter_editor.remove_btn.clicked.connect(
+            lambda: QTimer.singleShot(0, self.render_requested.emit)
+        )
 
         # --- Loads group ----------------------------------------------
         load_header = QLabel("LOADS")
