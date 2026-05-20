@@ -38,6 +38,7 @@ from portal_frame.gui_qt.persistence import (
 from portal_frame.gui_qt.analysis_runner import build_request, run_pynite_analysis
 from portal_frame.io.spacegass_writer import SpaceGassWriter
 from portal_frame.gui_qt.canvas.frame_canvas import FrameCanvas
+from portal_frame.gui_qt.tabs.combos_tab import CombosTab
 from portal_frame.gui_qt.tabs.crane_tab import CraneTab
 from portal_frame.gui_qt.tabs.earthquake_tab import EarthquakeTab
 from portal_frame.gui_qt.tabs.frame_tab import FrameTab
@@ -102,7 +103,8 @@ class PortalFrameQtApp(QMainWindow):
         self.tabs.addTab(self.wind_tab, TAB_NAMES[1])
         self.tabs.addTab(self.eq_tab, TAB_NAMES[2])
         self.tabs.addTab(self.crane_tab, TAB_NAMES[3])
-        self.tabs.addTab(QWidget(), TAB_NAMES[4])  # Combos placeholder
+        self.combos_tab = CombosTab()
+        self.tabs.addTab(self.combos_tab, TAB_NAMES[4])
         left_layout.addWidget(self.tabs, stretch=1)
 
         self.analyse_button = QPushButton("Analyse")
@@ -163,6 +165,7 @@ class PortalFrameQtApp(QMainWindow):
         # Any input that affects results must clear stale diagrams immediately.
         # Wind + crane: clear only — both significantly alter the structural model
         # and the user should click Analyse to see updated results.
+        self.combos_tab.combo_selected.connect(self._on_combo_selected_in_tab)
         self.wind_tab.cases_changed.connect(self._clear_stale_results)
         self.crane_tab.inputs_changed.connect(self._clear_stale_results)
         self.crane_tab.inputs_changed.connect(self.eq_tab.refresh_results)
@@ -216,6 +219,8 @@ class PortalFrameQtApp(QMainWindow):
         self._last_output = None
         if getattr(self, "_export_spacegass_action", None) is not None:
             self._export_spacegass_action.setEnabled(False)
+        if getattr(self, "combos_tab", None) is not None:
+            self.combos_tab.clear_combos()
 
     def _on_render(self) -> None:
         try:
@@ -390,11 +395,17 @@ class PortalFrameQtApp(QMainWindow):
         self.case_selector.setCurrentIndex(0)
         self.case_selector.setEnabled(True)
         self.case_selector.blockSignals(False)
+        self.combos_tab.set_combos(output.combo_descriptions or {})
 
     def _on_case_index_changed(self, index: int) -> None:
         key = self.case_selector.itemData(index)
         if key:
             self.canvas.set_active_case(key)
+
+    def _on_combo_selected_in_tab(self, name: str) -> None:
+        idx = self.case_selector.findText(name, Qt.MatchFlag.MatchStartsWith)
+        if idx >= 0:
+            self.case_selector.setCurrentIndex(idx)
 
     # --- File menu handlers ---------------------------------------------
 
