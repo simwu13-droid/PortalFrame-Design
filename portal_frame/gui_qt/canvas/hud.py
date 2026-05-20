@@ -1,7 +1,7 @@
 """Heads-up display (HUD) overlay for the FrameCanvas.
 
 Buttons (left to right):
-    [DIM] [SLS] [ULS] [L] [Normalize] [-] <type> [+]
+    [DIM] [SLS] [L] [ULS] [Normalize] [-] <type> [+]
 
 State:
 - dim_visible, uls_visible, sls_visible (uls/sls mutually exclusive)
@@ -92,17 +92,17 @@ class Hud(QWidget):
         self.sls_button.clicked.connect(self._on_sls_clicked)
         layout.addWidget(self.sls_button)
 
-        self.uls_button = QPushButton("ULS")
-        self.uls_button.setCheckable(True)
-        self.uls_button.clicked.connect(self._on_uls_clicked)
-        layout.addWidget(self.uls_button)
-
         self.load_arrows_button = QPushButton("L")
         self.load_arrows_button.setCheckable(True)
         self.load_arrows_button.setChecked(True)
         self.load_arrows_button.setToolTip("Toggle load arrows")
         self.load_arrows_button.clicked.connect(self._on_load_arrows_clicked)
         layout.addWidget(self.load_arrows_button)
+
+        self.uls_button = QPushButton("ULS")
+        self.uls_button.setCheckable(True)
+        self.uls_button.clicked.connect(self._on_uls_clicked)
+        layout.addWidget(self.uls_button)
 
         self.normalize_button = QPushButton("Normalize")
         self.normalize_button.clicked.connect(self._on_normalize_clicked)
