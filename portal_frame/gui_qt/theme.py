@@ -168,3 +168,11 @@ QSplitter::handle:horizontal {{
     width: 4px;
 }}
 """
+
+LOAD_ARROW_COLORS = {
+    "dead":       "#888888",
+    "live":       "#7ec8ff",
+    "wind":       "#e06c75",
+    "earthquake": "#e5c07b",
+    "crane":      "#c678dd",
+}
