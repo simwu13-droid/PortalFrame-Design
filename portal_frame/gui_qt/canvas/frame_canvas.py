@@ -41,6 +41,7 @@ from portal_frame.gui_qt.canvas.load_arrows import (
     build_gravity_arrows_grouped,
     build_gravity_labels,
     build_wind_arrows_grouped,
+    build_wind_labels,
     clear_arrow_labels,
     clear_arrows,
     clear_baselines,
@@ -373,6 +374,7 @@ class FrameCanvas(QWidget):
         elif case.startswith("W"):
             wc = self._wind_case_for(case)
             arrows, member_zone_groups = build_wind_arrows_grouped(topology=topo, case=wc, bay_spacing=bay)
+            labels = build_wind_labels(topology=topo, case=wc, bay_spacing=bay)
         elif case in ("E+", "E-"):
             sign = 1.0 if case == "E+" else -1.0
             arrows = build_eq_arrows(

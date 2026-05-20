@@ -93,6 +93,41 @@ def _scaled_vector(
     return (0.0, sign_y * visual, 0.0)
 
 
+def _perpendicular_member_vector(
+    topology: FrameTopology,
+    mid: int,
+    magnitude_kpa_x_bay: float,   # signed kN/m
+    max_magnitude: float,
+    visual_length_m: float,
+) -> tuple[float, float, float]:
+    """Vector perpendicular to a member, scaled by load magnitude.
+
+    Sign convention (matches CLAUDE.md "Canvas Load Arrow Sign Convention"):
+    - positive magnitude → vector points INWARD (force pushing into surface)
+    - negative magnitude → vector points OUTWARD (force pulling away from surface)
+    For rafters, outward always has positive Y component (away from ground).
+    """
+    if max_magnitude <= 0:
+        return (0.0, 0.0, 0.0)
+    m = topology.members[mid]
+    a = topology.nodes[m.node_start]
+    b = topology.nodes[m.node_end]
+    dx, dy = b.x - a.x, b.y - a.y
+    L = (dx * dx + dy * dy) ** 0.5
+    if L < 1e-9:
+        return (0.0, 0.0, 0.0)
+    # CCW perpendicular to the member direction.
+    nx, ny = -dy / L, dx / L
+    # Force "outward" to have positive Y so both rafters get the same convention.
+    if ny < 0:
+        nx, ny = -nx, -ny
+    # Outward = (nx, ny); inward = (-nx, -ny).
+    # Positive pressure → inward (canvas convention: arrow goes from outside to surface).
+    sign = -1.0 if magnitude_kpa_x_bay >= 0 else +1.0
+    visual = visual_length_m * (abs(magnitude_kpa_x_bay) / max_magnitude)
+    return (sign * nx * visual, sign * ny * visual, 0.0)
+
+
 def build_gravity_arrows(
     *,
     topology: FrameTopology,
@@ -170,33 +205,37 @@ def build_gravity_arrows_grouped(
     arrows: list[ArrowSpec] = []
     member_zone_groups: list[list[list[ArrowSpec]]] = []
 
+    def _member_endpoints(mid: int) -> tuple[tuple[float, float], tuple[float, float]]:
+        m = topology.members[mid]
+        a = topology.nodes[m.node_start]
+        b = topology.nodes[m.node_end]
+        return (a.x, a.y), (b.x, b.y)
+
     if roof_w != 0.0:
+        vec = _scaled_vector(roof_w, max_w, vlen)
         for mid in _rafter_member_ids(topology):
-            grp: list[ArrowSpec] = []
+            (sx, sy), (ex, ey) = _member_endpoints(mid)
+            grp: list[ArrowSpec] = [
+                ArrowSpec(position=(sx, sy, 0.0), vector=vec, category=cat)
+            ]
             for x, y in _sample_member(topology, mid):
-                a = ArrowSpec(
-                    position=(x, y, 0.0),
-                    vector=_scaled_vector(roof_w, max_w, vlen),
-                    category=cat,
-                )
+                a = ArrowSpec(position=(x, y, 0.0), vector=vec, category=cat)
                 grp.append(a)
                 arrows.append(a)
-            if grp:
-                member_zone_groups.append([grp])  # one zone per member
+            grp.append(ArrowSpec(position=(ex, ey, 0.0), vector=vec, category=cat))
+            member_zone_groups.append([grp])
 
     if wall_w != 0.0:
+        vec = _scaled_vector(wall_w, max_w, vlen)
         for mid in _column_member_ids(topology):
-            grp = []
+            (sx, sy), (ex, ey) = _member_endpoints(mid)
+            grp = [ArrowSpec(position=(sx, sy, 0.0), vector=vec, category=cat)]
             for x, y in _sample_member(topology, mid):
-                a = ArrowSpec(
-                    position=(x, y, 0.0),
-                    vector=_scaled_vector(wall_w, max_w, vlen),
-                    category=cat,
-                )
+                a = ArrowSpec(position=(x, y, 0.0), vector=vec, category=cat)
                 grp.append(a)
                 arrows.append(a)
-            if grp:
-                member_zone_groups.append([grp])  # one zone per member
+            grp.append(ArrowSpec(position=(ex, ey, 0.0), vector=vec, category=cat))
+            member_zone_groups.append([grp])
 
     return arrows, member_zone_groups
 
@@ -270,10 +309,11 @@ def build_wind_arrows(
         for zone in zones:
             w = zone.pressure * bay_spacing
             for mid in rafter_ids:
+                vec = _perpendicular_member_vector(topology, mid, w, max_w, vlen)
                 for x, y in _split_rafter_by_pct(topology, mid, zone.start_pct, zone.end_pct):
                     arrows.append(ArrowSpec(
                         position=(x, y, 0.0),
-                        vector=_scaled_vector(w, max_w, vlen),
+                        vector=vec,
                         category="wind",
                         label=f"{side}_rafter_m{mid}",
                     ))
@@ -283,10 +323,11 @@ def build_wind_arrows(
             return
         w = pressure_kpa * bay_spacing
         for mid in rafter_ids:
+            vec = _perpendicular_member_vector(topology, mid, w, max_w, vlen)
             for x, y in _sample_member(topology, mid):
                 arrows.append(ArrowSpec(
                     position=(x, y, 0.0),
-                    vector=_scaled_vector(w, max_w, vlen),
+                    vector=vec,
                     category="wind",
                     label=f"{side}_rafter_m{mid}",
                 ))
@@ -352,23 +393,39 @@ def build_wind_arrows_grouped(
     arrows: list[ArrowSpec] = []
     member_zone_groups: list[list[list[ArrowSpec]]] = []
 
+    def _member_point(mid: int, pct: float) -> tuple[float, float]:
+        """Exact world position at pct (0-100) along a member."""
+        m = topology.members[mid]
+        a = topology.nodes[m.node_start]
+        b = topology.nodes[m.node_end]
+        t = pct / 100.0
+        return (a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+
     def _zone_arrows(rafter_ids, zones, side):
         for mid in rafter_ids:
             member_zones: list[list[ArrowSpec]] = []
             for zone in zones:
                 w = zone.pressure * bay_spacing
+                vec = _perpendicular_member_vector(topology, mid, w, max_w, vlen)
                 grp: list[ArrowSpec] = []
-                for x, y in _split_rafter_by_pct(
-                    topology, mid, zone.start_pct, zone.end_pct
-                ):
-                    a = ArrowSpec(
-                        position=(x, y, 0.0),
-                        vector=_scaled_vector(w, max_w, vlen),
-                        category="wind",
-                        label=f"{side}_rafter_m{mid}",
-                    )
+
+                # Exact zone-start corner — anchors the baseline to the zone boundary.
+                sx, sy = _member_point(mid, zone.start_pct)
+                grp.append(ArrowSpec(position=(sx, sy, 0.0), vector=vec,
+                                     category="wind", label=f"{side}_rafter_m{mid}"))
+
+                # Interior sampled arrows.
+                for x, y in _split_rafter_by_pct(topology, mid, zone.start_pct, zone.end_pct):
+                    a = ArrowSpec(position=(x, y, 0.0), vector=vec,
+                                  category="wind", label=f"{side}_rafter_m{mid}")
                     grp.append(a)
                     arrows.append(a)
+
+                # Exact zone-end corner.
+                ex, ey = _member_point(mid, zone.end_pct)
+                grp.append(ArrowSpec(position=(ex, ey, 0.0), vector=vec,
+                                     category="wind", label=f"{side}_rafter_m{mid}"))
+
                 if grp:
                     member_zones.append(grp)
             if member_zones:
@@ -379,11 +436,12 @@ def build_wind_arrows_grouped(
             return
         w = pressure_kpa * bay_spacing
         for mid in rafter_ids:
+            vec = _perpendicular_member_vector(topology, mid, w, max_w, vlen)
             grp: list[ArrowSpec] = []
             for x, y in _sample_member(topology, mid):
                 a = ArrowSpec(
                     position=(x, y, 0.0),
-                    vector=_scaled_vector(w, max_w, vlen),
+                    vector=vec,
                     category="wind",
                     label=f"{side}_rafter_m{mid}",
                 )
@@ -640,15 +698,29 @@ def render_baselines(
         mesh = pv.PolyData(tails)
         mesh.lines = lines
         name = f"{BASELINE_ACTOR_PREFIX}{mi}"
-        plotter.add_mesh(
-            mesh,
-            color=color,
-            line_width=1.5,
-            lighting=False,
-            name=name,
-            reset_camera=False,
-            render=False,
-        )
+        # Render as a tube so the baseline has the same world-space thickness
+        # as the arrow shafts, eliminating node-like caps at arrow tails.
+        try:
+            tube = mesh.tube(radius=_SHAFT_RAD_ABS)
+            plotter.add_mesh(
+                tube,
+                color=color,
+                lighting=False,
+                name=name,
+                reset_camera=False,
+                render=False,
+            )
+        except Exception:
+            # Fallback for degenerate polylines (e.g. only 2 coincident points).
+            plotter.add_mesh(
+                mesh,
+                color=color,
+                line_width=1.5,
+                lighting=False,
+                name=name,
+                reset_camera=False,
+                render=False,
+            )
         names.append(name)
 
     return names
@@ -754,6 +826,108 @@ def build_gravity_labels(
                 position=(label_x, cy, 0.0),
                 text=txt,
                 category=cat,
+            ))
+
+    return labels
+
+
+def build_wind_labels(
+    *,
+    topology: FrameTopology,
+    case,
+    bay_spacing: float,
+) -> list[LabelSpec]:
+    """Build labels for a wind case (one per zone per rafter side + one per wall).
+
+    Position each label at the midpoint of the zone, offset further outward
+    from the member by ~1.5x the arrow length so it sits clear of the arrows.
+    """
+    if case is None:
+        return []
+
+    pressures = [
+        abs(case.left_wall), abs(case.right_wall),
+        abs(case.left_rafter), abs(case.right_rafter),
+    ]
+    for z in case.left_rafter_zones + case.right_rafter_zones:
+        pressures.append(abs(z.pressure))
+    max_p = max(pressures + [1e-9])
+    max_w = max_p * bay_spacing
+    vlen = _resolve_visual_length(topology)
+
+    left_rafters, right_rafters = _rafter_split_by_side(topology)
+    left_cols, right_cols = _column_split_by_side(topology)
+
+    labels: list[LabelSpec] = []
+    OFFSET_FACTOR = 1.6  # how far from the member to place the label
+
+    def _midpoint_of_pct_range(mid, start_pct, end_pct):
+        m = topology.members[mid]
+        a = topology.nodes[m.node_start]
+        b = topology.nodes[m.node_end]
+        t = (start_pct + end_pct) / 200.0  # midpoint pct/100
+        return a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t
+
+    def _zone_label(rafter_ids, zones, side):
+        for mid in rafter_ids:
+            for zone in zones:
+                w = zone.pressure * bay_spacing
+                if abs(w) < 1e-9:
+                    continue
+                cx, cy = _midpoint_of_pct_range(mid, zone.start_pct, zone.end_pct)
+                vec = _perpendicular_member_vector(topology, mid, w, max_w, vlen)
+                # Place label OUTSIDE the arrows (in the tail direction).
+                lx = cx - vec[0] * OFFSET_FACTOR
+                ly = cy - vec[1] * OFFSET_FACTOR
+                labels.append(LabelSpec(
+                    position=(lx, ly, 0.0),
+                    text=f"{abs(w):.2f} kN/m",
+                    category="wind",
+                ))
+
+    def _uniform_label(rafter_ids, pressure_kpa, side):
+        if pressure_kpa == 0.0:
+            return
+        w = pressure_kpa * bay_spacing
+        for mid in rafter_ids:
+            cx, cy = _midpoint_of_pct_range(mid, 0.0, 100.0)
+            vec = _perpendicular_member_vector(topology, mid, w, max_w, vlen)
+            lx = cx - vec[0] * OFFSET_FACTOR
+            ly = cy - vec[1] * OFFSET_FACTOR
+            labels.append(LabelSpec(
+                position=(lx, ly, 0.0),
+                text=f"{abs(w):.2f} kN/m",
+                category="wind",
+            ))
+
+    if case.left_rafter_zones:
+        _zone_label(left_rafters, case.left_rafter_zones, "left")
+    else:
+        _uniform_label(left_rafters, case.left_rafter, "left")
+    if case.right_rafter_zones:
+        _zone_label(right_rafters, case.right_rafter_zones, "right")
+    else:
+        _uniform_label(right_rafters, case.right_rafter, "right")
+
+    # Wall labels (horizontal arrows; offset to outside in world X)
+    for col_ids, pressure_kpa, side in (
+        (left_cols, case.left_wall, "left"),
+        (right_cols, case.right_wall, "right"),
+    ):
+        if pressure_kpa == 0.0 or not col_ids:
+            continue
+        w = pressure_kpa * bay_spacing
+        sign_x = +1.0 if side == "left" else -1.0
+        if w < 0:
+            sign_x = -sign_x
+        visual = vlen * (abs(w) / max_w) if max_w > 0 else 0.0
+        for mid in col_ids:
+            cx, cy = _midpoint_of_pct_range(mid, 0.0, 100.0)
+            lx = cx - sign_x * visual * OFFSET_FACTOR
+            labels.append(LabelSpec(
+                position=(lx, cy, 0.0),
+                text=f"{abs(w):.2f} kN/m",
+                category="wind",
             ))
 
     return labels
