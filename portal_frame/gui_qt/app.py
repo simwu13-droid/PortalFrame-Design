@@ -207,9 +207,13 @@ class PortalFrameQtApp(QMainWindow):
     # --- Signal handlers ------------------------------------------------
 
     def _clear_stale_results(self) -> None:
-        """Wipe analysis diagrams; keep unfactored cases in the selector."""
+        """Wipe analysis diagrams; keep unfactored cases in the selector.
+
+        NOTE: _last_request is NOT cleared here — it is repopulated by _on_render
+        so wind arrows remain available after clearing stale results.
+        crane_inputs and eq_force ARE cleared because they require a FEM solve.
+        """
         self.canvas.clear_analysis()
-        self.canvas.set_last_request(None)
         self.canvas.set_crane_inputs(None)
         self.canvas.set_eq_force(0.0)
         # Remove combo items (everything from the first separator onward)
@@ -223,7 +227,6 @@ class PortalFrameQtApp(QMainWindow):
                 break
             i += 1
         self.case_selector.blockSignals(False)
-        self._last_request = None
         self._last_output = None
         if getattr(self, "_export_spacegass_action", None) is not None:
             self._export_spacegass_action.setEnabled(False)
@@ -303,6 +306,11 @@ class PortalFrameQtApp(QMainWindow):
                 build_request_kwargs["rafter_layout"] = inputs["rafter_layout"]
             req = build_request(**build_request_kwargs)
             self._clear_stale_results()
+            # Stash request BEFORE rendering so wind arrows are available
+            # immediately when the user selects a wind case without running analysis.
+            self.canvas.set_last_request(req)
+            self.canvas.set_crane_inputs(req.load_input.crane)
+            self._last_request = req
             self._populate_unfactored_cases(req.load_input)
             self.canvas.set_geometry_inputs(inputs)
             self.canvas.render_topology(req.topology)

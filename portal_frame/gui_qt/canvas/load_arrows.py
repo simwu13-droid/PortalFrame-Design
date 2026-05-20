@@ -19,6 +19,7 @@ from portal_frame.models.geometry import FrameTopology
 
 
 ARROW_ACTOR_PREFIX = "load_arrow_"
+ARROW_LABEL_PREFIX = "load_label_"
 
 _ARROW_SPACING_M = 0.5
 _MAX_PER_MEMBER = 20
@@ -34,6 +35,13 @@ class ArrowSpec:
     vector:   tuple[float, float, float]
     category: Literal["dead", "live", "wind", "earthquake", "crane"]
     label:    str = ""
+
+
+@dataclass(frozen=True)
+class LabelSpec:
+    position: tuple[float, float, float]  # world point for the label anchor
+    text: str
+    category: Literal["dead", "live", "wind", "earthquake", "crane"]
 
 
 def _resolve_visual_length(topology: FrameTopology) -> float:
@@ -348,7 +356,12 @@ def render_arrows(
     *,
     colors: dict[str, str] | None = None,
 ) -> list[str]:
-    """Add one PyVista arrow actor per ArrowSpec. Returns actor names."""
+    """Add one PyVista arrow actor per ArrowSpec. Returns actor names.
+
+    Tip lands AT a.position; shaft extends in the opposite direction.
+    Arrow length equals the vector magnitude so bbox-proportional sizing
+    is fully preserved.
+    """
     if not arrows:
         return []
     from portal_frame.gui_qt.theme import LOAD_ARROW_COLORS
@@ -358,15 +371,20 @@ def render_arrows(
 
     names: list[str] = []
     for i, a in enumerate(arrows):
-        if a.vector == (0.0, 0.0, 0.0):
+        vx, vy, vz = a.vector
+        mag = (vx * vx + vy * vy + vz * vz) ** 0.5
+        if mag < 1e-9:
             continue
+        # Place tail so the tip lands exactly at a.position.
+        # pv.Arrow: start=tail, tip in +direction * scale.
+        start = (a.position[0] - vx, a.position[1] - vy, a.position[2] - vz)
         glyph = pv.Arrow(
-            start=a.position,
-            direction=a.vector,
+            start=start,
+            direction=(vx, vy, vz),
             tip_length=0.25,
             tip_radius=0.06,
             shaft_radius=0.02,
-            scale=1.0,
+            scale=mag,
         )
         name = f"{ARROW_ACTOR_PREFIX}{a.category}_{i}"
         plotter.add_mesh(
@@ -383,3 +401,103 @@ def render_arrows(
 def clear_arrows(plotter: QtInteractor, names: list[str]) -> None:
     for n in names:
         plotter.remove_actor(n, render=False)
+
+
+def render_arrow_labels(
+    plotter: QtInteractor,
+    labels: list[LabelSpec],
+    *,
+    colors: dict[str, str] | None = None,
+) -> list[str]:
+    """Add one text label actor per LabelSpec. Returns actor names."""
+    if not labels:
+        return []
+    from portal_frame.gui_qt.theme import LOAD_ARROW_COLORS
+    palette = dict(LOAD_ARROW_COLORS)
+    if colors:
+        palette.update(colors)
+
+    names: list[str] = []
+    for i, lb in enumerate(labels):
+        pt = pv.PolyData([list(lb.position)])
+        name = f"{ARROW_LABEL_PREFIX}{lb.category}_{i}"
+        plotter.add_point_labels(
+            pt,
+            [lb.text],
+            font_size=10,
+            text_color=palette.get(lb.category, "#cccccc"),
+            point_color="black",
+            point_size=0,
+            render_points_as_spheres=False,
+            name=name,
+            reset_camera=False,
+            render=False,
+            always_visible=True,
+        )
+        names.append(name)
+    return names
+
+
+def clear_arrow_labels(plotter: QtInteractor, names: list[str]) -> None:
+    for n in names:
+        plotter.remove_actor(n, render=False)
+
+
+def build_gravity_labels(
+    *,
+    topology: FrameTopology,
+    dead_load_roof: float,
+    dead_load_wall: float,
+    live_load_roof: float,
+    bay_spacing: float,
+    case_name: str,
+) -> list[LabelSpec]:
+    """Build one label per loaded member for case G or Q."""
+    if case_name not in ("G", "Q"):
+        return []
+    if case_name == "G":
+        roof_w = dead_load_roof * bay_spacing
+        wall_w = dead_load_wall * bay_spacing
+        cat: Literal["dead", "live", "wind", "earthquake", "crane"] = "dead"
+    else:
+        roof_w = live_load_roof * bay_spacing
+        wall_w = 0.0
+        cat = "live"
+
+    vlen = _resolve_visual_length(topology)
+    labels: list[LabelSpec] = []
+
+    if roof_w != 0.0:
+        txt = f"{abs(roof_w):.2f} kN/m"
+        for mid in _rafter_member_ids(topology):
+            pts = _sample_member(topology, mid)
+            if not pts:
+                continue
+            cx, cy = pts[len(pts) // 2]
+            # Place label above the rafter (shaft extends away from member)
+            offset_y = vlen * 1.2
+            # For uplift (roof_w < 0) the shaft goes downward, label goes below
+            label_y = cy + (offset_y if roof_w > 0 else -offset_y)
+            labels.append(LabelSpec(
+                position=(cx, label_y, 0.0),
+                text=txt,
+                category=cat,
+            ))
+
+    if wall_w != 0.0:
+        txt = f"{abs(wall_w):.2f} kN/m"
+        for mid in _column_member_ids(topology):
+            pts = _sample_member(topology, mid)
+            if not pts:
+                continue
+            cx, cy = pts[len(pts) // 2]
+            offset_x = vlen * 1.2
+            # Wall arrows are horizontal; label sits to the interior side
+            label_x = cx + (offset_x if wall_w > 0 else -offset_x)
+            labels.append(LabelSpec(
+                position=(label_x, cy, 0.0),
+                text=txt,
+                category=cat,
+            ))
+
+    return labels

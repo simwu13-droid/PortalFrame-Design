@@ -33,11 +33,16 @@ from portal_frame.gui_qt.canvas.frame_render import (
 from portal_frame.gui_qt.canvas.hud import Hud
 from portal_frame.gui_qt.canvas.load_arrows import (
     ARROW_ACTOR_PREFIX,
+    ARROW_LABEL_PREFIX,
+    LabelSpec,
     build_crane_arrows,
     build_eq_arrows,
     build_gravity_arrows,
+    build_gravity_labels,
     build_wind_arrows,
+    clear_arrow_labels,
     clear_arrows,
+    render_arrow_labels,
     render_arrows,
 )
 from portal_frame.gui_qt.canvas.sls_overlay import apply_sls_overlay, clear_sls_overlay
@@ -74,6 +79,7 @@ class FrameCanvas(QWidget):
         self._uls_labels: list = []
         self._sls_labels: list = []
         self._load_arrow_names: list[str] = []
+        self._load_label_names: list[str] = []
         self._geometry_inputs: dict = {}
         self._topology: FrameTopology | None = None
         self._analysis_output: AnalysisOutput | None = None
@@ -170,6 +176,8 @@ class FrameCanvas(QWidget):
         self._sls_labels = []
         clear_arrows(self.plotter, self._load_arrow_names)
         self._load_arrow_names = []
+        clear_arrow_labels(self.plotter, self._load_label_names)
+        self._load_label_names = []
         self.plotter.render()
 
     def set_geometry_inputs(self, inputs: dict) -> None:
@@ -250,11 +258,16 @@ class FrameCanvas(QWidget):
             lbl.cleanup(); lbl.deleteLater()
         self._defl_labels = []
 
+        # If no diagram type is active (toggled off), just clear and return.
+        diagram_type = self.hud.current_diagram_type
+        if not diagram_type:
+            self.plotter.render()
+            return
+
         case = self._active_case_result()
         if case is None or self._topology is None:
             self.plotter.render()
             return
-        diagram_type = self.hud.current_diagram_type
         amplitude = self.hud.amplitudes[diagram_type]
         if diagram_type == "d":
             self._defl_labels = draw_deflection(
@@ -299,6 +312,8 @@ class FrameCanvas(QWidget):
     def _redraw_load_arrows(self) -> None:
         clear_arrows(self.plotter, self._load_arrow_names)
         self._load_arrow_names = []
+        clear_arrow_labels(self.plotter, self._load_label_names)
+        self._load_label_names = []
         if not self.hud.load_arrows_visible:
             self.plotter.render()
             return
@@ -311,8 +326,9 @@ class FrameCanvas(QWidget):
         bay = gi.get("bay_spacing", 6.0)
 
         arrows: list = []
+        labels: list = []
         if case in ("G", "Q"):
-            arrows = build_gravity_arrows(
+            gkwargs = dict(
                 topology=topo,
                 dead_load_roof=gi.get("dead_load_roof", 0.0),
                 dead_load_wall=gi.get("dead_load_wall", 0.0),
@@ -320,6 +336,8 @@ class FrameCanvas(QWidget):
                 bay_spacing=bay,
                 case_name=case,
             )
+            arrows = build_gravity_arrows(**gkwargs)
+            labels = build_gravity_labels(**gkwargs)
         elif case.startswith("W"):
             wc = self._wind_case_for(case)
             arrows = build_wind_arrows(topology=topo, case=wc, bay_spacing=bay)
@@ -338,6 +356,7 @@ class FrameCanvas(QWidget):
         # Combos: no arrows
 
         self._load_arrow_names = render_arrows(self.plotter, arrows)
+        self._load_label_names = render_arrow_labels(self.plotter, labels)
         self.plotter.render()
 
     def _wind_case_for(self, name: str):

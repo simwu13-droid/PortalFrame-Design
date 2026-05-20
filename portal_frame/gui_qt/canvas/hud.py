@@ -178,11 +178,18 @@ class Hud(QWidget):
         self.normalize_requested.emit()
 
     def _on_diagram_btn_clicked(self, key: str) -> None:
-        """Activate diagram type `key`, deactivate others (radio-style)."""
-        self.current_diagram_type = key
-        for k, btn in self._diagram_buttons.items():
-            btn.setChecked(k == key)
-        self.diagram_type_changed.emit(key)
+        """Toggle diagram type `key`. Clicking the active button hides the diagram."""
+        if self.current_diagram_type == key:
+            # Toggle off — no diagram shown.
+            self.current_diagram_type = ""
+            self._diagram_buttons[key].setChecked(False)
+            self.diagram_type_changed.emit("")
+        else:
+            # Activate this type, deactivate others.
+            self.current_diagram_type = key
+            for k, btn in self._diagram_buttons.items():
+                btn.setChecked(k == key)
+            self.diagram_type_changed.emit(key)
 
     def _on_load_arrows_clicked(self) -> None:
         self.load_arrows_visible = self.load_arrows_button.isChecked()
