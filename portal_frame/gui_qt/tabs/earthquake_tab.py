@@ -163,6 +163,58 @@ class EarthquakeTab(QWidget):
             T1_override=t1 if t1 > 0 else 0.0,
         )
 
+    # ---- State persistence ------------------------------------------------
+
+    def get_state(self) -> dict:
+        """Return a flat dict of every user-input widget value."""
+        return {
+            "enabled": self.enabled.isChecked(),
+            "location": self.location.get(),
+            "Z": self.Z.text(),
+            "soil": self.soil.get(),
+            "ductility": self.ductility.get(),
+            "mu": self.mu.text(),
+            "Sp": self.Sp.text(),
+            "Sp_sls": self.Sp_sls.text(),
+            "R_uls": self.R_uls.text(),
+            "R_sls": self.R_sls.text(),
+            "near_fault": self.near_fault.text(),
+            "extra_mass": self.extra_mass.text(),
+            "T1_override": self.T1_override.text(),
+        }
+
+    def set_state(self, state: dict) -> None:
+        """Apply a state dict. Unknown keys are silently ignored."""
+        # Set location first so Z auto-fill doesn't overwrite a saved Z
+        if "location" in state:
+            self.location.set(state["location"])
+        if "Z" in state:
+            self.Z.set(str(state["Z"]))
+        if "soil" in state:
+            self.soil.set(state["soil"])
+        # Set ductility preset before mu/Sp so preset doesn't overwrite saved values
+        if "ductility" in state:
+            self.ductility.set(state["ductility"])
+        if "mu" in state:
+            self.mu.set(str(state["mu"]))
+        if "Sp" in state:
+            self.Sp.set(str(state["Sp"]))
+        if "Sp_sls" in state:
+            self.Sp_sls.set(str(state["Sp_sls"]))
+        if "R_uls" in state:
+            self.R_uls.set(str(state["R_uls"]))
+        if "R_sls" in state:
+            self.R_sls.set(str(state["R_sls"]))
+        if "near_fault" in state:
+            self.near_fault.set(str(state["near_fault"]))
+        if "extra_mass" in state:
+            self.extra_mass.set(str(state["extra_mass"]))
+        if "T1_override" in state:
+            self.T1_override.set(str(state["T1_override"]))
+        # enabled last so _on_enable_toggled sees all values already set
+        if "enabled" in state:
+            self.enabled.setChecked(bool(state["enabled"]))
+
     # ---- Handlers ---------------------------------------------------------
 
     def _on_enable_toggled(self, checked: bool) -> None:

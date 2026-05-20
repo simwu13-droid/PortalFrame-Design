@@ -126,6 +126,63 @@ class CraneTab(QWidget):
             transverse_sls=self._collect_rows(self._sls_rows),
         )
 
+    # ---- State persistence -------------------------------------------------
+
+    def get_state(self) -> dict:
+        """Return a flat dict of every user-input widget value."""
+        return {
+            "enabled": self.enabled.isChecked(),
+            "rail_height": self.rail_height.text(),
+            "gc_left": self.gc_left.text(),
+            "gc_right": self.gc_right.text(),
+            "qc_left": self.qc_left.text(),
+            "qc_right": self.qc_right.text(),
+            "uls_rows": [
+                {"name": name.text(), "left": left.text(), "right": right.text()}
+                for _, name, left, right in self._uls_rows
+            ],
+            "sls_rows": [
+                {"name": name.text(), "left": left.text(), "right": right.text()}
+                for _, name, left, right in self._sls_rows
+            ],
+        }
+
+    def set_state(self, state: dict) -> None:
+        """Apply a state dict. Unknown keys are silently ignored."""
+        if "rail_height" in state:
+            self.rail_height.set(str(state["rail_height"]))
+        if "gc_left" in state:
+            self.gc_left.set(str(state["gc_left"]))
+        if "gc_right" in state:
+            self.gc_right.set(str(state["gc_right"]))
+        if "qc_left" in state:
+            self.qc_left.set(str(state["qc_left"]))
+        if "qc_right" in state:
+            self.qc_right.set(str(state["qc_right"]))
+        # Rebuild ULS rows
+        if "uls_rows" in state:
+            while self._uls_rows:
+                self._remove_last(self._uls_rows)
+            for row_data in state["uls_rows"]:
+                self.add_uls_row()
+                _, name_edit, left_edit, right_edit = self._uls_rows[-1]
+                name_edit.setText(row_data.get("name", ""))
+                left_edit.setText(row_data.get("left", "0.0"))
+                right_edit.setText(row_data.get("right", "0.0"))
+        # Rebuild SLS rows
+        if "sls_rows" in state:
+            while self._sls_rows:
+                self._remove_last(self._sls_rows)
+            for row_data in state["sls_rows"]:
+                self.add_sls_row()
+                _, name_edit, left_edit, right_edit = self._sls_rows[-1]
+                name_edit.setText(row_data.get("name", ""))
+                left_edit.setText(row_data.get("left", "0.0"))
+                right_edit.setText(row_data.get("right", "0.0"))
+        # enabled last so content panel visibility is set correctly
+        if "enabled" in state:
+            self.enabled.setChecked(bool(state["enabled"]))
+
     def add_uls_row(self) -> None:
         """Append a new ULS transverse (Hc) row."""
         self._add_row(self._uls_container, self._uls_rows, "Hc")

@@ -202,6 +202,60 @@ class WindTab(QWidget):
             "length": g.get("building_depth", g["span"]),
         }
 
+    # ---- State persistence -------------------------------------------------
+
+    def get_state(self) -> dict:
+        """Return a flat dict of every user-input widget value."""
+        state: dict = {
+            "qu": self.qu.text(),
+            "qs": self.qs.text(),
+            "kc_e": self.kc_e.text(),
+            "kc_i": self.kc_i.text(),
+            "cpi_uplift": self.cpi_uplift.text(),
+            "cpi_downward": self.cpi_downward.text(),
+            "windward_cpe": self.windward_cpe.text(),
+            "panel_editor": self.panel.get_editor_state(),
+        }
+        # Canopy cpn vars per enabled side
+        canopy: dict = {}
+        for side, side_vars in self._canopy_cpn_vars.items():
+            canopy[side] = {
+                "normal_up_ka": side_vars["normal_up_ka"].get(),
+                "normal_up_cpn": side_vars["normal_up_cpn"].get(),
+                "normal_dn_ka": side_vars["normal_dn_ka"].get(),
+                "normal_dn_cpn": side_vars["normal_dn_cpn"].get(),
+                "parallel_ka": side_vars["parallel_ka"].get(),
+                "parallel_cpn": side_vars["parallel_cpn"].get(),
+            }
+        state["canopy_cpn"] = canopy
+        return state
+
+    def set_state(self, state: dict) -> None:
+        """Apply a state dict. Unknown keys are silently ignored."""
+        if "qu" in state:
+            self.qu.set(str(state["qu"]))
+        if "qs" in state:
+            self.qs.set(str(state["qs"]))
+        if "kc_e" in state:
+            self.kc_e.set(str(state["kc_e"]))
+        if "kc_i" in state:
+            self.kc_i.set(str(state["kc_i"]))
+        if "cpi_uplift" in state:
+            self.cpi_uplift.set(str(state["cpi_uplift"]))
+        if "cpi_downward" in state:
+            self.cpi_downward.set(str(state["cpi_downward"]))
+        if "windward_cpe" in state:
+            self.windward_cpe.set(str(state["windward_cpe"]))
+        if "panel_editor" in state:
+            self.panel.set_editor_state(state["panel_editor"])
+        for side, side_state in state.get("canopy_cpn", {}).items():
+            side_vars = self._canopy_cpn_vars.get(side, {})
+            for key in ("normal_up_ka", "normal_up_cpn",
+                        "normal_dn_ka", "normal_dn_cpn",
+                        "parallel_ka", "parallel_cpn"):
+                if key in side_state and key in side_vars:
+                    side_vars[key].set(str(side_state[key]))
+
     def _on_params_changed(self) -> None:
         self.panel._schedule_recalc()
 
