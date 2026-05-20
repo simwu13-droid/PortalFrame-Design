@@ -36,6 +36,7 @@ from portal_frame.gui_qt.persistence import (
 )
 
 from portal_frame.gui_qt.analysis_runner import build_request, run_pynite_analysis
+from portal_frame.io.spacegass_writer import SpaceGassWriter
 from portal_frame.gui_qt.canvas.frame_canvas import FrameCanvas
 from portal_frame.gui_qt.tabs.crane_tab import CraneTab
 from portal_frame.gui_qt.tabs.earthquake_tab import EarthquakeTab
@@ -211,6 +212,10 @@ class PortalFrameQtApp(QMainWindow):
         self.case_selector.clear()
         self.case_selector.setEnabled(False)
         self.case_selector.blockSignals(False)
+        self._last_request = None
+        self._last_output = None
+        if getattr(self, "_export_spacegass_action", None) is not None:
+            self._export_spacegass_action.setEnabled(False)
 
     def _on_render(self) -> None:
         try:
@@ -273,6 +278,7 @@ class PortalFrameQtApp(QMainWindow):
                 crane=self.crane_tab.get_inputs(),
                 supports=supports,
             )
+            self._last_request = req
             self.canvas.set_geometry_inputs(inputs)
             self.canvas.render_topology(req.topology)
             output = run_pynite_analysis(req)
@@ -348,6 +354,9 @@ class PortalFrameQtApp(QMainWindow):
                     self.canvas.set_eq_force(0.0)
             else:
                 self.canvas.set_eq_force(0.0)
+            self._last_output = output
+            if getattr(self, "_export_spacegass_action", None) is not None:
+                self._export_spacegass_action.setEnabled(True)
             self._populate_case_selector(output)
             first_case = next(iter(output.case_results))
             reactions = output.case_results[first_case].reactions
@@ -437,6 +446,41 @@ class PortalFrameQtApp(QMainWindow):
             self._on_render()
         except Exception as e:  # noqa: BLE001
             self.statusBar().showMessage(f"Open failed: {e}")
+
+    def _on_export_spacegass(self) -> None:
+        """Export to SpaceGass v14 .txt format using SpaceGassWriter."""
+        if not getattr(self, "_last_request", None):
+            self.statusBar().showMessage("Export failed: run analysis first")
+            return
+        span_text = self.frame_tab.span.text()
+        eave_text = self.frame_tab.eave.text()
+        default_name = f"portal_{span_text}m_{eave_text}m.txt"
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export to SpaceGass",
+            default_name, "SpaceGass v14 (*.txt)")
+        if not path:
+            return
+        try:
+            req = self._last_request
+            writer = SpaceGassWriter(
+                topology=req.topology,
+                column_section=req.column_section,
+                rafter_section=req.rafter_section,
+                supports=req.supports,
+                loads=req.load_input,
+                span=req.span,
+                eave_height=req.eave_height,
+                roof_pitch=req.roof_pitch,
+                bay_spacing=req.bay_spacing,
+                geometry=None,
+            )
+            text = writer.write()
+            with open(path, "w") as f:
+                f.write(text)
+            self.statusBar().showMessage(
+                f"Exported: {os.path.basename(path)}")
+        except Exception as e:  # noqa: BLE001
+            self.statusBar().showMessage(f"Export failed: {e}")
 
     def _refresh_recent_menu(self) -> None:
         self._recent_menu.clear()

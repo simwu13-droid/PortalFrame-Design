@@ -33,7 +33,12 @@ def build_menu(app: QMainWindow) -> None:
 
     file_menu.addSeparator()
     app._export_menu = file_menu.addMenu("&Export")
-    # Export actions populated in Tasks 9 and 11.
+
+    sg_act = QAction("SpaceGass &.txt...", app)
+    sg_act.setEnabled(False)
+    sg_act.triggered.connect(app._on_export_spacegass)
+    app._export_menu.addAction(sg_act)
+    app._export_spacegass_action = sg_act
 
     file_menu.addSeparator()
     quit_act = QAction("&Quit", app)
