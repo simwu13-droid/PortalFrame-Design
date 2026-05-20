@@ -146,8 +146,13 @@ def build_gravity_arrows_grouped(
     live_load_roof: float,
     bay_spacing: float,
     case_name: str,
-) -> tuple[list[ArrowSpec], list[list[ArrowSpec]]]:
-    """Like build_gravity_arrows but also returns per-member groups for baselines."""
+) -> tuple[list[ArrowSpec], list[list[list[ArrowSpec]]]]:
+    """Like build_gravity_arrows but also returns per-member zone groups for baselines.
+
+    Returns (arrows, member_zone_groups) where member_zone_groups is a list with one
+    entry per member, each entry being a list of zone groups (gravity has one zone per
+    member so inner list always has one element).
+    """
     if case_name not in ("G", "Q"):
         return [], []
 
@@ -163,7 +168,7 @@ def build_gravity_arrows_grouped(
     max_w = max(abs(roof_w), abs(wall_w), 1e-9)
     vlen = _resolve_visual_length(topology)
     arrows: list[ArrowSpec] = []
-    groups: list[list[ArrowSpec]] = []
+    member_zone_groups: list[list[list[ArrowSpec]]] = []
 
     if roof_w != 0.0:
         for mid in _rafter_member_ids(topology):
@@ -177,7 +182,7 @@ def build_gravity_arrows_grouped(
                 grp.append(a)
                 arrows.append(a)
             if grp:
-                groups.append(grp)
+                member_zone_groups.append([grp])  # one zone per member
 
     if wall_w != 0.0:
         for mid in _column_member_ids(topology):
@@ -191,9 +196,9 @@ def build_gravity_arrows_grouped(
                 grp.append(a)
                 arrows.append(a)
             if grp:
-                groups.append(grp)
+                member_zone_groups.append([grp])  # one zone per member
 
-    return arrows, groups
+    return arrows, member_zone_groups
 
 
 def _split_rafter_by_pct(
@@ -320,11 +325,13 @@ def build_wind_arrows(
 
 def build_wind_arrows_grouped(
     *, topology: FrameTopology, case, bay_spacing: float,
-) -> tuple[list[ArrowSpec], list[list[ArrowSpec]]]:
-    """Like build_wind_arrows but returns (arrows, groups) for baseline rendering.
+) -> tuple[list[ArrowSpec], list[list[list[ArrowSpec]]]]:
+    """Like build_wind_arrows but returns (arrows, member_zone_groups) for baselines.
 
-    Each group corresponds to one member/zone section, so baselines are drawn
-    per-zone per-member (matching the Tk UDL outline behaviour).
+    member_zone_groups: one entry per member, each entry is a list of zone groups
+    ordered along the member (start → end). Multi-zone rafters have multiple zone
+    groups per member; uniform rafters and wall columns have one zone per member.
+    This structure allows render_baselines to draw a connected staircase per member.
     """
     if case is None:
         return [], []
@@ -343,12 +350,13 @@ def build_wind_arrows_grouped(
     left_cols, right_cols = _column_split_by_side(topology)
 
     arrows: list[ArrowSpec] = []
-    groups: list[list[ArrowSpec]] = []
+    member_zone_groups: list[list[list[ArrowSpec]]] = []
 
     def _zone_arrows(rafter_ids, zones, side):
-        for zone in zones:
-            w = zone.pressure * bay_spacing
-            for mid in rafter_ids:
+        for mid in rafter_ids:
+            member_zones: list[list[ArrowSpec]] = []
+            for zone in zones:
+                w = zone.pressure * bay_spacing
                 grp: list[ArrowSpec] = []
                 for x, y in _split_rafter_by_pct(
                     topology, mid, zone.start_pct, zone.end_pct
@@ -362,7 +370,9 @@ def build_wind_arrows_grouped(
                     grp.append(a)
                     arrows.append(a)
                 if grp:
-                    groups.append(grp)
+                    member_zones.append(grp)
+            if member_zones:
+                member_zone_groups.append(member_zones)
 
     def _uniform_arrows(rafter_ids, pressure_kpa, side):
         if pressure_kpa == 0.0:
@@ -380,7 +390,7 @@ def build_wind_arrows_grouped(
                 grp.append(a)
                 arrows.append(a)
             if grp:
-                groups.append(grp)
+                member_zone_groups.append([grp])  # one zone per member
 
     if case.left_rafter_zones:
         _zone_arrows(left_rafters, case.left_rafter_zones, "left")
@@ -392,7 +402,7 @@ def build_wind_arrows_grouped(
     else:
         _uniform_arrows(right_rafters, case.right_rafter, "right")
 
-    # Wall arrows (horizontal) — group per column member
+    # Wall arrows (horizontal) — one zone per column member
     for col_ids, pressure_kpa, side in (
         (left_cols, case.left_wall, "left"),
         (right_cols, case.right_wall, "right"),
@@ -416,9 +426,9 @@ def build_wind_arrows_grouped(
                 grp.append(a)
                 arrows.append(a)
             if grp:
-                groups.append(grp)
+                member_zone_groups.append([grp])  # one zone per member
 
-    return arrows, groups
+    return arrows, member_zone_groups
 
 
 def build_eq_arrows(
@@ -563,6 +573,7 @@ def render_arrows(
         plotter.add_mesh(
             glyph,
             color=palette.get(a.category, "#cccccc"),
+            lighting=False,
             name=name,
             reset_camera=False,
             render=False,
@@ -581,28 +592,45 @@ BASELINE_ACTOR_PREFIX = "load_baseline_"
 
 def render_baselines(
     plotter: QtInteractor,
-    arrow_groups: list[list[ArrowSpec]],
+    member_zone_groups: list[list[list[ArrowSpec]]],
 ) -> list[str]:
-    """Render a polyline connecting the tails of each arrow group.
+    """Render a staircase baseline per member.
 
-    `arrow_groups` is a list of groups — each group is the arrows for one
-    member/zone. The baseline connects the tail endpoints (tail = pos - vec),
-    forming the UDL envelope outline that the Tk canvas draws as a line at
-    the top of the arrow block.
+    `member_zone_groups` is a list with one entry per member. Each entry is an
+    ordered list of zone groups (start → end along the member). Zones within
+    the same member are merged into a single continuous staircase polyline:
+    at zone transitions a step connector joins the end of one zone's baseline
+    to the start of the next zone's baseline, creating the UDL-block outline
+    that the Tk canvas shows.
     """
     import numpy as np
     from portal_frame.gui_qt.theme import COLORS
     color = COLORS["frame_load"]
     names: list[str] = []
-    for gi, group in enumerate(arrow_groups):
-        if len(group) < 2:
+
+    for mi, member_zones in enumerate(member_zone_groups):
+        # Build one staircase polyline through all zone tails for this member.
+        pts: list[tuple[float, float, float]] = []
+        for zone_arrows in member_zones:
+            zone_tails = [
+                (a.position[0] - a.vector[0],
+                 a.position[1] - a.vector[1],
+                 a.position[2] - a.vector[2])
+                for a in zone_arrows
+            ]
+            if not zone_tails:
+                continue
+            if pts:
+                # Step connector: duplicate the first tail of this zone to
+                # bridge from the previous zone's last tail.  This creates the
+                # vertical step at zone pressure transitions.
+                pts.append(zone_tails[0])
+            pts.extend(zone_tails)
+
+        if len(pts) < 2:
             continue
-        tails = np.array(
-            [[a.position[0] - a.vector[0],
-              a.position[1] - a.vector[1],
-              a.position[2] - a.vector[2]] for a in group],
-            dtype=float,
-        )
+
+        tails = np.array(pts, dtype=float)
         n = len(tails)
         lines = np.empty((n - 1) * 3, dtype=int)
         for k in range(n - 1):
@@ -611,16 +639,18 @@ def render_baselines(
             lines[k * 3 + 2] = k + 1
         mesh = pv.PolyData(tails)
         mesh.lines = lines
-        name = f"{BASELINE_ACTOR_PREFIX}{gi}"
+        name = f"{BASELINE_ACTOR_PREFIX}{mi}"
         plotter.add_mesh(
             mesh,
             color=color,
-            line_width=1.0,
+            line_width=1.5,
+            lighting=False,
             name=name,
             reset_camera=False,
             render=False,
         )
         names.append(name)
+
     return names
 
 
@@ -650,10 +680,10 @@ def render_arrow_labels(
         plotter.add_point_labels(
             pt,
             [lb.text],
-            font_size=10,
+            font_size=12,
             text_color=palette.get(lb.category, "#cccccc"),
-            point_color="black",
-            point_size=0,
+            point_color=palette.get(lb.category, "#cccccc"),
+            point_size=1,
             render_points_as_spheres=False,
             name=name,
             reset_camera=False,

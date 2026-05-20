@@ -358,7 +358,7 @@ class FrameCanvas(QWidget):
 
         arrows: list = []
         labels: list = []
-        groups: list[list] = []
+        member_zone_groups: list[list[list]] = []
         if case in ("G", "Q"):
             gkwargs = dict(
                 topology=topo,
@@ -368,11 +368,11 @@ class FrameCanvas(QWidget):
                 bay_spacing=bay,
                 case_name=case,
             )
-            arrows, groups = build_gravity_arrows_grouped(**gkwargs)
+            arrows, member_zone_groups = build_gravity_arrows_grouped(**gkwargs)
             labels = build_gravity_labels(**gkwargs)
         elif case.startswith("W"):
             wc = self._wind_case_for(case)
-            arrows, groups = build_wind_arrows_grouped(topology=topo, case=wc, bay_spacing=bay)
+            arrows, member_zone_groups = build_wind_arrows_grouped(topology=topo, case=wc, bay_spacing=bay)
         elif case in ("E+", "E-"):
             sign = 1.0 if case == "E+" else -1.0
             arrows = build_eq_arrows(
@@ -389,7 +389,7 @@ class FrameCanvas(QWidget):
 
         self._load_arrow_names = render_arrows(self.plotter, arrows)
         self._load_label_names = render_arrow_labels(self.plotter, labels)
-        self._baseline_names = render_baselines(self.plotter, groups)
+        self._baseline_names = render_baselines(self.plotter, member_zone_groups)
         self.plotter.render()
 
     def _wind_case_for(self, name: str):
