@@ -65,11 +65,18 @@ def draw_deflection(
     case: CaseResult,
     amplitude: float,
     parent: QWidget | None = None,
+    render: bool = True,
+    with_labels: bool = True,
 ) -> list[WorldAnchoredLabel]:
     """Draw deflected polyline per member based on station displacements.
 
     Auto-scales so the max deflection ~= TARGET_FRACTION of frame diagonal
     at amplitude=1.0; HUD [+]/[-] multiplies this base scale.
+
+    ``render=False`` skips the final ``plotter.render()`` so the caller
+    can batch several overlays into a single render.
+    ``with_labels=False`` draws only the curve meshes and creates no
+    label widgets — used for the fast live update while scroll-scaling.
     """
     labels: list[WorldAnchoredLabel] = []
     max_mm = _max_deflection_mm(topology, case)
@@ -127,7 +134,7 @@ def draw_deflection(
             render=False,
         )
 
-        if parent is not None and peak_mag > 0.1:
+        if with_labels and parent is not None and peak_mag > 0.1:
             lbl = WorldAnchoredLabel(
                 f"{peak_mag:.1f} mm",
                 anchor_xyz=peak_world,
@@ -136,7 +143,8 @@ def draw_deflection(
             lbl.show(); lbl.raise_()
             labels.append(lbl)
 
-    plotter.render()
+    if render:
+        plotter.render()
     return labels
 
 
@@ -146,4 +154,4 @@ def clear_deflection(plotter: QtInteractor) -> None:
         k for k in list(plotter.renderer.actors.keys())
         if k.startswith(DEFLECTION_ACTOR_PREFIX)
     ]:
-        plotter.remove_actor(name)
+        plotter.remove_actor(name, render=False)

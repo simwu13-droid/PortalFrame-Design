@@ -47,11 +47,6 @@ from portal_frame.gui_qt.tabs.wind_tab import WindTab
 from portal_frame.io.section_library import load_all_sections
 from portal_frame.models.geometry import PortalFrameGeometry
 from portal_frame.models.supports import SupportCondition
-from portal_frame.standards.cfs_check import check_all_members
-from portal_frame.standards.serviceability import (
-    check_apex_deflection,
-    check_eave_drift,
-)
 
 
 TAB_NAMES = ("Frame", "Wind", "Earthquake", "Crane", "Combos")
@@ -172,8 +167,10 @@ class PortalFrameQtApp(QMainWindow):
         self.crane_tab.inputs_changed.connect(self._clear_stale_results)
         self.crane_tab.inputs_changed.connect(self._on_render)
         self.crane_tab.inputs_changed.connect(self.eq_tab.refresh_results)
-        # Fix 2: EQ changes clear stale results only; user must click Analyse manually.
-        self.eq_tab.inputs_changed.connect(self._clear_stale_results)
+        # EQ changes: re-render to refresh the case dropdown with E+/E- (when enabled)
+        # without running the solver. _on_render internally calls _clear_stale_results,
+        # so previous analysis output is correctly invalidated.
+        self.eq_tab.inputs_changed.connect(self._on_render)
         # Diagram scale shortcuts: hold m/s/n/d + scroll wheel in the canvas
         # viewport (handled by FrameCanvas.eventFilter via plotter.installEventFilter).
         # scale_up / scale_down / normalize remain available as public Hud API.
@@ -251,22 +248,35 @@ class PortalFrameQtApp(QMainWindow):
         self.case_selector.clear()
 
         # Always-present gravity cases.
-        for name in ("G", "Q"):
-            self.case_selector.addItem(name, userData=name)
+        for name, desc in (("G", "Dead Load"), ("Q", "Live Load")):
+            self.case_selector.addItem(f"{name} - {desc}", userData=name)
 
         # Wind cases from the load input.
         for wc in (load_input.wind_cases or []):
-            self.case_selector.addItem(wc.name, userData=wc.name)
+            desc = getattr(wc, "description", "")
+            label = f"{wc.name} - {desc}"[:50] if desc else wc.name
+            self.case_selector.addItem(label, userData=wc.name)
 
         # EQ cases.
         if load_input.earthquake is not None:
-            for name in ("E+", "E-"):
-                self.case_selector.addItem(name, userData=name)
+            for name, desc in (("E+", "Earthquake positive"),
+                               ("E-", "Earthquake negative")):
+                self.case_selector.addItem(f"{name} - {desc}", userData=name)
 
         # Crane cases.
         if load_input.crane is not None:
-            for name in ("Gc", "Qc"):
-                self.case_selector.addItem(name, userData=name)
+            for name, desc in (("Gc", "Crane Dead Load"),
+                               ("Qc", "Crane Live Load")):
+                self.case_selector.addItem(f"{name} - {desc}", userData=name)
+            # Transverse (Hc) combos — one entry per row, same as the Tk version.
+            for combo in load_input.crane.transverse_uls:
+                if combo.name:
+                    self.case_selector.addItem(
+                        f"{combo.name} - Crane Transverse ULS", userData=combo.name)
+            for combo in load_input.crane.transverse_sls:
+                if combo.name:
+                    self.case_selector.addItem(
+                        f"{combo.name} - Crane Transverse SLS", userData=combo.name)
 
         self.case_selector.setEnabled(True)
 
@@ -278,6 +288,15 @@ class PortalFrameQtApp(QMainWindow):
                     break
 
         self.case_selector.blockSignals(False)
+
+        # Signals were blocked during population, so currentIndexChanged didn't
+        # fire — the canvas doesn't know what case is active. Explicitly notify
+        # it now, so [L] toggle on first launch produces arrows for the default
+        # case (G).
+        if self.case_selector.count() > 0:
+            active = self.case_selector.currentData() or self.case_selector.itemData(0)
+            if active:
+                self.canvas.set_active_case(active)
 
     def _compute_and_set_eq_force(self, req) -> None:
         """Fix 1: Compute EQ F_node from inputs (no FEM) and stash on canvas.
@@ -394,6 +413,14 @@ class PortalFrameQtApp(QMainWindow):
             self.canvas.set_geometry_inputs(inputs)
             self.canvas.render_topology(req.topology)
             output = run_pynite_analysis(req)
+
+            # Imported lazily — cfs_check pulls in openpyxl + the span-table
+            # workbook (~0.2 s), kept off the app-startup path.
+            from portal_frame.standards.cfs_check import check_all_members
+            from portal_frame.standards.serviceability import (
+                check_apex_deflection,
+                check_eave_drift,
+            )
 
             # Compute ULS design checks per member
             try:

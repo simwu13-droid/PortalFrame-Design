@@ -11,7 +11,7 @@ Wraps QtInteractor with:
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 from pyvistaqt import QtInteractor
 
@@ -38,7 +38,11 @@ from portal_frame.gui_qt.canvas.load_arrows import (
     BASELINE_ACTOR_PREFIX,
     LabelSpec,
     build_crane_arrows,
+    build_crane_labels,
+    build_crane_transverse_arrows,
+    build_crane_transverse_labels,
     build_eq_arrows,
+    build_eq_labels,
     build_gravity_arrows_grouped,
     build_gravity_labels,
     build_wind_arrows_grouped,
@@ -49,6 +53,7 @@ from portal_frame.gui_qt.canvas.load_arrows import (
     render_arrow_labels,
     render_arrows,
     render_baselines,
+    set_load_scale,
 )
 from portal_frame.gui_qt.canvas.sls_overlay import apply_sls_overlay, clear_sls_overlay
 from portal_frame.gui_qt.canvas.uls_overlay import apply_uls_overlay, clear_uls_overlay
@@ -78,12 +83,27 @@ class FrameCanvas(QWidget):
         self.hud.hide()
 
         self._held_key: str | None = None
+        self._load_scale: float = 1.0   # `l` + scroll load-arrow length multiplier
         self.plotter.installEventFilter(self)
+        # Focus-follows-mouse: the eventFilter grabs keyboard focus when the
+        # cursor enters the canvas, so the m/s/n/d/l + scroll shortcuts work
+        # on hover without the user having to click the canvas first.
+        self.plotter.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
-        # Fix 7: debounce rapid amplitude-change events to avoid flicker.
+        # Debounce load-arrow rescale (l + scroll) so fast scrolling settles
+        # before the arrows are rebuilt.
+        self._load_redraw_timer = QTimer(self)
+        self._load_redraw_timer.setSingleShot(True)
+        self._load_redraw_timer.setInterval(40)
+        self._load_redraw_timer.timeout.connect(self._redraw_load_arrows)
+
+        # Debounce rapid amplitude-change events. Rapid scroll events
+        # accumulate amplitude changes; we redraw after a short idle interval.
+        # 40 ms coalesces a scroll burst yet still updates live while the user
+        # keeps scrolling (the redraw itself is now a single batched render).
         self._scale_redraw_timer = QTimer(self)
         self._scale_redraw_timer.setSingleShot(True)
-        self._scale_redraw_timer.setInterval(80)
+        self._scale_redraw_timer.setInterval(40)
         self._scale_redraw_timer.timeout.connect(self._redraw_force_diagram)
 
         self._node_labels: list[WorldAnchoredLabel] = []
@@ -108,36 +128,52 @@ class FrameCanvas(QWidget):
         self.hud.nodes_toggled.connect(self._toggle_node_labels)
         self.hud.dim_toggled.connect(lambda _v: self._redraw_dimensions())
         self.hud.diagram_type_changed.connect(lambda _t: self._redraw_force_diagram())
-        # Fix 7: debounce amplitude changes — restart 80ms timer on each scroll event.
-        self.hud.amplitude_changed.connect(lambda _t, _v: self._scale_redraw_timer.start())
+        # Scroll-scaling: redraw the curve meshes live on every tick, then
+        # do one full redraw (with value labels) once scrolling settles.
+        self.hud.amplitude_changed.connect(self._on_amplitude_changed)
         self.hud.normalize_requested.connect(self._redraw_force_diagram)
         self.hud.uls_toggled.connect(self._redraw_uls)
         self.hud.sls_toggled.connect(self._redraw_sls)
         self.hud.load_arrows_toggled.connect(self._on_load_arrows_toggled)
 
-    # Tk SCALE_KEYMAP: m=Moment, s=Shear(V), n=Axial(N), d=Deflection
+    # Held-key + scroll scales a diagram type (Tk SCALE_KEYMAP parity:
+    # m=Moment, s=Shear, n=Axial, d=Deflection). 'l' is handled separately
+    # for the load-arrow length.
     _DIAGRAM_SCALE_KEYS: dict[str, str] = {"m": "M", "s": "V", "n": "N", "d": "d"}
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 — Qt API
-        """Track held keys on the plotter; intercept wheel+held-key for diagram scaling."""
+        """Track held keys on the plotter; intercept wheel+held-key for scaling."""
         from PySide6.QtCore import QEvent
         if obj is self.plotter:
             t = event.type()
-            if t == QEvent.Type.KeyPress and not event.isAutoRepeat():
-                key_text = event.text().lower()
-                self._held_key = key_text
-                # Fix 6: consume 'v' to prevent VTK's built-in view-reset shortcut
-                # (conflicts with v+scroll = shear diagram scale).
-                if key_text == 'v':
-                    return True
+            if t == QEvent.Type.Enter:
+                # Grab keyboard focus on hover so shortcuts work without a click.
+                self.plotter.setFocus()
+            elif t == QEvent.Type.Leave:
+                # End the held-key gesture when the cursor leaves the canvas
+                # (a KeyRelease may not arrive if focus moved away).
+                self._held_key = None
+            elif t == QEvent.Type.KeyPress and not event.isAutoRepeat():
+                self._held_key = event.text().lower()
             elif t == QEvent.Type.KeyRelease and not event.isAutoRepeat():
                 self._held_key = None
-            elif t == QEvent.Type.Wheel and self._held_key in self._DIAGRAM_SCALE_KEYS:
+            elif t == QEvent.Type.Wheel and self._held_key is not None:
                 delta = event.angleDelta().y()
-                factor = 1.5 if delta > 0 else (1.0 / 1.5)
-                dtype = self._DIAGRAM_SCALE_KEYS[self._held_key]
-                self.hud.scale_type(dtype, factor)
-                return True  # consume — don't zoom camera
+                # +25% per wheel tick (half the previous 1.5x step).
+                factor = 1.25 if delta > 0 else (1.0 / 1.25)
+                # 'l' + scroll scales the load arrows.
+                if self._held_key == 'l':
+                    self._load_scale = max(0.1, min(10.0, self._load_scale * factor))
+                    set_load_scale(self._load_scale)
+                    # Live arrow update now; full redraw (labels) on settle.
+                    self._redraw_load_arrows(quick=True)
+                    self._load_redraw_timer.start()
+                    return True  # consume — don't zoom camera
+                # m/s/n/d + scroll scales the corresponding force diagram.
+                if self._held_key in self._DIAGRAM_SCALE_KEYS:
+                    dtype = self._DIAGRAM_SCALE_KEYS[self._held_key]
+                    self.hud.scale_type(dtype, factor)
+                    return True  # consume — don't zoom camera
         return False
 
     # --- Public API ------------------------------------------------------
@@ -189,7 +225,7 @@ class FrameCanvas(QWidget):
             )
         ]
         for name in existing:
-            self.plotter.remove_actor(name)
+            self.plotter.remove_actor(name, render=False)
         self.plotter.render()
 
     def fit_to_extents(self) -> None:
@@ -295,13 +331,30 @@ class FrameCanvas(QWidget):
             result = self._analysis_output.combo_results.get(self._active_case)
         return result
 
-    def _redraw_force_diagram(self) -> None:
-        clear_force_diagram(self.plotter, self._fd_labels)
-        self._fd_labels = []
-        clear_deflection(self.plotter)
-        for lbl in self._defl_labels:
-            lbl.cleanup(); lbl.deleteLater()
-        self._defl_labels = []
+    def _on_amplitude_changed(self, _dtype: str, _value: float) -> None:
+        """Scroll-scale handler: live curve update now, full redraw on settle."""
+        self._redraw_force_diagram(quick=True)
+        self._scale_redraw_timer.start()
+
+    def _redraw_force_diagram(self, quick: bool = False) -> None:
+        """Redraw all active force / deflection diagrams.
+
+        ``quick=True`` rebuilds only the curve meshes and leaves the existing
+        value labels untouched — used for the live update on every scroll tick
+        so scaling stays smooth. The debounced full redraw (``quick=False``)
+        rebuilds the labels once scrolling settles.
+        """
+        if quick:
+            # Actors only — keep the existing label widgets in place.
+            clear_force_diagram(self.plotter, [])
+            clear_deflection(self.plotter)
+        else:
+            clear_force_diagram(self.plotter, self._fd_labels)
+            self._fd_labels = []
+            clear_deflection(self.plotter)
+            for lbl in self._defl_labels:
+                lbl.cleanup(); lbl.deleteLater()
+            self._defl_labels = []
 
         # Fix 5: draw ALL active diagram types simultaneously.
         active = self.hud.active_diagram_types
@@ -317,15 +370,21 @@ class FrameCanvas(QWidget):
         for diagram_type in active:
             amplitude = self.hud.amplitudes.get(diagram_type, 1.0)
             if diagram_type == "d":
-                self._defl_labels = draw_deflection(
+                labels = draw_deflection(
                     self.plotter, self._topology, case, amplitude, parent=self,
+                    render=False, with_labels=not quick,
                 )
+                if not quick:
+                    self._defl_labels = labels
             else:
                 labels = draw_force_diagram(
                     self.plotter, self, self._topology, case,
-                    diagram_type, amplitude,
+                    diagram_type, amplitude, render=False, with_labels=not quick,
                 )
-                self._fd_labels.extend(labels)
+                if not quick:
+                    self._fd_labels.extend(labels)
+        # Single render after all diagrams are built — avoids one render per
+        # actor (clear) + one per diagram, which thrashed during scroll-scaling.
         self.plotter.render()
 
     def _redraw_uls(self) -> None:
@@ -357,13 +416,20 @@ class FrameCanvas(QWidget):
     def _on_load_arrows_toggled(self, on: bool) -> None:  # noqa: ARG002
         self._redraw_load_arrows()
 
-    def _redraw_load_arrows(self) -> None:
+    def _redraw_load_arrows(self, quick: bool = False) -> None:
+        """Redraw load arrows.
+
+        ``quick=True`` rebuilds only the arrow + baseline meshes and leaves
+        the existing value labels in place — used for the live update on
+        every ``l`` + scroll tick. The debounced full redraw rebuilds labels.
+        """
         clear_arrows(self.plotter, self._load_arrow_names)
         self._load_arrow_names = []
-        clear_arrow_labels(self.plotter, self._load_label_names)
-        self._load_label_names = []
         clear_baselines(self.plotter, self._baseline_names)
         self._baseline_names = []
+        if not quick:
+            clear_arrow_labels(self.plotter, self._load_label_names)
+            self._load_label_names = []
         if not self.hud.load_arrows_visible:
             self.plotter.render()
             return
@@ -399,16 +465,38 @@ class FrameCanvas(QWidget):
                 topology=topo,
                 eave_force_kn=sign * self._eq_force_kn,
             )
+            labels = build_eq_labels(
+                topology=topo,
+                eave_force_kn=sign * self._eq_force_kn,
+            )
         elif case in ("Gc", "Qc"):
             arrows = build_crane_arrows(
                 topology=topo,
                 crane=self._crane_inputs,
                 case_name=case,
             )
-        # Combos: no arrows
+            labels = build_crane_labels(
+                topology=topo,
+                crane=self._crane_inputs,
+                case_name=case,
+            )
+        else:
+            # Crane transverse (Hc) cases — matched by name; returns []
+            # for load combos so they correctly show no arrows.
+            arrows = build_crane_transverse_arrows(
+                topology=topo,
+                crane=self._crane_inputs,
+                case_name=case,
+            )
+            labels = build_crane_transverse_labels(
+                topology=topo,
+                crane=self._crane_inputs,
+                case_name=case,
+            )
 
         self._load_arrow_names = render_arrows(self.plotter, arrows)
-        self._load_label_names = render_arrow_labels(self.plotter, labels)
+        if not quick:
+            self._load_label_names = render_arrow_labels(self.plotter, labels)
         self._baseline_names = render_baselines(self.plotter, member_zone_groups)
         self.plotter.render()
 

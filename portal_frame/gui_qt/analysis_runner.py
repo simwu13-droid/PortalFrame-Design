@@ -20,7 +20,6 @@ from portal_frame.models.sections import CFS_Section
 from portal_frame.models.stiffeners import StiffenerLayout
 from portal_frame.models.supports import SupportCondition
 from portal_frame.solvers.base import AnalysisRequest
-from portal_frame.solvers.pynite_solver import PyNiteSolver
 
 
 def build_request(
@@ -92,6 +91,10 @@ def build_request(
 
 def run_pynite_analysis(request: AnalysisRequest) -> AnalysisOutput:
     """Run PyNite on the request and return the populated AnalysisOutput."""
+    # Imported lazily — pulling in PyNite (and its matplotlib dependency)
+    # costs ~0.5 s, so it is kept off the app-startup path.
+    from portal_frame.solvers.pynite_solver import PyNiteSolver
+
     solver = PyNiteSolver()
     solver.build_model(request)
     solver.solve()

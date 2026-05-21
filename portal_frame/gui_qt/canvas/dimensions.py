@@ -121,7 +121,7 @@ def clear_dimensions(
         k for k in list(plotter.renderer.actors.keys())
         if k.startswith(DIM_ACTOR_PREFIX)
     ]:
-        plotter.remove_actor(name)
+        plotter.remove_actor(name, render=False)
     for lbl in labels:
         lbl.cleanup()
         lbl.deleteLater()
