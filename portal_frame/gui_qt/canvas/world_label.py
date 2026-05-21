@@ -45,6 +45,7 @@ class WorldAnchoredLabel(QLabel):
         self._drag_start_offset: QPoint | None = None
         self._dragging = False
         self._user_visible = True
+        self._last_pos: QPoint | None = None
 
         # Default style — caller may override with setStyleSheet.
         self.setStyleSheet(
@@ -69,24 +70,36 @@ class WorldAnchoredLabel(QLabel):
 
     def reposition(self) -> None:
         """Project anchor world point to screen and move the label."""
+        # Skip while the canvas has no real size yet. Projecting against a
+        # transient startup size throws the label to a bogus spot; the next
+        # render snaps it back, which the user sees as flicker.
+        w = self._plotter.width()
+        h = self._plotter.height()
+        if w <= 1 or h <= 1:
+            return
+
         x, y, z = self.anchor_xyz
         self._renderer.SetWorldPoint(x, y, z, 1.0)
         self._renderer.WorldToDisplay()
         dx, dy, _ = self._renderer.GetDisplayPoint()
 
         # VTK Y is bottom-up; Qt Y is top-down.
-        h = self._plotter.height()
         screen_x = int(round(dx)) - self.width() // 2 + self._screen_offset.x()
         screen_y = int(round(h - dy)) - self.height() // 2 + self._screen_offset.y()
 
         # Translate from plotter-local to parent coords.
         if self.parent() is self._plotter:
-            self.move(screen_x, screen_y)
+            target = QPoint(screen_x, screen_y)
         else:
             origin = self._plotter.mapTo(self.parent(), QPoint(0, 0))
-            self.move(origin.x() + screen_x, origin.y() + screen_y)
+            target = QPoint(origin.x() + screen_x, origin.y() + screen_y)
 
-        if self._user_visible:
+        # Only touch the widget when something actually changed. Repeated
+        # move()/raise_() during the startup render burst is what flickers.
+        if target != self._last_pos:
+            self.move(target)
+            self._last_pos = target
+        if self._user_visible and not self.isVisible():
             self.show()
             self.raise_()
 
