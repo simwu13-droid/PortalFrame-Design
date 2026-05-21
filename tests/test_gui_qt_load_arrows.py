@@ -4,10 +4,22 @@ from __future__ import annotations
 import pytest
 
 from portal_frame.gui_qt.canvas.load_arrows import (
-    build_gravity_arrows,
+    build_gravity_arrows_grouped,
+    build_wind_arrows_grouped,
     ArrowSpec,
 )
 from portal_frame.models.geometry import PortalFrameGeometry
+
+
+def build_gravity_arrows(**kwargs):
+    """Flat gravity arrow list. The canvas consumes build_gravity_arrows_grouped;
+    these tests only assert on the flattened arrows, so unwrap the [0] element."""
+    return build_gravity_arrows_grouped(**kwargs)[0]
+
+
+def build_wind_arrows(**kwargs):
+    """Flat wind arrow list — see build_gravity_arrows above."""
+    return build_wind_arrows_grouped(**kwargs)[0]
 
 
 def _ref_topology():
@@ -114,7 +126,6 @@ def test_arrows_have_position_on_a_rafter_member():
 
 def test_wind_arrows_for_uplift_zone():
     """Negative roof pressure (uplift) → arrows tip UP (positive Y)."""
-    from portal_frame.gui_qt.canvas.load_arrows import build_wind_arrows
     from portal_frame.models.loads import WindCase, RafterZoneLoad
 
     topo = _ref_topology()
@@ -142,7 +153,6 @@ def test_wind_arrows_for_uplift_zone():
 
 def test_wind_arrows_use_uniform_pressure_when_no_zones():
     """When no rafter zones, falls back to left_rafter/right_rafter."""
-    from portal_frame.gui_qt.canvas.load_arrows import build_wind_arrows
     from portal_frame.models.loads import WindCase
 
     topo = _ref_topology()
@@ -157,7 +167,6 @@ def test_wind_arrows_use_uniform_pressure_when_no_zones():
 
 
 def test_wind_arrows_empty_for_none():
-    from portal_frame.gui_qt.canvas.load_arrows import build_wind_arrows
     topo = _ref_topology()
     assert build_wind_arrows(topology=topo, case=None, bay_spacing=6.0) == []
 
