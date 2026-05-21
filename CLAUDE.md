@@ -6,6 +6,18 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A SpaceGass 2D portal frame generator for Formsteel (NZ structural engineering). It reads custom cold-formed steel (CFS) sections from SpaceGass XML library files and outputs SpaceGass v14 text files with NZ load combinations per AS/NZS 1170.0:2002 (including Amendments 1-5).
 
+## Source of Truth
+
+`docs/PRD.md` (Product Requirements Document) and `docs/ARCHITECTURE.md` are the
+canonical specification for this project. All work must reflect them. When a
+change diverges from or extends them, update the docs in the same effort —
+new functional requirements get `FR-*` IDs in PRD.md; architectural or layer
+changes update ARCHITECTURE.md. Flag any request that conflicts with these
+documents rather than silently diverging.
+
+The UI is mid-migration from Tkinter (`gui/`, mature reference) to Qt
+(`gui_qt/`, PySide6 + PyVista/VTK, active target). See ARCHITECTURE.md §13.
+
 ## Commands
 
 ```bash
