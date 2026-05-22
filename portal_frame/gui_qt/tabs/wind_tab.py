@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 from typing import Callable
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QGridLayout,
     QLabel,
@@ -89,13 +89,20 @@ class WindTab(QWidget):
         build_walls_page(self.panel, self.panel._sub_tabs["Walls"])
         build_roof_page(self.panel, self.panel._sub_tabs["Roof"])
 
-        # Canopy sub-tab — hidden by default.
+        # Canopy sub-tab — hidden by default, wrapped in a scroll area so
+        # both left+right sections are accessible when both canopies are enabled.
         self._canopy_cpn_vars: dict[str, dict] = {}
         self._canopy_configs: dict[str, object] = {}
         self._canopy_page = self.panel.add_sub_tab("Canopy")
-        from PySide6.QtWidgets import QVBoxLayout as _QVL
-        self._canopy_layout = _QVL()
-        self._canopy_page.layout().addLayout(self._canopy_layout)
+        from PySide6.QtWidgets import QScrollArea, QVBoxLayout as _QVL, QWidget as _QW
+        _scroll = QScrollArea()
+        _scroll.setWidgetResizable(True)
+        _scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        _inner = _QW()
+        self._canopy_layout = _QVL(_inner)
+        self._canopy_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        _scroll.setWidget(_inner)
+        self._canopy_page.layout().addWidget(_scroll)
         self.panel.set_sub_tab_visible("Canopy", False)
 
     # ---- Public API --------------------------------------------------------
@@ -144,13 +151,25 @@ class WindTab(QWidget):
         return cfg if cfg is not None and getattr(cfg, "enabled", False) else None
 
     def _collect_canopy_cpn_table(self) -> dict:
-        """Flatten the per-side Cp,n vars into the table synthesise expects."""
+        """Flatten the per-side Cp,n vars into the format synthesise_wind_cases expects.
+
+        Returns {side: {"normal_up": Ka*Cpn, "normal_dn": Ka*Cpn, "parallel": Ka*Cpn}}
+        where each value is already multiplied (Ka × Cp,n), matching the
+        _compute_canopy_loads_from_table contract.
+        """
         table: dict = {}
         for side, side_vars in self._canopy_cpn_vars.items():
-            table[side] = {
-                k: v.get() for k, v in side_vars.items()
-                if k.endswith("_cpn") or k.endswith("_ka")
-            }
+            try:
+                table[side] = {
+                    "normal_up": (float(side_vars["normal_up_ka"].get() or 1.0)
+                                  * float(side_vars["normal_up_cpn"].get() or 0.0)),
+                    "normal_dn": (float(side_vars["normal_dn_ka"].get() or 1.0)
+                                  * float(side_vars["normal_dn_cpn"].get() or 0.0)),
+                    "parallel":  (float(side_vars["parallel_ka"].get() or 1.0)
+                                  * float(side_vars["parallel_cpn"].get() or 0.0)),
+                }
+            except (KeyError, ValueError):
+                table[side] = {"normal_up": 0.0, "normal_dn": 0.0, "parallel": 0.0}
         return table
 
     def get_wind_cases(self) -> list:

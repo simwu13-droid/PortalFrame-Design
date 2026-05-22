@@ -51,8 +51,9 @@ def test_frame_tab_has_no_analyse_button(qtbot):
 
 
 @pytest.mark.usefixtures("qtbot")
-def test_frame_tab_has_load_inputs(qtbot):
-    tab = FrameTab(sections=["S1"])
+def test_gravity_tab_has_load_inputs(qtbot):
+    from portal_frame.gui_qt.tabs.gravity_tab import GravityTab
+    tab = GravityTab()
     qtbot.addWidget(tab)
     assert hasattr(tab, "dead_roof")
     assert hasattr(tab, "dead_wall")
@@ -61,13 +62,13 @@ def test_frame_tab_has_load_inputs(qtbot):
     assert "dead_load_roof" in inputs
     assert "dead_load_wall" in inputs
     assert "live_load_roof" in inputs
-    # Sensible defaults
     assert inputs["live_load_roof"] >= 0.0
 
 
 @pytest.mark.usefixtures("qtbot")
-def test_frame_tab_load_inputs_reflect_state(qtbot):
-    tab = FrameTab(sections=["S1"])
+def test_gravity_tab_load_inputs_reflect_state(qtbot):
+    from portal_frame.gui_qt.tabs.gravity_tab import GravityTab
+    tab = GravityTab()
     qtbot.addWidget(tab)
     tab.dead_roof.set("0.4")
     tab.dead_wall.set("0.2")

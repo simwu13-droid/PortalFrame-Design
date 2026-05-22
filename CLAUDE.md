@@ -16,7 +16,10 @@ changes update ARCHITECTURE.md. Flag any request that conflicts with these
 documents rather than silently diverging.
 
 The UI is mid-migration from Tkinter (`gui/`, mature reference) to Qt
-(`gui_qt/`, PySide6 + PyVista/VTK, active target). See ARCHITECTURE.md §13.
+(`gui_qt/`, PySide6 + PyVista/VTK, active target). M7 (canopy port) is
+complete and tagged `qt-m7-complete`. Qt tab order:
+Frame · Gravity · Wind · Earthquake · Crane · Deflection · Combos.
+See ARCHITECTURE.md §13 for full migration status.
 
 ## Commands
 

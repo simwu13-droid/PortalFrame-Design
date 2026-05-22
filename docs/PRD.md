@@ -27,6 +27,11 @@ Producing a SpaceGass model for a portal frame by hand is slow and error-prone: 
 ### 1.5 Implementation status
 The product is delivered through a desktop UI that is **mid-migration from Tkinter to a Qt UI** (PySide6 + PyVista/VTK). The Tkinter UI is the mature reference; the Qt UI is the active development target — chosen for its 3D-capable viewport, a prerequisite for planned 3D-modelling (`cad3d`) integration. Both UIs run against the same domain core, and the UI toolkit never affects computed results or exported output (NFR-UI-1). This document is the parity reference for the Qt UI; see [ARCHITECTURE.md](ARCHITECTURE.md) §13 for migration status.
 
+**Qt tab structure (2026-05-22):**
+`Frame` · `Gravity` · `Wind` · `Earthquake` · `Crane` · `Deflection` · `Combos`
+
+The **Gravity tab** holds dead/live load inputs (FR-LOAD-1). The **Deflection tab** holds SLS limit ratios for apex deflection, eave drift, and canopy tip (FR-SLS-2); the canopy tip section is hidden until a canopy is enabled. All annotation labels (force-diagram values, load arrow values, dimensions) are draggable. The **next pending milestone** is M8 — the Member Optimiser dialog port.
+
 ---
 
 ## 2. Scope

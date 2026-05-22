@@ -41,15 +41,17 @@ from portal_frame.io.spacegass_writer import SpaceGassWriter
 from portal_frame.gui_qt.canvas.frame_canvas import FrameCanvas
 from portal_frame.gui_qt.tabs.combos_tab import CombosTab
 from portal_frame.gui_qt.tabs.crane_tab import CraneTab
+from portal_frame.gui_qt.tabs.deflection_limits_tab import DeflectionLimitsTab
 from portal_frame.gui_qt.tabs.earthquake_tab import EarthquakeTab
 from portal_frame.gui_qt.tabs.frame_tab import FrameTab
+from portal_frame.gui_qt.tabs.gravity_tab import GravityTab
 from portal_frame.gui_qt.tabs.wind_tab import WindTab
 from portal_frame.io.section_library import load_all_sections
 from portal_frame.models.geometry import PortalFrameGeometry
 from portal_frame.models.supports import SupportCondition
 
 
-TAB_NAMES = ("Frame", "Wind", "Earthquake", "Crane", "Combos")
+TAB_NAMES = ("Frame", "Gravity", "Wind", "Earthquake", "Crane", "Deflection", "Combos")
 
 
 class PortalFrameQtApp(QMainWindow):
@@ -89,6 +91,8 @@ class PortalFrameQtApp(QMainWindow):
 
         self.tabs = QTabWidget(left)
         self.frame_tab = FrameTab(sections=sorted(self._sections.keys()))
+        self.gravity_tab = GravityTab()
+        self.deflection_tab = DeflectionLimitsTab()
         self.wind_tab = WindTab()
         self.wind_tab.set_geometry_provider(self._geometry_for_wind)
         self.wind_tab.set_canopy_provider(self._canopy_configs)
@@ -97,11 +101,13 @@ class PortalFrameQtApp(QMainWindow):
         self.crane_tab = CraneTab()
 
         self.tabs.addTab(self.frame_tab, TAB_NAMES[0])
-        self.tabs.addTab(self.wind_tab, TAB_NAMES[1])
-        self.tabs.addTab(self.eq_tab, TAB_NAMES[2])
-        self.tabs.addTab(self.crane_tab, TAB_NAMES[3])
+        self.tabs.addTab(self.gravity_tab, TAB_NAMES[1])
+        self.tabs.addTab(self.wind_tab, TAB_NAMES[2])
+        self.tabs.addTab(self.eq_tab, TAB_NAMES[3])
+        self.tabs.addTab(self.crane_tab, TAB_NAMES[4])
+        self.tabs.addTab(self.deflection_tab, TAB_NAMES[5])
         self.combos_tab = CombosTab()
-        self.tabs.addTab(self.combos_tab, TAB_NAMES[4])
+        self.tabs.addTab(self.combos_tab, TAB_NAMES[6])
         left_layout.addWidget(self.tabs, stretch=1)
 
         self.analyse_button = QPushButton("Analyse")
@@ -163,6 +169,10 @@ class PortalFrameQtApp(QMainWindow):
         # Any input that affects results must clear stale diagrams immediately.
         # Wind + crane: clear only — both significantly alter the structural model
         # and the user should click Analyse to see updated results.
+        # Gravity / deflection limit changes clear stale results.
+        self.gravity_tab.inputs_changed.connect(self._clear_stale_results)
+        self.gravity_tab.inputs_changed.connect(self._on_render)
+        self.deflection_tab.inputs_changed.connect(self._clear_stale_results)
         self.combos_tab.combo_selected.connect(self._on_combo_selected_in_tab)
         self.wind_tab.cases_changed.connect(self._clear_stale_results)
         # Fix 3: crane changes rebuild topology (bracket nodes) → re-render immediately.
@@ -191,7 +201,7 @@ class PortalFrameQtApp(QMainWindow):
         )
 
     def _eq_loads(self) -> dict:
-        i = self.frame_tab.get_inputs()
+        i = self.gravity_tab.get_inputs()
         return {
             "dead_load_roof": i["dead_load_roof"],
             "dead_load_wall": i["dead_load_wall"],
@@ -209,20 +219,26 @@ class PortalFrameQtApp(QMainWindow):
         }
 
     def _canopy_configs(self) -> dict:
-        inputs = self.frame_tab.get_inputs()
+        inputs = {**self.frame_tab.get_inputs(), **self.gravity_tab.get_inputs()}
         return {
             "left": inputs.get("canopy_left"),
             "right": inputs.get("canopy_right"),
         }
 
     def _on_canopy_toggled(self, side: str, enabled: bool) -> None:
-        """Show/hide the Wind-tab Canopy sub-tab and refresh the model."""
-        inputs = self.frame_tab.get_inputs()
+        """Show/hide the Wind-tab Canopy sub-tab, update deflection limits, refresh."""
+        inputs = {**self.frame_tab.get_inputs(), **self.gravity_tab.get_inputs()}
         cfg = inputs.get(f"canopy_{side}")
         if enabled and cfg is not None:
             self.wind_tab.enable_canopy(side, cfg)
         else:
             self.wind_tab.disable_canopy(side)
+        # Show canopy tip section in deflection tab when any side is enabled.
+        any_canopy = (
+            self.frame_tab.canopy_left.enable_check.isChecked()
+            or self.frame_tab.canopy_right.enable_check.isChecked()
+        )
+        self.deflection_tab.set_canopy_enabled(any_canopy)
         self._clear_stale_results()
         self._on_render()
 
@@ -351,7 +367,7 @@ class PortalFrameQtApp(QMainWindow):
 
     def _on_render(self) -> None:
         try:
-            inputs = self.frame_tab.get_inputs()
+            inputs = {**self.frame_tab.get_inputs(), **self.gravity_tab.get_inputs()}
             supports = SupportCondition(
                 left_base=inputs["left_base"],
                 right_base=inputs["right_base"],
@@ -402,7 +418,11 @@ class PortalFrameQtApp(QMainWindow):
     def _on_analyse(self) -> None:
         self._clear_stale_results()
         try:
-            inputs = self.frame_tab.get_inputs()
+            inputs = {
+                **self.frame_tab.get_inputs(),
+                **self.gravity_tab.get_inputs(),
+                **self.deflection_tab.get_inputs(),
+            }
             supports = SupportCondition(
                 left_base=inputs["left_base"],
                 right_base=inputs["right_base"],
@@ -471,8 +491,8 @@ class PortalFrameQtApp(QMainWindow):
                         req.topology,
                         output.combo_results,
                         output.combo_descriptions,
-                        limit_ratio_wind=180,
-                        limit_ratio_eq=360,
+                        limit_ratio_wind=inputs.get("apex_limit_wind", 180),
+                        limit_ratio_eq=inputs.get("apex_limit_eq", 360),
                     )
                 )
                 sls_checks.extend(
@@ -480,8 +500,8 @@ class PortalFrameQtApp(QMainWindow):
                         req.topology,
                         output.combo_results,
                         output.combo_descriptions,
-                        limit_ratio_wind=150,
-                        limit_ratio_eq=300,
+                        limit_ratio_wind=inputs.get("drift_limit_wind", 150),
+                        limit_ratio_eq=inputs.get("drift_limit_eq", 300),
                     )
                 )
                 # Canopy tip deflection for each enabled canopy side.
@@ -699,6 +719,12 @@ class PortalFrameQtApp(QMainWindow):
         """Restore last session — only if no explicit config was loaded first."""
         if self._should_auto_restore:
             try_restore_qt(self)
+        # Sync deflection-tab canopy section with whatever canopy state was restored.
+        any_canopy = (
+            self.frame_tab.canopy_left.enable_check.isChecked()
+            or self.frame_tab.canopy_right.enable_check.isChecked()
+        )
+        self.deflection_tab.set_canopy_enabled(any_canopy)
 
     def closeEvent(self, event):  # noqa: N802
         write_last_session_qt(self)

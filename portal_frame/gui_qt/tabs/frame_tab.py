@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QRadioButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -42,7 +43,18 @@ class FrameTab(QWidget):
         section_list = list(sections)
         first = section_list[0] if section_list else ""
 
-        layout = QVBoxLayout(self)
+        # Wrap all content in a scroll area so the tab can be navigated
+        # even when the window is shorter than the combined widget height.
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        _scroll = QScrollArea()
+        _scroll.setWidgetResizable(True)
+        _scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        _inner = QWidget()
+        outer.addWidget(_scroll)
+        _scroll.setWidget(_inner)
+
+        layout = QVBoxLayout(_inner)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(8)
 
@@ -81,18 +93,6 @@ class FrameTab(QWidget):
             cw.toggled.connect(
                 lambda on, s=cw.side: self.canopy_toggled.emit(s, on))
             cw.changed.connect(self._schedule_render)
-            cw.toggled.connect(lambda *_: self._update_canopy_tip_visibility())
-
-        self.canopy_tip_wind = LabeledLineEdit(
-            "Canopy tip — wind", default="120", unit="P/")
-        self.canopy_tip_eq = LabeledLineEdit(
-            "Canopy tip — EQ", default="240", unit="P/")
-        layout.addWidget(self.canopy_tip_wind)
-        layout.addWidget(self.canopy_tip_eq)
-        self.canopy_tip_wind.setVisible(False)
-        self.canopy_tip_eq.setVisible(False)
-        self.canopy_tip_wind.value_changed.connect(self._schedule_render)
-        self.canopy_tip_eq.value_changed.connect(self._schedule_render)
 
         # Auto-render on any input change (debounced so mid-typing doesn't thrash).
         self._render_timer = QTimer(self)
@@ -157,22 +157,6 @@ class FrameTab(QWidget):
         self.rafter_editor.remove_btn.clicked.connect(
             lambda: QTimer.singleShot(0, self.render_requested.emit)
         )
-
-        # --- Loads group ----------------------------------------------
-        load_header = QLabel("LOADS")
-        load_header.setFont(FONT_HEADER)
-        layout.addWidget(load_header)
-
-        load_grid = QGridLayout()
-        load_grid.setHorizontalSpacing(8)
-        load_grid.setVerticalSpacing(6)
-
-        self.dead_roof = LabeledLineEdit("Dead — roof", default="0.20", unit="kPa")
-        self.dead_wall = LabeledLineEdit("Dead — wall", default="0.10", unit="kPa")
-        self.live_roof = LabeledLineEdit("Live — roof", default="0.25", unit="kPa")
-        for row, w in enumerate([self.dead_roof, self.dead_wall, self.live_roof]):
-            load_grid.addWidget(w, row, 0)
-        layout.addLayout(load_grid)
 
         # --- Supports group -------------------------------------------------
         sup_header = QLabel("SUPPORTS")
@@ -282,14 +266,6 @@ class FrameTab(QWidget):
         self.canopy_left.set_eave_height(h)
         self.canopy_right.set_eave_height(h)
 
-    def _update_canopy_tip_visibility(self) -> None:
-        any_enabled = (
-            self.canopy_left.enable_check.isChecked()
-            or self.canopy_right.enable_check.isChecked()
-        )
-        self.canopy_tip_wind.setVisible(any_enabled)
-        self.canopy_tip_eq.setVisible(any_enabled)
-
     def _on_stiffeners_toggle(self, on: bool) -> None:
         self.column_section.setVisible(not on)
         self.rafter_section.setVisible(not on)
@@ -366,9 +342,6 @@ class FrameTab(QWidget):
             "roof_type": self.roof_type.get(),
             "column_section": self.column_section.get(),
             "rafter_section": self.rafter_section.get(),
-            "dead_load_roof": self.dead_roof.get(),
-            "dead_load_wall": self.dead_wall.get(),
-            "live_load_roof": self.live_roof.get(),
             "left_base": left_base,
             "right_base": right_base,
             "fixity_percent": fixity,
@@ -379,6 +352,4 @@ class FrameTab(QWidget):
             base["rafter_layout"] = self.rafter_editor.get_layout()
         base["canopy_left"] = self.canopy_left.get_config()
         base["canopy_right"] = self.canopy_right.get_config()
-        base["canopy_tip_ratio_wind"] = int(self.canopy_tip_wind.get() or 120)
-        base["canopy_tip_ratio_eq"] = int(self.canopy_tip_eq.get() or 240)
         return base

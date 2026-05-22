@@ -7,6 +7,7 @@ merged into a single actor — VTK render cost scales with actor count.
 from __future__ import annotations
 
 import pyvista as pv
+from PySide6.QtWidgets import QWidget
 from pyvistaqt import QtInteractor
 
 from portal_frame.gui_qt.canvas.load_arrows_geometry import ArrowSpec, LabelSpec
@@ -175,44 +176,47 @@ def clear_baselines(plotter: QtInteractor, names: list[str]) -> None:
 
 def render_arrow_labels(
     plotter: QtInteractor,
+    parent: QWidget,
     labels: list[LabelSpec],
     *,
     colors: dict[str, str] | None = None,
-) -> list[str]:
-    """Add load-value text labels, one merged point-label actor per category."""
+) -> list:
+    """Create draggable WorldAnchoredLabel widgets for each load-value label.
+
+    Switched from VTK add_point_labels to WorldAnchoredLabel so labels track
+    world coordinates and can be dragged by the user.
+    """
     if not labels:
         return []
+    from portal_frame.gui_qt.canvas.world_label import WorldAnchoredLabel
     from portal_frame.gui_qt.theme import LOAD_ARROW_COLORS
     palette = dict(LOAD_ARROW_COLORS)
     if colors:
         palette.update(colors)
 
-    # One merged point-label actor per category instead of one per label.
-    by_cat: dict[str, list[LabelSpec]] = {}
-    for lb in labels:
-        by_cat.setdefault(lb.category, []).append(lb)
-
-    names: list[str] = []
-    for cat, specs in by_cat.items():
-        pts = pv.PolyData([list(s.position) for s in specs])
-        name = f"{ARROW_LABEL_PREFIX}{cat}"
-        plotter.add_point_labels(
-            pts,
-            [s.text for s in specs],
-            font_size=12,
-            text_color=palette.get(cat, "#cccccc"),
-            point_color=palette.get(cat, "#cccccc"),
-            point_size=1,
-            render_points_as_spheres=False,
-            name=name,
-            reset_camera=False,
-            render=False,
-            always_visible=True,
+    result: list[WorldAnchoredLabel] = []
+    for spec in labels:
+        color = palette.get(spec.category, "#cccccc")
+        lbl = WorldAnchoredLabel(
+            spec.text,
+            anchor_xyz=spec.position,
+            plotter=plotter,
+            parent=parent,
+            draggable=True,
         )
-        names.append(name)
-    return names
+        lbl.setStyleSheet(
+            f"QLabel {{ background: rgba(40,40,48,200); color: {color}; "
+            f"padding: 2px 5px; border: 1px solid {color}; }}"
+        )
+        lbl.adjustSize()
+        lbl.show()
+        lbl.raise_()
+        result.append(lbl)
+    return result
 
 
-def clear_arrow_labels(plotter: QtInteractor, names: list[str]) -> None:
-    for n in names:
-        plotter.remove_actor(n, render=False)
+def clear_arrow_labels(labels: list) -> None:
+    """Detach VTK observers and destroy all load-label widgets."""
+    for lbl in labels:
+        lbl.cleanup()
+        lbl.deleteLater()

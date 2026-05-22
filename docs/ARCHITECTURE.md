@@ -149,7 +149,10 @@ Both UIs follow the same shape; only the toolkit differs.
 
 **UI decomposition pattern:** canvas/tab logic lives in free functions — `fn(canvas, …)` or `fn(app, parent)`. Public methods are thin delegates. This keeps every UI file small (PRD NFR-QUAL-1) and the logic unit-testable without a running window.
 
-The Qt canvas additionally uses **world-anchored overlay labels** (`world_label.py`): Qt widgets glued to 3D world coordinates, repositioned via a VTK render observer. Load-arrow code is split by responsibility across three modules: `load_arrows_geometry.py` (dataclasses, scale, vector maths), `load_arrows.py` (the `build_*` data builders), and `load_arrows_render.py` (the PyVista renderers).
+The Qt canvas additionally uses **world-anchored overlay labels** (`world_label.py`): Qt widgets glued to 3D world coordinates, repositioned via a VTK render observer, and draggable. Force-diagram value labels, load-arrow `kN/m` labels, and dimension annotations all use this mechanism. Load-arrow code is split by responsibility across three modules: `load_arrows_geometry.py` (dataclasses, scale, vector maths), `load_arrows.py` (the `build_*` data builders), and `load_arrows_render.py` (PyVista renderers for arrows/baselines; `WorldAnchoredLabel` for text labels).
+
+**Qt tab list (Frame → Gravity → Wind → Earthquake → Crane → Deflection → Combos).**
+`gravity_tab.py` — dead/live load inputs. `deflection_limits_tab.py` — SLS limit ratios (apex, drift, canopy tip); canopy tip section hidden until a canopy is enabled.
 
 ### 4.7 Entry points
 | File | Role |
@@ -317,7 +320,12 @@ The product is mid-migration from the Tkinter UI (`gui/`) to a PySide6 + PyVista
 
 **Recent structural changes in this migration phase.**
 - `load_arrows` split by responsibility into three modules — see §4.6.
-- Canvas performance: heavy/optional imports (FEM engine, spreadsheet reader) deferred off the startup path; actor removal batched so a clear no longer triggers one render per actor; diagram/load scaling does a live curve-only redraw with a debounced full redraw; load arrows merged into one VTK actor per category.
+- Canvas performance: heavy/optional imports deferred; actor removal batched; diagram/load scaling does a live curve-only redraw with debounced full redraw; load arrows merged into one VTK actor per category.
+- Canopy feature fully ported (M7): `CanopyInputs` widget, canopy geometry inputs in Frame tab, Wind-tab Canopy sub-tab wired from Frame tab, canvas tint/leader-dimensions/load-arrows/SLS-badge, persistence round-trip.
+- **Gravity tab** (`gravity_tab.py`) extracted from Frame tab for dead/live loads.
+- **Deflection Limits tab** (`deflection_limits_tab.py`) added: user-editable SLS ratios for apex deflection, eave drift, and canopy tip; canopy section conditional on canopy state.
+- Load-arrow `kN/m` labels switched from VTK `add_point_labels` to `WorldAnchoredLabel` — now draggable like force-diagram labels.
+- Frame tab and Wind tab Canopy sub-tab wrapped in `QScrollArea` for scroll on small screens.
 
 ## 14. Known Architectural Debt
 

@@ -52,7 +52,8 @@ __all__ = [
     # Data builders (defined in this module).
     "build_gravity_arrows_grouped", "build_gravity_labels",
     "build_wind_arrows_grouped", "build_wind_labels",
-    "build_canopy_wind_arrows",
+    "build_canopy_wind_arrows", "build_canopy_wind_arrows_grouped",
+    "build_canopy_wind_labels",
     "build_eq_arrows", "build_eq_labels",
     "build_crane_arrows", "build_crane_labels",
     "build_crane_transverse_arrows", "build_crane_transverse_labels",
@@ -215,6 +216,22 @@ def build_gravity_labels(
             label_x = cx + (offset_x if wall_w > 0 else -offset_x)
             labels.append(LabelSpec(
                 position=(label_x, cy, 0.0),
+                text=txt,
+                category=cat,
+            ))
+
+    # Canopy members — same roof dead/live load as rafters.
+    if roof_w != 0.0:
+        txt = f"{abs(roof_w):.2f} kN/m"
+        for mid in _canopy_member_ids(topology):
+            pts = _sample_member(topology, mid)
+            if not pts:
+                continue
+            cx, cy = pts[len(pts) // 2]
+            offset_y = vlen * 1.2
+            label_y = cy + (offset_y if roof_w > 0 else -offset_y)
+            labels.append(LabelSpec(
+                position=(cx, label_y, 0.0),
                 text=txt,
                 category=cat,
             ))
@@ -465,31 +482,76 @@ def build_wind_labels(
 
 # --- Canopy wind ---------------------------------------------------------
 
-def build_canopy_wind_arrows(
+def build_canopy_wind_labels(
     *, topology: FrameTopology, case, bay_spacing: float,
-) -> list[ArrowSpec]:
-    """Build wind load arrows for canopy members (one per CanopyWindLoad in case).
-
-    Canvas sign convention: positive pressure_kpa = load INTO surface.
-    Normalises against the FULL wind-case maximum (same denominator as
-    rafter/wall arrows) so visual scales are consistent across the whole wind case.
-    """
+) -> list[LabelSpec]:
+    """One "X.XX kN/m" label per active canopy wind load, offset outside the arrows."""
     if case is None:
         return []
     canopy_loads = getattr(case, "canopy_loads", []) or []
     if not canopy_loads:
         return []
-
-    # Normalise against the FULL wind case maximum — same denominator as
-    # rafter/wall arrows — so canopy arrow lengths are visually comparable.
     max_w = _wind_max_w(case, bay_spacing)
-    # If all main surfaces are zero, fall back to canopy-only max.
+    if max_w < 1e-9:
+        pressures = [abs(cl.pressure_kpa) * bay_spacing for cl in canopy_loads]
+        max_w = max(pressures + [1e-9])
+    vlen = _resolve_visual_length(topology)
+    _LABEL_OFFSET = 1.6
+    labels: list[LabelSpec] = []
+    for cl in canopy_loads:
+        if not topology.has_canopy(cl.side):
+            continue
+        mid = topology.canopy_member_ids[cl.side]
+        w = cl.pressure_kpa * bay_spacing
+        if abs(w) < 1e-9:
+            continue
+        m_member = topology.members[mid]
+        a_node = topology.nodes[m_member.node_start]
+        b_node = topology.nodes[m_member.node_end]
+        cx = (a_node.x + b_node.x) / 2
+        cy = (a_node.y + b_node.y) / 2
+        vec = _perpendicular_member_vector(topology, mid, w, max_w, vlen)
+        lx = cx - vec[0] * _LABEL_OFFSET
+        ly = cy - vec[1] * _LABEL_OFFSET
+        labels.append(LabelSpec(
+            position=(lx, ly, 0.0),
+            text=f"{abs(w):.2f} kN/m",
+            category="wind",
+        ))
+    return labels
+
+
+def build_canopy_wind_arrows(
+    *, topology: FrameTopology, case, bay_spacing: float,
+) -> list[ArrowSpec]:
+    """Flat arrow list for canopy wind loads. Convenience wrapper."""
+    arrows, _ = build_canopy_wind_arrows_grouped(
+        topology=topology, case=case, bay_spacing=bay_spacing)
+    return arrows
+
+
+def build_canopy_wind_arrows_grouped(
+    *, topology: FrameTopology, case, bay_spacing: float,
+) -> tuple[list[ArrowSpec], list[list[list[ArrowSpec]]]]:
+    """Build canopy wind arrows + per-member zone groups for baseline rendering.
+
+    Normalises against the FULL wind-case maximum so canopy and main-frame
+    arrow lengths are visually comparable.
+    """
+    if case is None:
+        return [], []
+    canopy_loads = getattr(case, "canopy_loads", []) or []
+    if not canopy_loads:
+        return [], []
+
+    max_w = _wind_max_w(case, bay_spacing)
     if max_w < 1e-9:
         canopy_pressures = [abs(cl.pressure_kpa) * bay_spacing for cl in canopy_loads]
         max_w = max(canopy_pressures + [1e-9])
     vlen = _resolve_visual_length(topology)
 
     arrows: list[ArrowSpec] = []
+    member_zone_groups: list[list[list[ArrowSpec]]] = []
     for cl in canopy_loads:
         if not topology.has_canopy(cl.side):
             continue
@@ -497,7 +559,6 @@ def build_canopy_wind_arrows(
         w = cl.pressure_kpa * bay_spacing
         vec = _perpendicular_member_vector(topology, mid, w, max_w, vlen)
 
-        # Start and end corner arrows at exact node positions (matches rafter pattern).
         m_member = topology.members[mid]
         a_node = topology.nodes[m_member.node_start]
         b_node = topology.nodes[m_member.node_end]
@@ -507,18 +568,20 @@ def build_canopy_wind_arrows(
         end_corner = ArrowSpec(
             position=(b_node.x, b_node.y, 0.0), vector=vec,
             category="wind", label=f"canopy_wind_{cl.side}")
+
+        grp: list[ArrowSpec] = [start_corner]
         arrows.append(start_corner)
-
         for x, y in _sample_member(topology, mid):
-            arrows.append(ArrowSpec(
-                position=(x, y, 0.0),
-                vector=vec,
-                category="wind",
-                label=f"canopy_wind_{cl.side}",
-            ))
-
+            a_spec = ArrowSpec(
+                position=(x, y, 0.0), vector=vec,
+                category="wind", label=f"canopy_wind_{cl.side}")
+            grp.append(a_spec)
+            arrows.append(a_spec)
+        grp.append(end_corner)
         arrows.append(end_corner)
-    return arrows
+        member_zone_groups.append([grp])
+
+    return arrows, member_zone_groups
 
 
 # --- Earthquake ----------------------------------------------------------

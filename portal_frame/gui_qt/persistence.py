@@ -125,7 +125,8 @@ def _canopy_from_dict(d: dict | None):
 def collect_config_qt(app) -> dict:
     """Serialise Qt GUI state to a config dict (Tk-compatible schema)."""
     ft = app.frame_tab
-    inputs = ft.get_inputs()
+    inputs = {**ft.get_inputs(),
+              **(app.gravity_tab.get_inputs() if hasattr(app, "gravity_tab") else {})}
     cfg: dict = {
         "version": 1,
         "geometry": {
@@ -162,7 +163,11 @@ def collect_config_qt(app) -> dict:
     }
     cfg["canopy_tip_ratio_wind"] = inputs.get("canopy_tip_ratio_wind", 120)
     cfg["canopy_tip_ratio_eq"] = inputs.get("canopy_tip_ratio_eq", 240)
-    # Wind/EQ/Crane tab state (populated in Task 6b).
+    # Gravity / Wind / EQ / Crane tab state.
+    if hasattr(app, "gravity_tab") and hasattr(app.gravity_tab, "get_state"):
+        cfg["gravity"] = app.gravity_tab.get_state()
+    if hasattr(app, "deflection_tab") and hasattr(app.deflection_tab, "get_state"):
+        cfg["deflection_limits"] = app.deflection_tab.get_state()
     if hasattr(app, "wind_tab") and hasattr(app.wind_tab, "get_state"):
         cfg["wind"] = app.wind_tab.get_state()
     if hasattr(app, "eq_tab") and hasattr(app.eq_tab, "get_state"):
@@ -218,17 +223,11 @@ def _apply_config_inner(app, cfg: dict) -> None:
     if cr is not None:
         ft.canopy_right.set_config(cr)
 
-    if "canopy_tip_ratio_wind" in cfg:
-        ft.canopy_tip_wind.set(str(cfg["canopy_tip_ratio_wind"]))
-    if "canopy_tip_ratio_eq" in cfg:
-        ft.canopy_tip_eq.set(str(cfg["canopy_tip_ratio_eq"]))
-
-    ld = cfg.get("loads", {})
-    ft.dead_roof.set(str(ld.get("dead_load_roof", 0.20)))
-    ft.dead_wall.set(str(ld.get("dead_load_wall", 0.10)))
-    ft.live_roof.set(str(ld.get("live_load_roof", 0.25)))
-
-    # Wind/EQ/Crane tab state (populated in Task 6b).
+    # Gravity loads live in the dedicated GravityTab (moved from frame_tab in M7).
+    if hasattr(app, "gravity_tab") and hasattr(app.gravity_tab, "set_state"):
+        app.gravity_tab.set_state(cfg.get("gravity", cfg.get("loads", {})))
+    if hasattr(app, "deflection_tab") and hasattr(app.deflection_tab, "set_state"):
+        app.deflection_tab.set_state(cfg.get("deflection_limits", {}))
     if hasattr(app, "wind_tab") and hasattr(app.wind_tab, "set_state"):
         app.wind_tab.set_state(cfg.get("wind", {}))
     if hasattr(app, "eq_tab") and hasattr(app.eq_tab, "set_state"):

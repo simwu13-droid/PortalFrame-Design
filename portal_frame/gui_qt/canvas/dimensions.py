@@ -140,11 +140,12 @@ def draw_dimensions(
                   (ax_dim, proj_dim_y, 0), vertical=True)
         _add_tick(plotter, f"canopy_proj_r_{side}",
                   (bx_dim, proj_dim_y, 0), vertical=True)
-        # Extension lines from canopy endpoints up to the dim line.
+        # Extension lines: each endpoint goes straight up to the dim line
+        # (vertical from canopy node to the horizontal projection line).
         _add_line(plotter, f"canopy_proj_ext_a_{side}",
-                  (attach_x, attach_y, 0), (ax_dim, proj_dim_y, 0))
+                  (attach_x, attach_y, 0), (attach_x, proj_dim_y, 0))
         _add_line(plotter, f"canopy_proj_ext_b_{side}",
-                  (tip_x, tip_y, 0), (bx_dim, proj_dim_y, 0))
+                  (tip_x, tip_y, 0), (tip_x, proj_dim_y, 0))
         mid_proj_x = (ax_dim + bx_dim) / 2
         labels.append(_add_label(
             parent, plotter, f"Proj: {proj_m:.2f} m",

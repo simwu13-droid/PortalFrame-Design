@@ -37,7 +37,8 @@ from portal_frame.gui_qt.canvas.load_arrows import (
     ARROW_LABEL_PREFIX,
     BASELINE_ACTOR_PREFIX,
     LabelSpec,
-    build_canopy_wind_arrows,
+    build_canopy_wind_arrows_grouped,
+    build_canopy_wind_labels,
     build_crane_arrows,
     build_crane_labels,
     build_crane_transverse_arrows,
@@ -114,7 +115,7 @@ class FrameCanvas(QWidget):
         self._uls_labels: list = []
         self._sls_labels: list = []
         self._load_arrow_names: list[str] = []
-        self._load_label_names: list[str] = []
+        self._load_labels: list = []
         self._baseline_names: list[str] = []
         self._geometry_inputs: dict = {}
         self._topology: FrameTopology | None = None
@@ -230,7 +231,8 @@ class FrameCanvas(QWidget):
         self.plotter.render()
 
     def fit_to_extents(self) -> None:
-        """Reset camera to fit current geometry."""
+        """Reset camera to front (XY) view and fit current geometry."""
+        self.plotter.view_xy()
         self.plotter.reset_camera()
         self.plotter.render()
 
@@ -256,8 +258,8 @@ class FrameCanvas(QWidget):
         self._sls_labels = []
         clear_arrows(self.plotter, self._load_arrow_names)
         self._load_arrow_names = []
-        clear_arrow_labels(self.plotter, self._load_label_names)
-        self._load_label_names = []
+        clear_arrow_labels(self._load_labels)
+        self._load_labels = []
         clear_baselines(self.plotter, self._baseline_names)
         self._baseline_names = []
         self.plotter.render()
@@ -429,8 +431,8 @@ class FrameCanvas(QWidget):
         clear_baselines(self.plotter, self._baseline_names)
         self._baseline_names = []
         if not quick:
-            clear_arrow_labels(self.plotter, self._load_label_names)
-            self._load_label_names = []
+            clear_arrow_labels(self._load_labels)
+            self._load_labels = []
         if not self.hud.load_arrows_visible:
             self.plotter.render()
             return
@@ -460,9 +462,13 @@ class FrameCanvas(QWidget):
             wc = self._wind_case_for(case)
             arrows, member_zone_groups = build_wind_arrows_grouped(topology=topo, case=wc, bay_spacing=bay)
             labels = build_wind_labels(topology=topo, case=wc, bay_spacing=bay)
-            canopy_arrows = build_canopy_wind_arrows(
+            canopy_arrows, canopy_groups = build_canopy_wind_arrows_grouped(
                 topology=topo, case=wc, bay_spacing=bay)
             arrows.extend(canopy_arrows)
+            member_zone_groups.extend(canopy_groups)
+            canopy_labels = build_canopy_wind_labels(
+                topology=topo, case=wc, bay_spacing=bay)
+            labels.extend(canopy_labels)
         elif case in ("E+", "E-"):
             sign = 1.0 if case == "E+" else -1.0
             arrows = build_eq_arrows(
@@ -500,7 +506,7 @@ class FrameCanvas(QWidget):
 
         self._load_arrow_names = render_arrows(self.plotter, arrows)
         if not quick:
-            self._load_label_names = render_arrow_labels(self.plotter, labels)
+            self._load_labels = render_arrow_labels(self.plotter, self, labels)
         self._baseline_names = render_baselines(self.plotter, member_zone_groups)
         self.plotter.render()
 

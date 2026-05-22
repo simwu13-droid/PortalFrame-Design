@@ -79,10 +79,10 @@ def test_wind_tab_canopy_provider(qtbot):
 
 
 def test_canopy_tip_ratio_fields(qtbot):
-    from portal_frame.gui_qt.tabs.frame_tab import FrameTab
-    ft = FrameTab(sections=["63020N"])
-    qtbot.addWidget(ft)
-    inputs = ft.get_inputs()
+    from portal_frame.gui_qt.tabs.deflection_limits_tab import DeflectionLimitsTab
+    dt = DeflectionLimitsTab()
+    qtbot.addWidget(dt)
+    inputs = dt.get_inputs()
     assert inputs["canopy_tip_ratio_wind"] == 120
     assert inputs["canopy_tip_ratio_eq"] == 240
 
