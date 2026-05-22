@@ -124,7 +124,6 @@ def build_gravity_arrows_grouped(
 
     # Canopy members — carry the same roof dead/live gravity load
     if roof_w != 0.0:
-        vec = _scaled_vector(roof_w, max_w, vlen)
         for mid in _canopy_member_ids(topology):
             m_member = topology.members[mid]
             a_node = topology.nodes[m_member.node_start]
@@ -471,9 +470,9 @@ def build_canopy_wind_arrows(
 ) -> list[ArrowSpec]:
     """Build wind load arrows for canopy members (one per CanopyWindLoad in case).
 
-    Canvas sign convention: positive pressure_kpa = load INTO surface
-    (tip points toward member from outside). For canopy, the perpendicular
-    vector convention from _perpendicular_member_vector applies.
+    Canvas sign convention: positive pressure_kpa = load INTO surface.
+    Normalises against the FULL wind-case maximum (same denominator as
+    rafter/wall arrows) so visual scales are consistent across the whole wind case.
     """
     if case is None:
         return []
@@ -481,9 +480,13 @@ def build_canopy_wind_arrows(
     if not canopy_loads:
         return []
 
-    # max pressure for normalisation (same as wind rafter logic)
-    pressures = [abs(cl.pressure_kpa) for cl in canopy_loads]
-    max_w = max(pressures + [1e-9]) * bay_spacing
+    # Normalise against the FULL wind case maximum — same denominator as
+    # rafter/wall arrows — so canopy arrow lengths are visually comparable.
+    max_w = _wind_max_w(case, bay_spacing)
+    # If all main surfaces are zero, fall back to canopy-only max.
+    if max_w < 1e-9:
+        canopy_pressures = [abs(cl.pressure_kpa) * bay_spacing for cl in canopy_loads]
+        max_w = max(canopy_pressures + [1e-9])
     vlen = _resolve_visual_length(topology)
 
     arrows: list[ArrowSpec] = []
@@ -493,6 +496,19 @@ def build_canopy_wind_arrows(
         mid = topology.canopy_member_ids[cl.side]
         w = cl.pressure_kpa * bay_spacing
         vec = _perpendicular_member_vector(topology, mid, w, max_w, vlen)
+
+        # Start and end corner arrows at exact node positions (matches rafter pattern).
+        m_member = topology.members[mid]
+        a_node = topology.nodes[m_member.node_start]
+        b_node = topology.nodes[m_member.node_end]
+        start_corner = ArrowSpec(
+            position=(a_node.x, a_node.y, 0.0), vector=vec,
+            category="wind", label=f"canopy_wind_{cl.side}")
+        end_corner = ArrowSpec(
+            position=(b_node.x, b_node.y, 0.0), vector=vec,
+            category="wind", label=f"canopy_wind_{cl.side}")
+        arrows.append(start_corner)
+
         for x, y in _sample_member(topology, mid):
             arrows.append(ArrowSpec(
                 position=(x, y, 0.0),
@@ -500,6 +516,8 @@ def build_canopy_wind_arrows(
                 category="wind",
                 label=f"canopy_wind_{cl.side}",
             ))
+
+        arrows.append(end_corner)
     return arrows
 
 
