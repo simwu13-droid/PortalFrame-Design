@@ -23,6 +23,18 @@ from portal_frame.models.geometry import FrameTopology
 FRAME_ACTOR_PREFIX = "member_"
 NODE_ACTOR = "frame_all_nodes"
 SUPPORT_ACTOR_PREFIX = "support_"
+CANOPY_COLOR = "#7bcfee"   # matches Tk ROLE_COLORS["canopy"]
+
+
+def _member_color(member, ax: float, bx: float, col_color: str, raf_color: str) -> str:
+    """Resolve a member's line colour from its role."""
+    if member.role == "canopy":
+        return CANOPY_COLOR
+    if member.role == "column":
+        return col_color
+    if member.role == "rafter":
+        return raf_color
+    return col_color if abs(ax - bx) < 1e-6 else raf_color
 
 
 def render_frame(
@@ -65,14 +77,7 @@ def render_frame(
         b = topology.nodes[member.node_end]
         line = pv.Line((a.x, a.y, a.z), (b.x, b.y, b.z))
 
-        if member.role == "column":
-            color = col_color
-        elif member.role == "rafter":
-            color = raf_color
-        elif abs(a.x - b.x) < 1e-6:
-            color = col_color
-        else:
-            color = raf_color
+        color = _member_color(member, a.x, b.x, col_color, raf_color)
 
         actor_name = f"{FRAME_ACTOR_PREFIX}{member.id}"
         plotter.add_mesh(
