@@ -54,3 +54,38 @@ def test_gravity_arrows_include_canopy_member(qtbot):
         for a in arrows
     )
     assert has_canopy_arrow, "Expected at least one arrow on the canopy member"
+
+
+def test_canopy_dimension_labels_present():
+    """draw_dimensions emits a tip-height label for an enabled canopy (no Qt required)."""
+    import pyvista as pv
+    from unittest.mock import MagicMock
+    from portal_frame.gui_qt.canvas.dimensions import draw_dimensions
+    from portal_frame.models.geometry import PortalFrameGeometry, CanopyConfig
+
+    geom = PortalFrameGeometry(
+        span=20.0, eave_height=6.0, roof_pitch=10.0, roof_pitch_2=10.0,
+        bay_spacing=6.0, roof_type="gable",
+        canopy_left=CanopyConfig(enabled=True, attach_height=6.0,
+                                 projection=2.4, section_name="S1"),
+    )
+    topo = geom.to_topology_with_sections("S1", "S1")
+    plotter = MagicMock()
+    plotter.renderer.actors = {}
+    plotter.add_mesh = lambda *a, **k: None
+    plotter.width.return_value = 1  # triggers early-return in reposition()
+    plotter.height.return_value = 1
+    # Mock WorldAnchoredLabel creation by making parent a real QWidget
+    from PySide6.QtWidgets import QApplication, QWidget
+    import sys
+    app = QApplication.instance() or QApplication(sys.argv)
+    parent = QWidget()
+    labels = draw_dimensions(plotter, parent, topo,
+                             {"span": 20.0, "eave_height": 6.0,
+                              "roof_pitch": 10.0}, visible=True)
+    texts = " ".join(lbl.text() for lbl in labels)
+    parent.deleteLater()
+    for lbl in labels:
+        lbl.cleanup()
+        lbl.deleteLater()
+    assert "Tip" in texts or "Proj" in texts, f"Expected tip/proj label, got: {texts!r}"

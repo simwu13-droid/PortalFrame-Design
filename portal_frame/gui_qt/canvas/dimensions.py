@@ -109,6 +109,79 @@ def draw_dimensions(
             parent, plotter, f"{pitch_deg:.1f}°", (midx, midy + 0.4, 0),
         ))
 
+    # Canopy dimensions — projection and tip-height for each enabled side.
+    for side in ("left", "right"):
+        if not topology.has_canopy(side):
+            continue
+        canopy_mid = topology.canopy_member_ids.get(side)
+        if canopy_mid is None:
+            continue
+        tip_nid = topology.canopy_tip_node_ids.get(side)
+        if tip_nid is None:
+            continue
+        cm = topology.members[canopy_mid]
+        tip_node = topology.nodes[tip_nid]
+        other_nid = cm.node_end if cm.node_start == tip_nid else cm.node_start
+        attach_node = topology.nodes[other_nid]
+        tip_x = tip_node.x
+        tip_y = tip_node.y
+        attach_x = attach_node.x
+        attach_y = attach_node.y
+        proj_m = abs(tip_x - attach_x)
+
+        # ── Projection dimension ────────────────────────────────────────────
+        # Horizontal arrow line above the canopy member, offset upward.
+        proj_dim_y = max(attach_y, tip_y) + _DIM_OFFSET
+        ax_dim = min(attach_x, tip_x)
+        bx_dim = max(attach_x, tip_x)
+        _add_line(plotter, f"canopy_proj_{side}",
+                  (ax_dim, proj_dim_y, 0), (bx_dim, proj_dim_y, 0))
+        _add_tick(plotter, f"canopy_proj_l_{side}",
+                  (ax_dim, proj_dim_y, 0), vertical=True)
+        _add_tick(plotter, f"canopy_proj_r_{side}",
+                  (bx_dim, proj_dim_y, 0), vertical=True)
+        # Extension lines from canopy endpoints up to the dim line.
+        _add_line(plotter, f"canopy_proj_ext_a_{side}",
+                  (attach_x, attach_y, 0), (ax_dim, proj_dim_y, 0))
+        _add_line(plotter, f"canopy_proj_ext_b_{side}",
+                  (tip_x, tip_y, 0), (bx_dim, proj_dim_y, 0))
+        mid_proj_x = (ax_dim + bx_dim) / 2
+        labels.append(_add_label(
+            parent, plotter, f"Proj: {proj_m:.2f} m",
+            (mid_proj_x, proj_dim_y + 0.3, 0),
+        ))
+
+        # ── Tip-height dimension ────────────────────────────────────────────
+        # Vertical line from y=0 up to the tip node, offset horizontally.
+        tip_dim_x = tip_x + (_DIM_OFFSET if side == "right" else -_DIM_OFFSET)
+        _add_line(plotter, f"canopy_tip_{side}",
+                  (tip_dim_x, 0, 0), (tip_dim_x, tip_y, 0))
+        _add_tick(plotter, f"canopy_tip_b_{side}",
+                  (tip_dim_x, 0, 0), vertical=False)
+        _add_tick(plotter, f"canopy_tip_t_{side}",
+                  (tip_dim_x, tip_y, 0), vertical=False)
+        # Extension lines from geometry points to the dim line.
+        _add_line(plotter, f"canopy_tip_ext_b_{side}",
+                  (tip_x, 0, 0), (tip_dim_x, 0, 0))
+        _add_line(plotter, f"canopy_tip_ext_t_{side}",
+                  (tip_x, tip_y, 0), (tip_dim_x, tip_y, 0))
+        tip_color = "#e06c75" if tip_y < 2.1 else _DIM_COLOR
+        tip_lbl = WorldAnchoredLabel(
+            f"Tip: {tip_y:.2f} m",
+            anchor_xyz=(tip_dim_x + (0.3 if side == "right" else -0.3),
+                        tip_y / 2, 0),
+            plotter=plotter, parent=parent, draggable=True,
+        )
+        tip_lbl.setStyleSheet(
+            f"QLabel {{ background: rgba(40,40,48,220); "
+            f"color: {tip_color}; padding: 3px 6px; "
+            f"border: 1px solid {tip_color}; }}"
+        )
+        tip_lbl.adjustSize()
+        tip_lbl.show()
+        tip_lbl.raise_()
+        labels.append(tip_lbl)
+
     return labels
 
 
