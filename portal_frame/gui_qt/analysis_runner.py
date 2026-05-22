@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from portal_frame.analysis.results import AnalysisOutput
 from portal_frame.models.crane import CraneInputs
-from portal_frame.models.geometry import PortalFrameGeometry
+from portal_frame.models.geometry import CanopyConfig, PortalFrameGeometry
 from portal_frame.models.loads import EarthquakeInputs, LoadInput
 from portal_frame.models.sections import CFS_Section
 from portal_frame.models.stiffeners import StiffenerLayout
@@ -43,6 +43,8 @@ def build_request(
     crane: CraneInputs | None = None,
     column_layout: StiffenerLayout | None = None,
     rafter_layout: StiffenerLayout | None = None,
+    canopy_left: CanopyConfig | None = None,
+    canopy_right: CanopyConfig | None = None,
 ) -> AnalysisRequest:
     """Compose an AnalysisRequest from explicit primitive inputs.
 
@@ -62,6 +64,10 @@ def build_request(
     )
     geometry.column_stiffeners = column_layout
     geometry.rafter_stiffeners = rafter_layout
+    if canopy_left is not None:
+        geometry.canopy_left = canopy_left
+    if canopy_right is not None:
+        geometry.canopy_right = canopy_right
     topology = geometry.to_topology_with_sections(
         column_section_name, rafter_section_name
     )
