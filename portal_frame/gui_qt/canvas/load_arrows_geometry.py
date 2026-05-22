@@ -76,6 +76,13 @@ def _column_member_ids(topology: FrameTopology) -> list[int]:
     ]
 
 
+def _canopy_member_ids(topology: FrameTopology) -> list[int]:
+    return [
+        mid for mid, m in topology.members.items()
+        if getattr(m, "role", "") == "canopy"
+    ]
+
+
 def _sample_member(topology: FrameTopology, mid: int) -> list[tuple[float, float]]:
     m = topology.members[mid]
     a = topology.nodes[m.node_start]

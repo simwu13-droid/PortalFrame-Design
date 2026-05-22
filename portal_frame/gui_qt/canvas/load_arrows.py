@@ -22,6 +22,7 @@ from portal_frame.gui_qt.canvas.load_arrows_geometry import (
     ArrowSpec,
     LabelSpec,
     set_load_scale,
+    _canopy_member_ids,
     _column_member_ids,
     _column_split_by_side,
     _find_transverse_combo,
@@ -51,6 +52,7 @@ __all__ = [
     # Data builders (defined in this module).
     "build_gravity_arrows_grouped", "build_gravity_labels",
     "build_wind_arrows_grouped", "build_wind_labels",
+    "build_canopy_wind_arrows",
     "build_eq_arrows", "build_eq_labels",
     "build_crane_arrows", "build_crane_labels",
     "build_crane_transverse_arrows", "build_crane_transverse_labels",
@@ -116,6 +118,28 @@ def build_gravity_arrows_grouped(
                 a = ArrowSpec(position=(x, y, 0.0), vector=vec, category=cat)
                 grp.append(a)
                 arrows.append(a)
+            grp.append(end_corner)
+            arrows.append(end_corner)
+            member_zone_groups.append([grp])
+
+    # Canopy members — carry the same roof dead/live gravity load
+    if roof_w != 0.0:
+        vec = _scaled_vector(roof_w, max_w, vlen)
+        for mid in _canopy_member_ids(topology):
+            m_member = topology.members[mid]
+            a_node = topology.nodes[m_member.node_start]
+            b_node = topology.nodes[m_member.node_end]
+            start_corner = ArrowSpec(position=(a_node.x, a_node.y, 0.0),
+                                     vector=vec, category=cat)
+            end_corner = ArrowSpec(position=(b_node.x, b_node.y, 0.0),
+                                   vector=vec, category=cat)
+            grp: list[ArrowSpec] = [start_corner]
+            arrows.append(start_corner)
+            for x, y in _sample_member(topology, mid):
+                a_spec = ArrowSpec(position=(x, y, 0.0), vector=vec,
+                                   category=cat)
+                grp.append(a_spec)
+                arrows.append(a_spec)
             grp.append(end_corner)
             arrows.append(end_corner)
             member_zone_groups.append([grp])
@@ -438,6 +462,45 @@ def build_wind_labels(
             ))
 
     return labels
+
+
+# --- Canopy wind ---------------------------------------------------------
+
+def build_canopy_wind_arrows(
+    *, topology: FrameTopology, case, bay_spacing: float,
+) -> list[ArrowSpec]:
+    """Build wind load arrows for canopy members (one per CanopyWindLoad in case).
+
+    Canvas sign convention: positive pressure_kpa = load INTO surface
+    (tip points toward member from outside). For canopy, the perpendicular
+    vector convention from _perpendicular_member_vector applies.
+    """
+    if case is None:
+        return []
+    canopy_loads = getattr(case, "canopy_loads", []) or []
+    if not canopy_loads:
+        return []
+
+    # max pressure for normalisation (same as wind rafter logic)
+    pressures = [abs(cl.pressure_kpa) for cl in canopy_loads]
+    max_w = max(pressures + [1e-9]) * bay_spacing
+    vlen = _resolve_visual_length(topology)
+
+    arrows: list[ArrowSpec] = []
+    for cl in canopy_loads:
+        if not topology.has_canopy(cl.side):
+            continue
+        mid = topology.canopy_member_ids[cl.side]
+        w = cl.pressure_kpa * bay_spacing
+        vec = _perpendicular_member_vector(topology, mid, w, max_w, vlen)
+        for x, y in _sample_member(topology, mid):
+            arrows.append(ArrowSpec(
+                position=(x, y, 0.0),
+                vector=vec,
+                category="wind",
+                label=f"canopy_wind_{cl.side}",
+            ))
+    return arrows
 
 
 # --- Earthquake ----------------------------------------------------------
