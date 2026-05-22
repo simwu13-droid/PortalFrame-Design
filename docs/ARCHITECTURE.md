@@ -308,6 +308,7 @@ The product is mid-migration from the Tkinter UI (`gui/`) to a PySide6 + PyVista
 **Status (2026-05-22).**
 - Milestones **M0–M5 are tagged complete** (`qt-m0-complete` … `qt-m5-complete`): application skeleton, world-anchored-label spike, the Frame / Wind / Earthquake / Crane input tabs, and the canvas with force and deflection diagrams.
 - **M6 — the feature-parity block** (base supports, load arrows, save/load, SpaceGass export, Combos tab, reactions CSV, stiffener segments) — is implemented and committed on `feature/qt-ui-foundation` (not yet tagged), followed by ongoing UI-polish, performance, and refactor work.
+- **M7 — Canopy port** — implemented and committed on `feature/qt-ui-foundation` (`qt-m7-complete`).
 - The Qt UI is approaching parity with the Tk reference; remaining gaps (e.g. the per-member detail pop-out, PRD FR-VIZ-8) are tracked against [PRD.md](PRD.md).
 
 **Invariants held during the migration.**

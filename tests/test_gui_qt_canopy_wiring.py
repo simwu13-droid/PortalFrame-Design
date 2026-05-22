@@ -85,3 +85,22 @@ def test_canopy_tip_ratio_fields(qtbot):
     inputs = ft.get_inputs()
     assert inputs["canopy_tip_ratio_wind"] == 120
     assert inputs["canopy_tip_ratio_eq"] == 240
+
+
+def test_mono_roof_canopy_builds_and_solves():
+    """Spec D4 — canopy on a monopitch frame produces a valid, solvable model."""
+    from portal_frame.gui_qt.analysis_runner import build_request, run_pynite_analysis
+    from portal_frame.models.geometry import CanopyConfig
+
+    secs = _sections()
+    first = sorted(secs)[0]
+    req = build_request(
+        span=12.0, eave_height=5.0, roof_pitch=8.0, bay_spacing=6.0,
+        roof_type="mono", column_section_name=first,
+        rafter_section_name=first, sections=secs,
+        canopy_left=CanopyConfig(enabled=True, attach_height=4.0,
+                                 projection=2.0, section_name=first),
+    )
+    assert req.topology.has_canopy("left"), "Mono topology must have left canopy"
+    out = run_pynite_analysis(req)
+    assert out is not None and out.case_results, "Mono+canopy analysis must produce results"
