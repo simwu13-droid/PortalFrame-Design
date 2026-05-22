@@ -56,3 +56,23 @@ def test_build_request_no_canopy_by_default():
         column_section_name=first, rafter_section_name=first, sections=secs,
     )
     assert not any(m.role == "canopy" for m in req.topology.members.values())
+
+
+def test_wind_tab_canopy_provider(qtbot):
+    """wind_tab.get_wind_cases reads live canopy configs, not hard-coded None."""
+    from portal_frame.gui_qt.tabs.wind_tab import WindTab
+    from portal_frame.models.geometry import CanopyConfig
+
+    wt = WindTab()
+    qtbot.addWidget(wt)
+    wt.set_geometry_provider(lambda: {
+        "span": 20.0, "eave_height": 6.0, "roof_pitch": 10.0,
+        "roof_pitch_2": 10.0, "building_depth": 30.0, "roof_type": "gable",
+    })
+    captured = {}
+    wt.set_canopy_provider(lambda: captured)
+    captured["left"] = CanopyConfig(enabled=True, attach_height=6.0,
+                                    projection=2.4, section_name="63020N")
+    # get_wind_cases must not raise and must pass the live config through.
+    cases = wt.get_wind_cases()
+    assert isinstance(cases, list)

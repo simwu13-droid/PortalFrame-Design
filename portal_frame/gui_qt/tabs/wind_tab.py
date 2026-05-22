@@ -30,6 +30,7 @@ class WindTab(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._geom_provider: Callable[[], dict] | None = None
+        self._canopy_provider: Callable[[], dict] | None = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
@@ -102,6 +103,10 @@ class WindTab(QWidget):
     def set_geometry_provider(self, fn: Callable[[], dict]) -> None:
         self._geom_provider = fn
 
+    def set_canopy_provider(self, fn: Callable[[], dict]) -> None:
+        """fn returns {"left": CanopyConfig|None, "right": CanopyConfig|None}."""
+        self._canopy_provider = fn
+
     def get_params(self) -> dict:
         return {
             "qu": self.qu.get(),
@@ -131,6 +136,22 @@ class WindTab(QWidget):
             return
         self.panel.populate(sd_raw)
         self.cases_changed.emit()
+
+    def _live_canopy(self, side: str):
+        if self._canopy_provider is None:
+            return None
+        cfg = self._canopy_provider().get(side)
+        return cfg if cfg is not None and getattr(cfg, "enabled", False) else None
+
+    def _collect_canopy_cpn_table(self) -> dict:
+        """Flatten the per-side Cp,n vars into the table synthesise expects."""
+        table: dict = {}
+        for side, side_vars in self._canopy_cpn_vars.items():
+            table[side] = {
+                k: v.get() for k, v in side_vars.items()
+                if k.endswith("_cpn") or k.endswith("_ka")
+            }
+        return table
 
     def get_wind_cases(self) -> list:
         if self._geom_provider is None:
@@ -173,9 +194,9 @@ class WindTab(QWidget):
             active_case=self.panel._active_case,
             building_length=g.get("building_depth", g["span"]),
             roof_type=g.get("roof_type", "gable"),
-            canopy_left=None,
-            canopy_right=None,
-            canopy_cpn_table={},
+            canopy_left=self._live_canopy("left"),
+            canopy_right=self._live_canopy("right"),
+            canopy_cpn_table=self._collect_canopy_cpn_table(),
         )
 
     # ---- Internal ----------------------------------------------------------

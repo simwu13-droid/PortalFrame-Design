@@ -91,6 +91,7 @@ class PortalFrameQtApp(QMainWindow):
         self.frame_tab = FrameTab(sections=sorted(self._sections.keys()))
         self.wind_tab = WindTab()
         self.wind_tab.set_geometry_provider(self._geometry_for_wind)
+        self.wind_tab.set_canopy_provider(self._canopy_configs)
 
         self.eq_tab = EarthquakeTab()
         self.crane_tab = CraneTab()
@@ -153,6 +154,7 @@ class PortalFrameQtApp(QMainWindow):
 
     def _wire_signals(self) -> None:
         self.frame_tab.render_requested.connect(self._on_render)
+        self.frame_tab.canopy_toggled.connect(self._on_canopy_toggled)
         self.analyse_button.clicked.connect(self._on_analyse)
         self.case_selector.currentIndexChanged.connect(self._on_case_index_changed)
         self.eq_tab.set_geometry_provider(self._eq_geometry)
@@ -205,6 +207,24 @@ class PortalFrameQtApp(QMainWindow):
             "building_depth": i.get("building_depth", i["span"]),
             "roof_type": i.get("roof_type", "gable"),
         }
+
+    def _canopy_configs(self) -> dict:
+        inputs = self.frame_tab.get_inputs()
+        return {
+            "left": inputs.get("canopy_left"),
+            "right": inputs.get("canopy_right"),
+        }
+
+    def _on_canopy_toggled(self, side: str, enabled: bool) -> None:
+        """Show/hide the Wind-tab Canopy sub-tab and refresh the model."""
+        inputs = self.frame_tab.get_inputs()
+        cfg = inputs.get(f"canopy_{side}")
+        if enabled and cfg is not None:
+            self.wind_tab.enable_canopy(side, cfg)
+        else:
+            self.wind_tab.disable_canopy(side)
+        self._clear_stale_results()
+        self._on_render()
 
     # --- Signal handlers ------------------------------------------------
 
@@ -354,6 +374,8 @@ class PortalFrameQtApp(QMainWindow):
                 wind_cases=self.wind_tab.get_wind_cases(),
                 earthquake=self.eq_tab.get_inputs(),
                 crane=self.crane_tab.get_inputs(),
+                canopy_left=inputs.get("canopy_left"),
+                canopy_right=inputs.get("canopy_right"),
                 supports=supports,
             )
             if "column_layout" in inputs:
@@ -403,6 +425,8 @@ class PortalFrameQtApp(QMainWindow):
                 wind_cases=self.wind_tab.get_wind_cases(),
                 earthquake=self.eq_tab.get_inputs(),
                 crane=self.crane_tab.get_inputs(),
+                canopy_left=inputs.get("canopy_left"),
+                canopy_right=inputs.get("canopy_right"),
                 supports=supports,
             )
             if "column_layout" in inputs:
