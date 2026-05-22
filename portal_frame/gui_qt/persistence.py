@@ -218,6 +218,11 @@ def _apply_config_inner(app, cfg: dict) -> None:
     if cr is not None:
         ft.canopy_right.set_config(cr)
 
+    if "canopy_tip_ratio_wind" in cfg:
+        app._canopy_tip_ratio_wind = int(cfg["canopy_tip_ratio_wind"])
+    if "canopy_tip_ratio_eq" in cfg:
+        app._canopy_tip_ratio_eq = int(cfg["canopy_tip_ratio_eq"])
+
     ld = cfg.get("loads", {})
     ft.dead_roof.set(str(ld.get("dead_load_roof", 0.20)))
     ft.dead_wall.set(str(ld.get("dead_load_wall", 0.10)))
