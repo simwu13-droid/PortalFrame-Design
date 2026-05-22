@@ -43,3 +43,18 @@ def test_canopy_inputs_tip_height_label(qtbot):
     w.pitch.set("0.0")            # flat → tip_height == attach_height
     w.refresh_tip_label()
     assert "6.00" in w.tip_label.text()
+
+
+def test_frame_tab_get_inputs_includes_canopy(qtbot):
+    from portal_frame.gui_qt.tabs.frame_tab import FrameTab
+    ft = FrameTab(sections=["63020N", "50020"])
+    qtbot.addWidget(ft)
+    ft.canopy_left.enable_check.setChecked(True)
+    ft.canopy_left.attach_height.set("5.0")
+    ft.canopy_left.projection.set("2.4")
+    ft.canopy_left.section.set("50020")
+    inputs = ft.get_inputs()
+    cfg = inputs["canopy_left"]
+    assert cfg is not None and cfg.enabled is True
+    assert cfg.attach_height == 5.0
+    assert inputs["canopy_right"] is None or inputs["canopy_right"].enabled is False

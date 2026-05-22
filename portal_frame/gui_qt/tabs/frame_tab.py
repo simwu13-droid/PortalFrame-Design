@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 
 from portal_frame.gui_qt.theme import FONT_HEADER
 from portal_frame.gui_qt.widgets import LabeledCombo, LabeledLineEdit
+from portal_frame.gui_qt.widgets.canopy_inputs import CanopyInputs
 from portal_frame.gui_qt.widgets.stiffener_editor import StiffenerEditor
 
 
@@ -30,6 +31,7 @@ class FrameTab(QWidget):
     """Frame tab — geometry + sections."""
 
     render_requested = Signal()
+    canopy_toggled = Signal(str, bool)   # (side, enabled)
 
     def __init__(
         self,
@@ -69,6 +71,16 @@ class FrameTab(QWidget):
         layout.addLayout(geom_grid)
 
         self.roof_type.value_changed.connect(self._on_roof_type_changed)
+
+        # --- Canopy inputs (inside GEOMETRY) --------------------------------
+        self.canopy_left = CanopyInputs("left", section_list)
+        self.canopy_right = CanopyInputs("right", section_list)
+        layout.addWidget(self.canopy_left)
+        layout.addWidget(self.canopy_right)
+        for cw in (self.canopy_left, self.canopy_right):
+            cw.toggled.connect(
+                lambda on, s=cw.side: self.canopy_toggled.emit(s, on))
+            cw.changed.connect(self._schedule_render)
 
         # Auto-render on any input change (debounced so mid-typing doesn't thrash).
         self._render_timer = QTimer(self)
@@ -339,4 +351,6 @@ class FrameTab(QWidget):
         if self.stiffeners_enabled.isChecked():
             base["column_layout"] = self.column_editor.get_layout()
             base["rafter_layout"] = self.rafter_editor.get_layout()
+        base["canopy_left"] = self.canopy_left.get_config()
+        base["canopy_right"] = self.canopy_right.get_config()
         return base
