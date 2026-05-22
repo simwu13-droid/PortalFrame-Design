@@ -160,8 +160,8 @@ def collect_config_qt(app) -> dict:
             "live_load_roof": inputs["live_load_roof"],
         },
     }
-    cfg["canopy_tip_ratio_wind"] = getattr(app, "_canopy_tip_ratio_wind", 120)
-    cfg["canopy_tip_ratio_eq"] = getattr(app, "_canopy_tip_ratio_eq", 240)
+    cfg["canopy_tip_ratio_wind"] = inputs.get("canopy_tip_ratio_wind", 120)
+    cfg["canopy_tip_ratio_eq"] = inputs.get("canopy_tip_ratio_eq", 240)
     # Wind/EQ/Crane tab state (populated in Task 6b).
     if hasattr(app, "wind_tab") and hasattr(app.wind_tab, "get_state"):
         cfg["wind"] = app.wind_tab.get_state()
@@ -219,9 +219,9 @@ def _apply_config_inner(app, cfg: dict) -> None:
         ft.canopy_right.set_config(cr)
 
     if "canopy_tip_ratio_wind" in cfg:
-        app._canopy_tip_ratio_wind = int(cfg["canopy_tip_ratio_wind"])
+        ft.canopy_tip_wind.set(str(cfg["canopy_tip_ratio_wind"]))
     if "canopy_tip_ratio_eq" in cfg:
-        app._canopy_tip_ratio_eq = int(cfg["canopy_tip_ratio_eq"])
+        ft.canopy_tip_eq.set(str(cfg["canopy_tip_ratio_eq"]))
 
     ld = cfg.get("loads", {})
     ft.dead_roof.set(str(ld.get("dead_load_roof", 0.20)))

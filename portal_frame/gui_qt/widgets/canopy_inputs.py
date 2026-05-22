@@ -68,12 +68,19 @@ class CanopyInputs(QWidget):
         layout.addWidget(self._fields)
         self._fields.setVisible(False)
 
+        self._eave_height: float = float("inf")
+
         self.enable_check.toggled.connect(self._on_toggle)
         for w in (self.attach_height, self.projection, self.pitch, self.le_factor):
             w.value_changed.connect(self._on_field_changed)
         self.section.value_changed.connect(lambda *_: self.changed.emit())
 
     # --- public API ------------------------------------------------------
+
+    def set_eave_height(self, h: float) -> None:
+        """Update the eave height used for attach-height validation."""
+        self._eave_height = h
+        self.refresh_tip_label()
 
     def get_config(self) -> CanopyConfig:
         """Return the current CanopyConfig for this side."""
@@ -100,7 +107,15 @@ class CanopyInputs(QWidget):
         """Recompute and display the derived tip height."""
         if not self.enable_check.isChecked():
             self.tip_label.setText("Tip height: —")
+            self.attach_height.edit.setStyleSheet("")
             return
+        if self.attach_height.get() > self._eave_height + 1e-6:
+            self.tip_label.setText("ERROR: attach height > eave height")
+            self.tip_label.setStyleSheet(f"color: {COLORS['dc_fail']};")
+            self.attach_height.edit.setStyleSheet(
+                "QLineEdit { color: #f44747; border: 1px solid #f44747; }")
+            return
+        self.attach_height.edit.setStyleSheet("")
         tip = self.attach_height.get() - self.projection.get() * math.tan(
             math.radians(self.pitch.get())
         )

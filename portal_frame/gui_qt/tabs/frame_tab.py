@@ -81,6 +81,7 @@ class FrameTab(QWidget):
             cw.toggled.connect(
                 lambda on, s=cw.side: self.canopy_toggled.emit(s, on))
             cw.changed.connect(self._schedule_render)
+            cw.toggled.connect(lambda *_: self._update_canopy_tip_visibility())
 
         self.canopy_tip_wind = LabeledLineEdit(
             "Canopy tip — wind", default="120", unit="P/")
@@ -88,6 +89,8 @@ class FrameTab(QWidget):
             "Canopy tip — EQ", default="240", unit="P/")
         layout.addWidget(self.canopy_tip_wind)
         layout.addWidget(self.canopy_tip_eq)
+        self.canopy_tip_wind.setVisible(False)
+        self.canopy_tip_eq.setVisible(False)
         self.canopy_tip_wind.value_changed.connect(self._schedule_render)
         self.canopy_tip_eq.value_changed.connect(self._schedule_render)
 
@@ -100,6 +103,7 @@ class FrameTab(QWidget):
         for w in (self.span, self.eave, self.pitch_l, self.pitch_r,
                   self.bay_spacing, self.building_depth):
             w.value_changed.connect(self._schedule_render)
+        self.eave.value_changed.connect(self._update_canopy_eave_height)
 
         sec_header = QLabel("MEMBER SECTIONS")
         sec_header.setFont(FONT_HEADER)
@@ -272,6 +276,19 @@ class FrameTab(QWidget):
         self.sls_partial_only.toggled.connect(lambda _: self._schedule_render())
 
         layout.addStretch(1)
+
+    def _update_canopy_eave_height(self, *_) -> None:
+        h = self.eave.get()
+        self.canopy_left.set_eave_height(h)
+        self.canopy_right.set_eave_height(h)
+
+    def _update_canopy_tip_visibility(self) -> None:
+        any_enabled = (
+            self.canopy_left.enable_check.isChecked()
+            or self.canopy_right.enable_check.isChecked()
+        )
+        self.canopy_tip_wind.setVisible(any_enabled)
+        self.canopy_tip_eq.setVisible(any_enabled)
 
     def _on_stiffeners_toggle(self, on: bool) -> None:
         self.column_section.setVisible(not on)
