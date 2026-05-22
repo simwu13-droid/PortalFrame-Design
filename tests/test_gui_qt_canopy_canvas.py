@@ -88,4 +88,43 @@ def test_canopy_dimension_labels_present():
     for lbl in labels:
         lbl.cleanup()
         lbl.deleteLater()
-    assert "Tip" in texts or "Proj" in texts, f"Expected tip/proj label, got: {texts!r}"
+    assert "Tip" in texts, f"Expected tip label, got: {texts!r}"
+    assert "Proj" in texts, f"Expected proj label, got: {texts!r}"
+
+
+def test_canopy_tip_label_red_when_low_clearance():
+    """Tip height < 2.1 m → red label styling (#e06c75)."""
+    import sys
+    from unittest.mock import MagicMock
+    from portal_frame.gui_qt.canvas.dimensions import draw_dimensions
+    from portal_frame.models.geometry import PortalFrameGeometry, CanopyConfig
+    from PySide6.QtWidgets import QApplication, QWidget
+
+    # pitch_deg = 20 and attach_height = 2.0 gives tip_y ≈ 1.13 m (< 2.1)
+    geom = PortalFrameGeometry(
+        span=20.0, eave_height=6.0, roof_pitch=10.0, roof_pitch_2=10.0,
+        bay_spacing=6.0, roof_type="gable",
+        canopy_left=CanopyConfig(enabled=True, attach_height=2.0,
+                                 projection=2.4, pitch_deg=20.0,
+                                 section_name="S1"),
+    )
+    topo = geom.to_topology_with_sections("S1", "S1")
+    plotter = MagicMock()
+    plotter.renderer.actors = {}
+    plotter.add_mesh = lambda *a, **k: None
+    plotter.width.return_value = 1  # triggers early-return in reposition()
+    plotter.height.return_value = 1
+    _app = QApplication.instance() or QApplication(sys.argv)
+    parent = QWidget()
+    labels = draw_dimensions(plotter, parent, topo,
+                             {"span": 20.0, "eave_height": 6.0,
+                              "roof_pitch": 10.0}, visible=True)
+    # Find the tip label and check it has the red warning colour
+    tip_labels = [lbl for lbl in labels if "Tip" in lbl.text()]
+    parent.deleteLater()
+    for lbl in labels:
+        lbl.cleanup()
+        lbl.deleteLater()
+    assert tip_labels, "Expected at least one tip label"
+    assert any("#e06c75" in lbl.styleSheet() for lbl in tip_labels), \
+        "Expected red warning colour for low-clearance tip height"

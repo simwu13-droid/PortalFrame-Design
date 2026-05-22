@@ -166,6 +166,8 @@ def draw_dimensions(
         _add_line(plotter, f"canopy_tip_ext_t_{side}",
                   (tip_x, tip_y, 0), (tip_dim_x, tip_y, 0))
         tip_color = "#e06c75" if tip_y < 2.1 else _DIM_COLOR
+        # Tip label uses inline construction (not _add_label) to support
+        # custom colour styling for the low-clearance warning.
         tip_lbl = WorldAnchoredLabel(
             f"Tip: {tip_y:.2f} m",
             anchor_xyz=(tip_dim_x + (0.3 if side == "right" else -0.3),
