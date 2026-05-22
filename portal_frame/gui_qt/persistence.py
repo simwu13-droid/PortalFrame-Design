@@ -92,6 +92,34 @@ def _layout_from_dict(d: dict | None) -> StiffenerLayout | None:
     )
 
 
+def _canopy_to_dict(cfg) -> dict | None:
+    """Serialise a CanopyConfig. Keys match the Tk schema (gui/persistence.py)."""
+    if cfg is None:
+        return None
+    return {
+        "enabled": bool(cfg.enabled),
+        "attach_height": float(cfg.attach_height),
+        "projection": float(cfg.projection),
+        "pitch_deg": float(cfg.pitch_deg),
+        "section_name": cfg.section_name,
+        "le_factor": float(cfg.le_factor),
+    }
+
+
+def _canopy_from_dict(d: dict | None):
+    if d is None:
+        return None
+    from portal_frame.models.geometry import CanopyConfig
+    return CanopyConfig(
+        enabled=bool(d.get("enabled", False)),
+        attach_height=float(d.get("attach_height", 0.0)),
+        projection=float(d.get("projection", 2.4)),
+        pitch_deg=float(d.get("pitch_deg", 5.0)),
+        section_name=d.get("section_name", ""),
+        le_factor=float(d.get("le_factor", 1.0)),
+    )
+
+
 # ── Config collect / apply ───────────────────────────────────────────
 
 def collect_config_qt(app) -> dict:
@@ -113,6 +141,8 @@ def collect_config_qt(app) -> dict:
             "rafter_stiffeners": _layout_to_dict(
                 getattr(app, "_rafter_stiffener_layout", None)),
             "stiffeners_enabled": getattr(app, "_stiffeners_enabled", False),
+            "canopy_left": _canopy_to_dict(inputs.get("canopy_left")),
+            "canopy_right": _canopy_to_dict(inputs.get("canopy_right")),
         },
         "sections": {
             "column": inputs["column_section"],
@@ -130,6 +160,8 @@ def collect_config_qt(app) -> dict:
             "live_load_roof": inputs["live_load_roof"],
         },
     }
+    cfg["canopy_tip_ratio_wind"] = getattr(app, "_canopy_tip_ratio_wind", 120)
+    cfg["canopy_tip_ratio_eq"] = getattr(app, "_canopy_tip_ratio_eq", 240)
     # Wind/EQ/Crane tab state (populated in Task 6b).
     if hasattr(app, "wind_tab") and hasattr(app.wind_tab, "get_state"):
         cfg["wind"] = app.wind_tab.get_state()
@@ -178,6 +210,13 @@ def _apply_config_inner(app, cfg: dict) -> None:
     _apply_radio(ft, sup.get("right_base", "pinned"), "right")
     ft.fixity_pct.set(f"{float(sup.get('fixity_percent', 0.0)):g}")
     ft.sls_partial_only.setChecked(bool(sup.get("sls_partial_only", True)))
+
+    cl = _canopy_from_dict(geom.get("canopy_left"))
+    cr = _canopy_from_dict(geom.get("canopy_right"))
+    if cl is not None:
+        ft.canopy_left.set_config(cl)
+    if cr is not None:
+        ft.canopy_right.set_config(cr)
 
     ld = cfg.get("loads", {})
     ft.dead_roof.set(str(ld.get("dead_load_roof", 0.20)))
