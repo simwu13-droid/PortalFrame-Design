@@ -76,3 +76,12 @@ def test_wind_tab_canopy_provider(qtbot):
     # get_wind_cases must not raise and must pass the live config through.
     cases = wt.get_wind_cases()
     assert isinstance(cases, list)
+
+
+def test_canopy_tip_ratio_fields(qtbot):
+    from portal_frame.gui_qt.tabs.frame_tab import FrameTab
+    ft = FrameTab(sections=["63020N"])
+    qtbot.addWidget(ft)
+    inputs = ft.get_inputs()
+    assert inputs["canopy_tip_ratio_wind"] == 120
+    assert inputs["canopy_tip_ratio_eq"] == 240

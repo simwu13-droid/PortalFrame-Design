@@ -82,6 +82,15 @@ class FrameTab(QWidget):
                 lambda on, s=cw.side: self.canopy_toggled.emit(s, on))
             cw.changed.connect(self._schedule_render)
 
+        self.canopy_tip_wind = LabeledLineEdit(
+            "Canopy tip — wind", default="120", unit="P/")
+        self.canopy_tip_eq = LabeledLineEdit(
+            "Canopy tip — EQ", default="240", unit="P/")
+        layout.addWidget(self.canopy_tip_wind)
+        layout.addWidget(self.canopy_tip_eq)
+        self.canopy_tip_wind.value_changed.connect(self._schedule_render)
+        self.canopy_tip_eq.value_changed.connect(self._schedule_render)
+
         # Auto-render on any input change (debounced so mid-typing doesn't thrash).
         self._render_timer = QTimer(self)
         self._render_timer.setSingleShot(True)
@@ -353,4 +362,6 @@ class FrameTab(QWidget):
             base["rafter_layout"] = self.rafter_editor.get_layout()
         base["canopy_left"] = self.canopy_left.get_config()
         base["canopy_right"] = self.canopy_right.get_config()
+        base["canopy_tip_ratio_wind"] = int(self.canopy_tip_wind.get() or 120)
+        base["canopy_tip_ratio_eq"] = int(self.canopy_tip_eq.get() or 240)
         return base

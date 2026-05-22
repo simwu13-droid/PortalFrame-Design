@@ -444,6 +444,7 @@ class PortalFrameQtApp(QMainWindow):
             from portal_frame.standards.serviceability import (
                 check_apex_deflection,
                 check_eave_drift,
+                check_canopy_tip_deflection,
             )
 
             # Compute ULS design checks per member
@@ -483,6 +484,23 @@ class PortalFrameQtApp(QMainWindow):
                         limit_ratio_eq=300,
                     )
                 )
+                # Canopy tip deflection for each enabled canopy side.
+                for side in ("left", "right"):
+                    if req.topology.has_canopy(side):
+                        for is_eq in (False, True):
+                            ratio = (inputs["canopy_tip_ratio_eq"] if is_eq
+                                     else inputs["canopy_tip_ratio_wind"])
+                            try:
+                                sls_checks.append(check_canopy_tip_deflection(
+                                    output.combo_results,
+                                    output.combo_descriptions,
+                                    req.topology,
+                                    side=side,
+                                    ratio=ratio,
+                                    is_eq=is_eq,
+                                ))
+                            except Exception:
+                                pass
                 output.sls_checks = sls_checks
             except Exception:
                 output.sls_checks = []
