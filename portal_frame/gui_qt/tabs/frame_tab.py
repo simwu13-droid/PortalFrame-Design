@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 from typing import Iterable
 
-from PySide6.QtCore import QTimer, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -52,6 +52,10 @@ class FrameTab(QWidget):
         _scroll = QScrollArea()
         _scroll.setWidgetResizable(True)
         _scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        # Always reserve space for the vertical scrollbar — otherwise it
+        # appears/disappears as the stiffener table grows or shrinks, which
+        # triggers a horizontal reflow and visibly jumps the buttons below.
+        _scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         _inner = QWidget()
         outer.addWidget(_scroll)
         _scroll.setWidget(_inner)

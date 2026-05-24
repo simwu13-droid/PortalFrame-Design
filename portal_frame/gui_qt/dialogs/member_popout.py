@@ -266,6 +266,10 @@ class MemberPopout(QDialog):
         ax.set_xlim(0, L)
         ax.set_xlabel(f"Position (m)   — L = {L:.2f} m", color=_FG)
         ax.set_ylabel(f"{dtype} ({unit})", color=_FG)
+        # Match the Tk popout / engineering convention: positive moment plots
+        # downward (on the tension side of the member). Apply to all four
+        # diagram types so the popout is internally consistent.
+        ax.invert_yaxis()
 
         self._fig.tight_layout()
         self._chart.draw_idle()
