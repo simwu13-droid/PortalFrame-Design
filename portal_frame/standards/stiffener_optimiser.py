@@ -62,7 +62,9 @@ def score_layout(
     geom = copy.deepcopy(inputs.geometry)
     geom.column_stiffeners = column_layout
     geom.rafter_stiffeners = rafter_layout
-    geom.mirror_columns = True
+    # Mono-pitch: left/right columns have different heights so the left-column
+    # layout must NOT be mirrored to the taller right column.
+    geom.mirror_columns = (geom.roof_type != "mono")
     geom.mirror_rafters = True
 
     col_sec = inputs.section_library.get(inputs.column_section_name)
@@ -222,7 +224,7 @@ def _predict_mass(
     geom = copy.copy(inputs.geometry)
     geom.column_stiffeners = column_layout
     geom.rafter_stiffeners = rafter_layout
-    geom.mirror_columns = True
+    geom.mirror_columns = (geom.roof_type != "mono")
     geom.mirror_rafters = True
     try:
         topo = geom.to_topology_with_sections(
