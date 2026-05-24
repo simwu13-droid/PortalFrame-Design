@@ -135,6 +135,7 @@ class SLSCheck:
     reference_length_m: float = 0.0   # span (apex) or eave_height (drift)
     reference_symbol: str = "L"       # "L" for span, "h" for column height
     side: str | None = None           # "left" | "right" for canopy_tip_dy; None for apex/drift
+    node_id: int = 0                  # topology node id the badge should anchor to (0 = legacy/auto)
 
 
 @dataclass

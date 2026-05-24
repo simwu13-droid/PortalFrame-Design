@@ -3,6 +3,11 @@
 Reads ``AnalysisOutput.sls_checks`` and places boxed labels at the
 relevant nodes showing the actual deformation ratio (e.g. "L/293",
 "h/200"), colour-coded by pass/fail status.
+
+Each check now carries ``node_id`` so the badge anchors exactly to the
+right topology node — this allows mono-pitch frames to show independent
+drift badges at both the left (eave) and right (ridge) columns, and the
+apex badge to appear even when the apex node is also an eave node.
 """
 from __future__ import annotations
 
@@ -15,6 +20,16 @@ from portal_frame.gui_qt.theme import COLORS
 from portal_frame.models.geometry import FrameTopology
 
 
+# Pixel-space offsets so multiple badges at the same node don't overlap.
+# Stacked vertically: apex badges go above, drift badges go to the right.
+_APEX_OFFSET = (0.0, 0.6)
+_DRIFT_OFFSET = (0.6, 0.0)
+
+# Slight horizontal separation between drift badges at the same node to
+# distinguish Wind from EQ when they happen to land at the same point.
+_DRIFT_CAT_OFFSET = {"wind": (0.6, 0.3), "eq": (0.6, -0.3), "eq_uls": (0.6, -0.6)}
+
+
 def apply_sls_overlay(
     plotter: QtInteractor,
     parent: QWidget,
@@ -23,7 +38,7 @@ def apply_sls_overlay(
 ) -> list[WorldAnchoredLabel]:
     """Place SLS badges at apex, eave, or canopy-tip nodes.
 
-    Returns a list of ``WorldAnchoredLabel`` widgets. Pass this list to
+    Returns a list of ``WorldAnchoredLabel`` widgets.  Pass this list to
     ``clear_sls_overlay`` to remove all badges.
     """
     labels: list[WorldAnchoredLabel] = []
@@ -31,29 +46,33 @@ def apply_sls_overlay(
     if not sls_checks:
         return labels
 
-    # Derive anchor nodes from topology (SLSCheck has no node_id field).
+    combo_descriptions = output.combo_descriptions or {}
+
+    # Pre-build the legacy fallback node lookup (used only when
+    # check.node_id == 0, i.e. from an older analysis run).
     base_ids = {n.id for n in topology.get_base_nodes()}
-    eave_nodes = topology.get_eave_nodes()          # sorted by x
+    eave_nodes = topology.get_eave_nodes()
     eave_ids = {n.id for n in eave_nodes}
     apex_candidates = [
         n for n in topology.nodes.values()
         if n.id not in base_ids and n.id not in eave_ids
     ]
-    # apex = highest node outside base/eave set
-    apex_node = (
-        max(apex_candidates, key=lambda n: n.y) if apex_candidates else None
+    legacy_apex_node = (
+        max(apex_candidates, key=lambda n: n.y) if apex_candidates else
+        # Mono-pitch: all non-base nodes are eave nodes; fall back to
+        # the highest eave node so the badge still appears.
+        max(eave_nodes, key=lambda n: n.y) if eave_nodes else None
     )
+    legacy_left_eave = eave_nodes[0] if eave_nodes else None
 
     for check in sls_checks:
-        anchor_node = None
-
-        if check.metric == "apex_dy":
-            anchor_node = apex_node
-
-        elif check.metric == "drift":
-            # Left eave is the canonical drift anchor; fall back to any eave.
-            anchor_node = eave_nodes[0] if eave_nodes else None
-
+        # Resolve anchor node.
+        if check.node_id:
+            anchor_node = topology.nodes.get(check.node_id)
+        elif check.metric == "apex_dy":
+            anchor_node = legacy_apex_node
+        elif check.metric in ("drift", "eq_uls"):
+            anchor_node = legacy_left_eave
         elif check.metric == "canopy_tip_dy":
             side = getattr(check, "side", None) or "left"
             tip_ids = getattr(topology, "canopy_tip_node_ids", {})
@@ -61,26 +80,43 @@ def apply_sls_overlay(
             anchor_node = (
                 topology.nodes.get(tip_id) if tip_id is not None else None
             )
+        else:
+            anchor_node = None
 
         if anchor_node is None:
             continue
 
+        # Build badge text with controlling combo description.
         actual_ratio = getattr(check, "actual_ratio", 9999)
         ratio_text = (
             f"{check.reference_symbol}/{actual_ratio}"
             if actual_ratio < 9999
             else f"{check.reference_symbol}/9999+"
         )
-        category = (getattr(check, "category", "wind") or "wind").upper()
-        text = f"{check.metric}: {ratio_text}\n{category}"
+        category_label = (getattr(check, "category", "wind") or "wind").upper()
+        combo = getattr(check, "controlling_combo", "")
+        combo_desc = combo_descriptions.get(combo, combo)
+        # Truncate long descriptions (e.g. "G+W1(s)" → keep as-is, but
+        # "1.2G+1.5Q+..." would be trimmed).
+        if len(combo_desc) > 24:
+            combo_desc = combo_desc[:22] + "…"
+        case_line = f"{combo}: {combo_desc}" if combo_desc and combo_desc != combo else combo
+
+        metric_label = "apex" if check.metric == "apex_dy" else "drift"
+        text = f"{metric_label}: {ratio_text}\n{category_label}"
+        if case_line:
+            text += f"\n{case_line}"
 
         color = (
             COLORS["dc_pass"] if check.status == "PASS" else COLORS["dc_fail"]
         )
 
-        # Slight offset so multiple badges don't stack on the same pixel.
-        ox = 0.0 if check.metric == "apex_dy" else 0.6
-        oy = 0.5 if check.metric == "apex_dy" else 0.0
+        # Offset so multiple badges at the same node don't overlap.
+        if check.metric == "apex_dy":
+            ox, oy = _APEX_OFFSET
+        else:
+            cat = getattr(check, "category", "wind")
+            ox, oy = _DRIFT_CAT_OFFSET.get(cat, _DRIFT_OFFSET)
 
         lbl = WorldAnchoredLabel(
             text,
@@ -103,11 +139,7 @@ def apply_sls_overlay(
 
 
 def clear_sls_overlay(labels: list[WorldAnchoredLabel]) -> None:
-    """Detach VTK observers and destroy all SLS badge widgets.
-
-    SLS overlay has no PyVista actors — only Qt labels — so no plotter
-    argument is needed (contrast with ``clear_uls_overlay``).
-    """
+    """Detach VTK observers and destroy all SLS badge widgets."""
     for lbl in labels:
         lbl.cleanup()
         lbl.deleteLater()

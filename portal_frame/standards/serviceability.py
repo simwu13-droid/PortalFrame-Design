@@ -86,6 +86,7 @@ def _build_check(
     ref_length_m: float,
     ref_symbol: str,
     combo_name: str,
+    node_id: int = 0,
 ) -> SLSCheck:
     ref_length_mm = ref_length_m * 1000.0
     limit_mm = ref_length_mm / ratio
@@ -102,6 +103,7 @@ def _build_check(
         controlling_combo=combo_name,
         reference_length_m=ref_length_m,
         reference_symbol=ref_symbol,
+        node_id=node_id,
     )
 
 
@@ -188,6 +190,7 @@ def check_apex_deflection(
             ref_length_m=span_m,
             ref_symbol="L",
             combo_name=combo_name,
+            node_id=apex_id,
         ))
 
     if limit_ratio_dead > 0:
@@ -217,86 +220,85 @@ def check_eave_drift(
     limit_ratio_eq_uls: int = 0,
     k_dm: float = 1.2,
 ) -> list[SLSCheck]:
-    """Horizontal drift at the eave nodes.
+    """Horizontal drift at every eave node, per category.
 
-    For each SLS combo, finds the worst |dx| across all eave nodes,
-    then reduces per category. Reference length is the eave height
-    (column height above ground).
+    Returns one SLSCheck per (eave_node, category) so the canvas can show
+    a badge at each column top. Reference length is each node's own height
+    above ground so mono-pitch (different column heights) is handled correctly.
 
     Categories:
-    - wind:   worst |dx| across SLS wind/gravity combos.
-    - eq:     worst |dx| across SLS combos with E+/E- in description.
-    - eq_uls: worst |dx| across ULS combos with E+/E- in description,
-              scaled by k_dm (drift modification factor, per NZS
-              1170.5 Cl 7.2). Skipped if limit_ratio_eq_uls <= 0.
+    - wind:   worst |dx| for this node across SLS wind/gravity combos.
+    - eq:     worst |dx| for this node across SLS EQ combos.
+    - eq_uls: worst |dx| across ALL eave nodes for ULS EQ combos, scaled by
+              k_dm (NZS 1170.5 Cl 7.2). Skipped if limit_ratio_eq_uls <= 0.
     """
     eave_ids = _eave_node_ids(topology)
     if not eave_ids:
         return []
-    # All eave nodes are assumed to be at the same height for a simple
-    # portal. Use the first one's y as the reference (matches the
-    # column height above ground).
-    eave_height_m = topology.nodes[eave_ids[0]].y
-    if eave_height_m <= 0:
-        return []
-
-    def extract(cr: CaseResult) -> float | None:
-        worst_dx = 0.0
-        found = False
-        for nid in eave_ids:
-            if nid not in cr.deflections:
-                continue
-            dx = cr.deflections[nid].dx
-            if abs(dx) > abs(worst_dx):
-                worst_dx = dx
-            found = True
-        return worst_dx if found else None
-
-    worst = _worst_per_category(combo_results, combo_descriptions, extract)
 
     checks: list[SLSCheck] = []
-    for cat in ("wind", "eq"):
-        if cat not in worst:
-            continue
-        ratio = limit_ratio_wind if cat == "wind" else limit_ratio_eq
-        if ratio <= 0:
-            continue
-        dx, combo_name = worst[cat]
-        checks.append(_build_check(
-            metric="drift",
-            category=cat,
-            deflection_mm=dx,
-            ratio=ratio,
-            ref_length_m=eave_height_m,
-            ref_symbol="h",
-            combo_name=combo_name,
-        ))
 
-    if limit_ratio_eq_uls > 0:
-        worst_dx = 0.0
-        worst_name = None
-        for name, cr in combo_results.items():
-            if not name.startswith("ULS"):
+    # Per-node SLS drift — one badge per eave column.
+    for nid in eave_ids:
+        node = topology.nodes[nid]
+        eave_height_m = node.y
+        if eave_height_m <= 0:
+            continue
+
+        def _extract(cr: CaseResult, _nid: int = nid) -> float | None:
+            if _nid not in cr.deflections:
+                return None
+            return cr.deflections[_nid].dx
+
+        worst_node = _worst_per_category(combo_results, combo_descriptions, _extract)
+
+        for cat in ("wind", "eq"):
+            if cat not in worst_node:
                 continue
-            desc = combo_descriptions.get(name, "")
+            ratio = limit_ratio_wind if cat == "wind" else limit_ratio_eq
+            if ratio <= 0:
+                continue
+            dx, combo_name = worst_node[cat]
+            checks.append(_build_check(
+                metric="drift",
+                category=cat,
+                deflection_mm=dx,
+                ratio=ratio,
+                ref_length_m=eave_height_m,
+                ref_symbol="h",
+                combo_name=combo_name,
+                node_id=nid,
+            ))
+
+    # eq_uls — worst across ALL eave nodes, ULS EQ combos scaled by k_dm.
+    if limit_ratio_eq_uls > 0:
+        eave_height_m = topology.nodes[eave_ids[0]].y
+        worst_uls: tuple[float, str] | None = None
+        for cname, cr in combo_results.items():
+            if not cname.startswith("ULS"):
+                continue
+            desc = combo_descriptions.get(cname, "")
             if "E+" not in desc and "E-" not in desc:
                 continue
-            dx = extract(cr)
-            if dx is None:
-                continue
-            if abs(dx) > abs(worst_dx):
-                worst_dx = dx
-                worst_name = name
-        if worst_name is not None:
+            for nid in eave_ids:
+                if nid not in cr.deflections:
+                    continue
+                dx = cr.deflections[nid].dx
+                if worst_uls is None or abs(dx) > abs(worst_uls[0]):
+                    worst_uls = (dx, cname)
+        if worst_uls is not None:
+            dx_uls, combo_uls = worst_uls
             checks.append(_build_check(
                 metric="drift",
                 category="eq_uls",
-                deflection_mm=worst_dx * k_dm,
+                deflection_mm=dx_uls * k_dm,
                 ratio=limit_ratio_eq_uls,
                 ref_length_m=eave_height_m,
                 ref_symbol="h",
-                combo_name=worst_name,
+                combo_name=combo_uls,
+                node_id=eave_ids[0],
             ))
+
     return checks
 
 
