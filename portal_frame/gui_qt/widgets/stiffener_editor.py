@@ -1,7 +1,8 @@
-"""StiffenerEditor — table-only multi-segment section layout editor (M6.7a)."""
+"""StiffenerEditor — colored segment bar + table multi-segment section layout editor."""
 from __future__ import annotations
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -18,11 +19,83 @@ from portal_frame.gui_qt.theme import FONT
 from portal_frame.models.stiffeners import StiffenerLayout, StiffenerSegment
 
 
+# Section colour palette — matches gui/stiffener_editor.py and frame_render.py
+# so the editor bar and canvas are visually consistent.
+SECTION_COLORS = {
+    "S2":       "#e5c07b",   # amber  — heaviest stiffener variant
+    "S1":       "#98c379",   # green  — lighter stiffener variant
+    "base":     "#7eb6ff",   # blue   — base (un-stiffened) section
+    "fallback": "#888888",   # grey   — any other section name
+}
+
+
+def _color_for_section(name: str, base_name: str) -> str:
+    """Return a hex colour for a section name relative to the member's base section."""
+    if name.endswith("S2"):
+        return SECTION_COLORS["S2"]
+    if name.endswith("S1"):
+        return SECTION_COLORS["S1"]
+    if name == base_name:
+        return SECTION_COLORS["base"]
+    return SECTION_COLORS["fallback"]
+
+
+class SegmentBar(QWidget):
+    """Horizontal colored bar showing segment proportions.
+
+    Colours match SECTION_COLORS so the editor and the canvas tell the same
+    visual story: S2=amber, S1=green, base section=blue.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFixedHeight(22)
+        self._fracs: list[tuple[float, str]] = []   # [(fraction, section_name), ...]
+        self._base_name: str = ""
+
+    def update_layout(
+        self, layout: StiffenerLayout | None, total_length: float, base_name: str = ""
+    ) -> None:
+        self._base_name = base_name
+        if layout is None or not layout.segments or total_length <= 0:
+            self._fracs = []
+        else:
+            self._fracs = [
+                (seg.length_m / total_length, seg.section_name)
+                for seg in layout.segments
+                if seg.length_m > 1e-6
+            ]
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802 (Qt convention)
+        painter = QPainter(self)
+        w, h = self.width(), self.height()
+
+        if not self._fracs:
+            painter.fillRect(0, 0, w, h, QColor("#2d2d30"))
+            painter.end()
+            return
+
+        x = 0
+        for i, (frac, sec_name) in enumerate(self._fracs):
+            # Last segment takes remaining pixels to avoid rounding gaps.
+            seg_w = (w - x) if i == len(self._fracs) - 1 else max(1, int(frac * w))
+            color = _color_for_section(sec_name, self._base_name)
+            painter.fillRect(x, 0, seg_w, h, QColor(color))
+            if seg_w > 40:
+                painter.setPen(QColor("#1e1e1e"))
+                painter.drawText(x + 2, 0, seg_w - 4, h,
+                                 Qt.AlignmentFlag.AlignCenter, sec_name)
+            x += seg_w
+
+        painter.end()
+
+
 class StiffenerEditor(QWidget):
     """Multi-segment section layout editor.
 
-    Displays a QTableWidget with From / To / Section columns.
-    No drag bar in this revision — table-only editing.
+    Displays a colored SegmentBar showing proportional sections, plus a
+    QTableWidget with From / To / Section columns for precise editing.
     """
 
     value_changed = Signal()
@@ -52,6 +125,9 @@ class StiffenerEditor(QWidget):
         top.addWidget(self.base_combo, stretch=1)
         layout.addLayout(top)
 
+        self._bar = SegmentBar()
+        layout.addWidget(self._bar)
+
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["From (m)", "To (m)", "Section"])
         self.table.horizontalHeader().setSectionResizeMode(
@@ -68,7 +144,9 @@ class StiffenerEditor(QWidget):
         btns.addWidget(self.remove_btn)
         layout.addLayout(btns)
 
+        self.value_changed.connect(self._update_bar)
         self._set_rows([(0.0, self._total_length, base_section)])
+        self._update_bar()
 
     # ── Public API ────────────────────────────────────────────────────
 
@@ -81,7 +159,9 @@ class StiffenerEditor(QWidget):
                 sec = self._cell_section(r)
             except (ValueError, TypeError):
                 continue
-            length = max(0.0, t1 - t0)
+            length = t1 - t0
+            if length < 1e-6:
+                continue  # Skip degenerate/zero-length segments.
             segments.append(StiffenerSegment(length_m=length, section_name=sec))
         if not segments:
             segments = [StiffenerSegment(
@@ -102,19 +182,40 @@ class StiffenerEditor(QWidget):
             rows.append((cursor, cursor + seg.length_m, seg.section_name))
             cursor += seg.length_m
         self._set_rows(rows)
+        self._update_bar()
 
     def set_total_length(self, length_m: float) -> None:
         self._total_length = float(length_m)
 
     def add_segment(self) -> None:
-        last_to = 0.0
-        if self.table.rowCount() > 0:
-            try:
-                last_to = float(self._cell_text(self.table.rowCount() - 1, 1))
-            except (ValueError, TypeError):
-                pass
-        new_to = min(last_to + 0.5, self._total_length)
-        self._append_row(last_to, new_to, self.base_combo.currentText())
+        n = self.table.rowCount()
+        if n == 0:
+            self._append_row(0.0, self._total_length, self.base_combo.currentText())
+            self.value_changed.emit()
+            return
+        try:
+            last_from = float(self._cell_text(n - 1, 0))
+            last_to = float(self._cell_text(n - 1, 1))
+        except (ValueError, TypeError):
+            last_from = 0.0
+            last_to = self._total_length
+
+        if last_to >= self._total_length - 1e-6:
+            # Member already fully covered — split the last segment in half
+            # rather than appending a zero-length row.
+            mid = round((last_from + last_to) / 2.0, 2)
+            if mid <= last_from + 1e-6:
+                return  # Segment too short to split; ignore.
+            sec = self._cell_section(n - 1)
+            self.table.blockSignals(True)
+            item = self.table.item(n - 1, 1)
+            if item:
+                item.setText(f"{mid:.2f}")
+            self.table.blockSignals(False)
+            self._append_row(mid, last_to, sec)
+        else:
+            new_to = min(last_to + 0.5, self._total_length)
+            self._append_row(last_to, new_to, self.base_combo.currentText())
         self.value_changed.emit()
 
     def remove_selected_segment(self) -> None:
@@ -125,6 +226,11 @@ class StiffenerEditor(QWidget):
         self.value_changed.emit()
 
     # ── Private helpers ───────────────────────────────────────────────
+
+    def _update_bar(self) -> None:
+        self._bar.update_layout(
+            self.get_layout(), self._total_length, self.base_combo.currentText()
+        )
 
     def _cell_text(self, row: int, col: int) -> str:
         item = self.table.item(row, col)

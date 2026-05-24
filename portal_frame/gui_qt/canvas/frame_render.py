@@ -25,16 +25,52 @@ NODE_ACTOR = "frame_all_nodes"
 SUPPORT_ACTOR_PREFIX = "support_"
 CANOPY_COLOR = "#7bcfee"   # matches Tk ROLE_COLORS["canopy"]
 
+# Section colour palette — matches gui_qt/widgets/stiffener_editor.py so the
+# canvas and the editor bar are always visually consistent.
+_SECTION_COLORS = {
+    "S2":       "#e5c07b",   # amber
+    "S1":       "#98c379",   # green
+    "fallback": "#888888",
+}
 
-def _member_color(member, ax: float, bx: float, col_color: str, raf_color: str) -> str:
-    """Resolve a member's line colour from its role."""
+
+def _color_for_section(name: str, base_name: str, base_color: str) -> str:
+    """Return a hex colour for a section relative to the member's base section.
+
+    S2/S1 suffix → fixed stiffener palette colour.
+    Matches the base section or is unknown → use the role's base colour.
+    """
+    if name.endswith("S2"):
+        return _SECTION_COLORS["S2"]
+    if name.endswith("S1"):
+        return _SECTION_COLORS["S1"]
+    return base_color   # base section or unrecognised — keep role colour
+
+
+def _member_color(
+    member,
+    ax: float,
+    bx: float,
+    col_color: str,
+    raf_color: str,
+    *,
+    section_name: str = "",
+    base_col: str = "",
+    base_raf: str = "",
+) -> str:
+    """Resolve a member's line colour.
+
+    When section_name is provided (stiffener layouts active), colours are
+    driven by the section suffix (S2=amber, S1=green, base/other=role colour).
+    """
     if member.role == "canopy":
         return CANOPY_COLOR
-    if member.role == "column":
-        return col_color
-    if member.role == "rafter":
-        return raf_color
-    return col_color if abs(ax - bx) < 1e-6 else raf_color
+    is_col = member.role == "column" or abs(ax - bx) < 1e-6
+    base_color = col_color if is_col else raf_color
+    if not section_name:
+        return base_color
+    base_name = base_col if is_col else base_raf
+    return _color_for_section(section_name, base_name, base_color)
 
 
 def render_frame(
@@ -57,6 +93,11 @@ def render_frame(
     col_color = column_color or COLORS["frame_col"]
     raf_color = rafter_color or COLORS["frame_raf"]
 
+    # Section assignments — used to colour stiffener sub-members distinctly.
+    sec_assignments = topology.section_assignments   # dict[int, str]
+    base_col = sec_assignments.get(1, "")
+    base_raf = sec_assignments.get(2, "")
+
     # IDs we'll have after this call.
     new_names = {
         f"{FRAME_ACTOR_PREFIX}{m.id}" for m in topology.members.values()
@@ -77,7 +118,11 @@ def render_frame(
         b = topology.nodes[member.node_end]
         line = pv.Line((a.x, a.y, a.z), (b.x, b.y, b.z))
 
-        color = _member_color(member, a.x, b.x, col_color, raf_color)
+        section_name = sec_assignments.get(member.section_id, "")
+        color = _member_color(
+            member, a.x, b.x, col_color, raf_color,
+            section_name=section_name, base_col=base_col, base_raf=base_raf,
+        )
 
         actor_name = f"{FRAME_ACTOR_PREFIX}{member.id}"
         plotter.add_mesh(
