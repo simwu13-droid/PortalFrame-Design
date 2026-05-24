@@ -236,7 +236,10 @@ class StiffenerEditor(QWidget):
         self.table.setHorizontalHeaderLabels(["From (m)", "To (m)", "Section"])
         self.table.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch)
-        self.table.itemChanged.connect(lambda _: self.value_changed.emit())
+        # From cells are auto-derived from the previous row's To, so the user
+        # only ever edits the To column. itemChanged propagates a To edit
+        # forward to the next row's From, then emits value_changed once.
+        self.table.itemChanged.connect(self._on_table_item_changed)
         layout.addWidget(self.table, stretch=1)
 
         btns = QHBoxLayout()
@@ -348,6 +351,40 @@ class StiffenerEditor(QWidget):
             self.get_layout(), self._total_length, self.base_combo.currentText()
         )
 
+    def _on_table_item_changed(self, item: QTableWidgetItem) -> None:
+        """Propagate a To-cell edit to the next row's From so the boundary moves as one.
+
+        Edits to From cells are reverted (they are auto-derived). Edits to the
+        Section cell or to any non-To/From cell just fire value_changed.
+        """
+        col = item.column()
+        row = item.row()
+        if col == 0:
+            # From column — restore from previous row's To (or 0 for row 0).
+            expected = "0.00"
+            if row > 0:
+                prev_to = self.table.item(row - 1, 1)
+                if prev_to is not None:
+                    expected = prev_to.text()
+            if item.text() != expected:
+                self.table.blockSignals(True)
+                try:
+                    item.setText(expected)
+                finally:
+                    self.table.blockSignals(False)
+            self.value_changed.emit()
+            return
+        if col == 1 and row + 1 < self.table.rowCount():
+            # To column — push the new value into the next row's From.
+            next_from = self.table.item(row + 1, 0)
+            if next_from is not None and next_from.text() != item.text():
+                self.table.blockSignals(True)
+                try:
+                    next_from.setText(item.text())
+                finally:
+                    self.table.blockSignals(False)
+        self.value_changed.emit()
+
     def _on_bar_drag(self, boundary_index: int, new_pos_m: float) -> None:
         """Apply a segment-bar drag: rewrite the two cells flanking the boundary.
 
@@ -389,7 +426,11 @@ class StiffenerEditor(QWidget):
     def _append_row(self, t0: float, t1: float, sec: str) -> None:
         r = self.table.rowCount()
         self.table.insertRow(r)
-        self.table.setItem(r, 0, QTableWidgetItem(f"{t0:.2f}"))
+        # From cell is read-only — it tracks the previous row's To.
+        from_item = QTableWidgetItem(f"{t0:.2f}")
+        from_item.setFlags(from_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+        from_item.setForeground(QColor("#888888"))
+        self.table.setItem(r, 0, from_item)
         self.table.setItem(r, 1, QTableWidgetItem(f"{t1:.2f}"))
         combo = QComboBox()
         combo.addItems(self._section_names)
