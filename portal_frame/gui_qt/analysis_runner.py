@@ -49,6 +49,11 @@ def _compose_geometry(
     )
     geometry.column_stiffeners = column_layout
     geometry.rafter_stiffeners = rafter_layout
+    # Mono-pitch: left and right columns have different heights (eave vs ridge),
+    # so the left-column layout cannot be mirrored to the right column.
+    # Disable mirroring for mono so the right column stays at its base section.
+    if roof_type == "mono" and column_layout is not None:
+        geometry.mirror_columns = False
     if canopy_left is not None:
         geometry.canopy_left = canopy_left
     if canopy_right is not None:
