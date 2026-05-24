@@ -161,8 +161,8 @@ def build_optimiser_inputs(
     same model as the main analysis path.
 
     Raises KeyError if either section name is missing from `sections`.
-    L_col / L_raf mirror the app.py design-check fallback
-    (eave_height / 1.5) because the Qt UI does not expose effective lengths.
+    L_col = eave_height, L_raf = 1.5 — mirrors the app.py design-check
+    fallback because the Qt UI does not expose effective-length inputs.
     """
     req = build_request(
         span=span,
