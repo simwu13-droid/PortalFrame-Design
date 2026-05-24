@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QPushButton,
     QRadioButton,
     QScrollArea,
     QVBoxLayout,
@@ -33,6 +34,7 @@ class FrameTab(QWidget):
 
     render_requested = Signal()
     canopy_toggled = Signal(str, bool)   # (side, enabled)
+    optimise_requested = Signal()
 
     def __init__(
         self,
@@ -157,6 +159,10 @@ class FrameTab(QWidget):
         self.rafter_editor.remove_btn.clicked.connect(
             lambda: QTimer.singleShot(0, self.render_requested.emit)
         )
+
+        self.optimise_btn = QPushButton("Member Optimization")
+        self.optimise_btn.clicked.connect(self.optimise_requested.emit)
+        layout.addWidget(self.optimise_btn)
 
         # --- Supports group -------------------------------------------------
         sup_header = QLabel("SUPPORTS")
