@@ -15,9 +15,10 @@ new functional requirements get `FR-*` IDs in PRD.md; architectural or layer
 changes update ARCHITECTURE.md. Flag any request that conflicts with these
 documents rather than silently diverging.
 
-The UI is mid-migration from Tkinter (`gui/`, mature reference) to Qt
+The UI has migrated from Tkinter (`gui/`, mature reference) to Qt
 (`gui_qt/`, PySide6 + PyVista/VTK, active target). M7 (canopy port) is
-complete and tagged `qt-m7-complete`. Qt tab order:
+complete and tagged `qt-m7-complete`. M8 (Member Optimiser dialog port) is
+complete — Qt UI now has full feature parity with Tk. Qt tab order:
 Frame · Gravity · Wind · Earthquake · Crane · Deflection · Combos.
 See ARCHITECTURE.md §13 for full migration status.
 

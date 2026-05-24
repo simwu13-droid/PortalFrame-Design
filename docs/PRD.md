@@ -30,7 +30,7 @@ The product is delivered through a desktop UI that is **mid-migration from Tkint
 **Qt tab structure (2026-05-22):**
 `Frame` · `Gravity` · `Wind` · `Earthquake` · `Crane` · `Deflection` · `Combos`
 
-The **Gravity tab** holds dead/live load inputs (FR-LOAD-1). The **Deflection tab** holds SLS limit ratios for apex deflection, eave drift, and canopy tip (FR-SLS-2); the canopy tip section is hidden until a canopy is enabled. All annotation labels (force-diagram values, load arrow values, dimensions) are draggable. The **next pending milestone** is M8 — the Member Optimiser dialog port.
+The **Gravity tab** holds dead/live load inputs (FR-LOAD-1). The **Deflection tab** holds SLS limit ratios for apex deflection, eave drift, and canopy tip (FR-SLS-2); the canopy tip section is hidden until a canopy is enabled. All annotation labels (force-diagram values, load arrow values, dimensions) are draggable. **M8 — the Member Optimiser dialog port — is now complete.** The Qt UI has reached full feature parity with the Tk reference implementation.
 
 ---
 

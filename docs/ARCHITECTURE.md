@@ -312,7 +312,14 @@ The product is mid-migration from the Tkinter UI (`gui/`) to a PySide6 + PyVista
 - Milestones **M0–M5 are tagged complete** (`qt-m0-complete` … `qt-m5-complete`): application skeleton, world-anchored-label spike, the Frame / Wind / Earthquake / Crane input tabs, and the canvas with force and deflection diagrams.
 - **M6 — the feature-parity block** (base supports, load arrows, save/load, SpaceGass export, Combos tab, reactions CSV, stiffener segments) — is implemented and committed on `feature/qt-ui-foundation` (not yet tagged), followed by ongoing UI-polish, performance, and refactor work.
 - **M7 — Canopy port** — implemented and committed on `feature/qt-ui-foundation` (`qt-m7-complete`).
-- The Qt UI is approaching parity with the Tk reference; remaining gaps (e.g. the per-member detail pop-out, PRD FR-VIZ-8) are tracked against [PRD.md](PRD.md).
+- **M8 — Member Optimiser dialog port** — complete. New files:
+  - `gui_qt/dialogs/optimiser_helpers.py` — pure `_related_to_base` / `_format_layout` helpers (no Qt)
+  - `gui_qt/dialogs/optimiser_worker.py` — `OptimiserWorker(QObject)` running `find_lightest_layout` on a `QThread`
+  - `gui_qt/dialogs/optimiser_dialog.py` — modal `QDialog` UI + Run/Accept/Cancel flow
+  - `gui_qt/analysis_runner.py` — gained `build_optimiser_inputs` + extracted `_compose_geometry` shared with `build_request`
+  - Wiring: `frame_tab.optimise_requested` signal → `app._open_optimiser` / `_apply_optimiser_result`
+  - Effective-length fallback: `L_col = eave_height`, `L_raf = 1.5` (mirrors the Qt design-check path; no separate Le inputs in the Qt UI).
+- **M8 closes the last feature-parity gap.** The Qt UI is now the full replacement for the Tk reference implementation.
 
 **Invariants held during the migration.**
 - Both UIs share the entire core unchanged — only `gui/` and `gui_qt/` differ. The UI toolkit never changes a computed result or an exported file (PRD NFR-UI-1).
