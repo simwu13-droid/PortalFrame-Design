@@ -136,6 +136,7 @@ class SLSCheck:
     reference_symbol: str = "L"       # "L" for span, "h" for column height
     side: str | None = None           # "left" | "right" for canopy_tip_dy; None for apex/drift
     node_id: int = 0                  # topology node id the badge should anchor to (0 = legacy/auto)
+    anchor_xyz: tuple | None = None   # world (x, y, z) anchor — overrides node_id when set (used for mid-rafter apex)
 
 
 @dataclass

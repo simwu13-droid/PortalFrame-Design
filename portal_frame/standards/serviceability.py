@@ -19,6 +19,8 @@ Rafter midspan, minor-axis deflections, and relative drift between
 columns are intentionally out of scope.
 """
 
+import math
+
 from portal_frame.analysis.results import CaseResult, SLSCheck
 from portal_frame.models.geometry import FrameTopology
 
@@ -87,6 +89,7 @@ def _build_check(
     ref_symbol: str,
     combo_name: str,
     node_id: int = 0,
+    anchor_xyz: tuple | None = None,
 ) -> SLSCheck:
     ref_length_mm = ref_length_m * 1000.0
     limit_mm = ref_length_mm / ratio
@@ -104,6 +107,7 @@ def _build_check(
         reference_length_m=ref_length_m,
         reference_symbol=ref_symbol,
         node_id=node_id,
+        anchor_xyz=anchor_xyz,
     )
 
 
@@ -146,6 +150,63 @@ def _dead_only_combo(
     return None
 
 
+def _rafter_worst_dy(topology: FrameTopology, cr: CaseResult):
+    """Find the worst signed global vertical deflection along all rafter members.
+
+    Walks the per-member stations (in member-local coords) and rotates each
+    into world coords, taking the worst |Δy_global|. This makes the check
+    correct for mono-pitch frames where the highest topology NODE (the right
+    column top) has near-zero vertical deflection but the rafter mid-span
+    sags significantly.
+
+    Falls back to the apex node's dy when no station data is available
+    (older fixtures / tests that only populate `cr.deflections`).
+
+    Rotation matches the convention in gui_qt/canvas/deflection.py:
+        ΔworldY = uy * dx_local - ux * dy_local   (Y-up world coords)
+
+    Returns ``(signed_dy_mm, anchor_xyz, node_id)`` or ``None`` when neither
+    station data nor a node deflection is available.
+    """
+    best_dy: float = 0.0
+    best_xyz: tuple | None = None
+
+    for mid, member in topology.members.items():
+        if member.role != "rafter":
+            continue
+        mr = cr.members.get(mid)
+        if mr is None or not mr.stations:
+            continue
+        n_start = topology.nodes[member.node_start]
+        n_end = topology.nodes[member.node_end]
+        dx_m = n_end.x - n_start.x
+        dy_m = n_end.y - n_start.y
+        L = math.hypot(dx_m, dy_m)
+        if L <= 1e-6:
+            continue
+        ux, uy = dx_m / L, dy_m / L
+        for stn in mr.stations:
+            global_dy = uy * stn.dx_local - ux * stn.dy_local
+            if abs(global_dy) > abs(best_dy):
+                best_dy = global_dy
+                t = stn.position / L
+                best_xyz = (n_start.x + dx_m * t,
+                            n_start.y + dy_m * t,
+                            0.0)
+
+    if best_xyz is not None:
+        return best_dy, best_xyz, 0
+
+    # Fallback to apex node (legacy behaviour — no station data).
+    apex_id = _apex_node_id(topology)
+    if apex_id not in cr.deflections:
+        return None
+    apex_node = topology.nodes[apex_id]
+    return (cr.deflections[apex_id].dy,
+            (apex_node.x, apex_node.y, 0.0),
+            apex_id)
+
+
 def check_apex_deflection(
     topology: FrameTopology,
     combo_results: dict[str, CaseResult],
@@ -154,25 +215,33 @@ def check_apex_deflection(
     limit_ratio_eq: int,
     limit_ratio_dead: int = 0,
 ) -> list[SLSCheck]:
-    """Apex vertical deflection check.
+    """Maximum rafter vertical deflection check.
 
-    Returns up to 3 SLSCheck entries — one per category that has
-    matching combos. Span is derived from the topology.
+    Scans every station on every rafter member and finds the worst signed
+    global vertical deflection — the canvas badge then anchors at that
+    world location (typically mid-rafter for mono, near the apex for gable).
 
-    - wind: worst |dy| across SLS combos classified as wind/gravity.
-    - eq:   worst |dy| across SLS combos with E+/E- in description.
-    - dead: dy from the SLS combo whose description is exactly 'G'
-            (i.e. SLS-2). Skipped if limit_ratio_dead <= 0.
+    Returns up to 3 SLSCheck entries — one per category that has matching combos:
+
+    - wind: worst across SLS combos classified as wind/gravity (includes G, G+0.7Q).
+    - eq:   worst across SLS combos with E+/E- in description.
+    - dead: dy from the SLS combo whose description is exactly 'G'.
+            Skipped if limit_ratio_dead <= 0.
     """
-    apex_id = _apex_node_id(topology)
     span_m = _topology_span_m(topology)
 
-    def extract(cr: CaseResult) -> float | None:
-        if apex_id not in cr.deflections:
-            return None
-        return cr.deflections[apex_id].dy
-
-    worst = _worst_per_category(combo_results, combo_descriptions, extract)
+    # Per-category: worst (signed_dy, combo_name, anchor_xyz, node_id).
+    worst: dict[str, tuple] = {}
+    for cname, cr in combo_results.items():
+        if not cname.startswith("SLS"):
+            continue
+        found = _rafter_worst_dy(topology, cr)
+        if found is None:
+            continue
+        dy, xyz, nid = found
+        cat = _classify(combo_descriptions.get(cname, cname))
+        if cat not in worst or abs(dy) > abs(worst[cat][0]):
+            worst[cat] = (dy, cname, xyz, nid)
 
     checks: list[SLSCheck] = []
     for cat in ("wind", "eq"):
@@ -181,7 +250,7 @@ def check_apex_deflection(
         ratio = limit_ratio_wind if cat == "wind" else limit_ratio_eq
         if ratio <= 0:
             continue
-        dy, combo_name = worst[cat]
+        dy, combo_name, xyz, nid = worst[cat]
         checks.append(_build_check(
             metric="apex_dy",
             category=cat,
@@ -190,15 +259,17 @@ def check_apex_deflection(
             ref_length_m=span_m,
             ref_symbol="L",
             combo_name=combo_name,
-            node_id=apex_id,
+            node_id=nid,
+            anchor_xyz=xyz,
         ))
 
     if limit_ratio_dead > 0:
         dead = _dead_only_combo(combo_results, combo_descriptions)
         if dead is not None:
             name, cr = dead
-            dy = extract(cr)
-            if dy is not None:
+            found = _rafter_worst_dy(topology, cr)
+            if found is not None:
+                dy, xyz, nid = found
                 checks.append(_build_check(
                     metric="apex_dy",
                     category="dead",
@@ -207,6 +278,8 @@ def check_apex_deflection(
                     ref_length_m=span_m,
                     ref_symbol="L",
                     combo_name=name,
+                    node_id=nid,
+                    anchor_xyz=xyz,
                 ))
     return checks
 

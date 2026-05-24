@@ -66,24 +66,29 @@ def apply_sls_overlay(
     legacy_left_eave = eave_nodes[0] if eave_nodes else None
 
     for check in sls_checks:
-        # Resolve anchor node.
-        if check.node_id:
-            anchor_node = topology.nodes.get(check.node_id)
-        elif check.metric == "apex_dy":
-            anchor_node = legacy_apex_node
-        elif check.metric in ("drift", "eq_uls"):
-            anchor_node = legacy_left_eave
-        elif check.metric == "canopy_tip_dy":
-            side = getattr(check, "side", None) or "left"
-            tip_ids = getattr(topology, "canopy_tip_node_ids", {})
-            tip_id = tip_ids.get(side)
-            anchor_node = (
-                topology.nodes.get(tip_id) if tip_id is not None else None
-            )
-        else:
-            anchor_node = None
+        # Resolve anchor — explicit world-coords anchor wins (used for
+        # mid-rafter apex on mono-pitch); fall back to node_id, then to
+        # the legacy heuristic.
+        anchor_xyz = getattr(check, "anchor_xyz", None)
+        anchor_node = None
+        if anchor_xyz is None:
+            if check.node_id:
+                anchor_node = topology.nodes.get(check.node_id)
+            elif check.metric == "apex_dy":
+                anchor_node = legacy_apex_node
+            elif check.metric in ("drift", "eq_uls"):
+                anchor_node = legacy_left_eave
+            elif check.metric == "canopy_tip_dy":
+                side = getattr(check, "side", None) or "left"
+                tip_ids = getattr(topology, "canopy_tip_node_ids", {})
+                tip_id = tip_ids.get(side)
+                anchor_node = (
+                    topology.nodes.get(tip_id) if tip_id is not None else None
+                )
+            if anchor_node is not None:
+                anchor_xyz = (anchor_node.x, anchor_node.y, 0.0)
 
-        if anchor_node is None:
+        if anchor_xyz is None:
             continue
 
         # Build badge text with controlling combo description.
@@ -118,9 +123,10 @@ def apply_sls_overlay(
             cat = getattr(check, "category", "wind")
             ox, oy = _DRIFT_CAT_OFFSET.get(cat, _DRIFT_OFFSET)
 
+        ax, ay = float(anchor_xyz[0]), float(anchor_xyz[1])
         lbl = WorldAnchoredLabel(
             text,
-            anchor_xyz=(anchor_node.x + ox, anchor_node.y + oy, 0.0),
+            anchor_xyz=(ax + ox, ay + oy, 0.0),
             plotter=plotter,
             parent=parent,
             draggable=True,
