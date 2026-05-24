@@ -161,6 +161,7 @@ class PortalFrameQtApp(QMainWindow):
     def _wire_signals(self) -> None:
         self.frame_tab.render_requested.connect(self._on_render)
         self.frame_tab.canopy_toggled.connect(self._on_canopy_toggled)
+        self.frame_tab.optimise_requested.connect(self._open_optimiser)
         self.analyse_button.clicked.connect(self._on_analyse)
         self.case_selector.currentIndexChanged.connect(self._on_case_index_changed)
         self.eq_tab.set_geometry_provider(self._eq_geometry)
@@ -364,6 +365,99 @@ class PortalFrameQtApp(QMainWindow):
             self.canvas.set_eq_force(result.get("F_node", 0.0))
         except Exception:
             self.canvas.set_eq_force(0.0)
+
+    def _open_optimiser(self) -> None:
+        from PySide6.QtWidgets import QDialog, QMessageBox
+
+        from portal_frame.gui_qt.analysis_runner import build_optimiser_inputs
+        from portal_frame.gui_qt.dialogs.optimiser_dialog import OptimiserDialog
+
+        try:
+            inputs = {
+                **self.frame_tab.get_inputs(),
+                **self.gravity_tab.get_inputs(),
+                **self.deflection_tab.get_inputs(),
+            }
+            supports = SupportCondition(
+                left_base=inputs["left_base"],
+                right_base=inputs["right_base"],
+                fixity_percent=inputs["fixity_percent"],
+                sls_partial_only=inputs["sls_partial_only"],
+            )
+            opt_inputs = build_optimiser_inputs(
+                span=inputs["span"],
+                eave_height=inputs["eave_height"],
+                roof_pitch=inputs["roof_pitch"],
+                roof_pitch_2=inputs["roof_pitch_2"],
+                roof_type=inputs.get("roof_type", "gable"),
+                bay_spacing=inputs["bay_spacing"],
+                column_section_name=inputs["column_section"],
+                rafter_section_name=inputs["rafter_section"],
+                sections=self._sections,
+                dead_load_roof=inputs["dead_load_roof"],
+                dead_load_wall=inputs["dead_load_wall"],
+                live_load_roof=inputs["live_load_roof"],
+                wind_cases=self.wind_tab.get_wind_cases(),
+                earthquake=self.eq_tab.get_inputs(),
+                crane=self.crane_tab.get_inputs(),
+                canopy_left=inputs.get("canopy_left"),
+                canopy_right=inputs.get("canopy_right"),
+                column_layout=inputs.get("column_layout"),
+                rafter_layout=inputs.get("rafter_layout"),
+                supports=supports,
+                sls_apex_ratio_wind=inputs.get("apex_limit_wind", 180),
+                sls_apex_ratio_eq=inputs.get("apex_limit_eq", 360),
+                sls_drift_ratio_wind=inputs.get("drift_limit_wind", 150),
+                sls_drift_ratio_eq=inputs.get("drift_limit_eq", 300),
+            )
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "Member Optimization", str(exc))
+            return
+
+        allow_splits = self.frame_tab.stiffeners_enabled.isChecked()
+        held_col = inputs.get("column_layout") if allow_splits else None
+        held_raf = inputs.get("rafter_layout") if allow_splits else None
+
+        dlg = OptimiserDialog(
+            self,
+            inputs=opt_inputs,
+            available_sections=list(self._sections.keys()),
+            column_base_name=inputs["column_section"],
+            rafter_base_name=inputs["rafter_section"],
+            held_column_layout=held_col,
+            held_rafter_layout=held_raf,
+            allow_splits=allow_splits,
+        )
+
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self._apply_optimiser_result(
+                dlg.optimiser_result, dlg.apply_column, dlg.apply_rafter,
+                allow_splits,
+            )
+
+    def _apply_optimiser_result(
+        self, result, apply_column: bool, apply_rafter: bool,
+        allow_splits: bool,
+    ) -> None:
+        if result is None:
+            return
+        ft = self.frame_tab
+        changed = False
+        if apply_column and result.column_layout is not None:
+            if allow_splits:
+                ft.column_editor.set_layout(result.column_layout)
+            elif len(result.column_layout.segments) == 1:
+                ft.column_section.set(result.column_layout.segments[0].section_name)
+            changed = True
+        if apply_rafter and result.rafter_layout is not None:
+            if allow_splits:
+                ft.rafter_editor.set_layout(result.rafter_layout)
+            elif len(result.rafter_layout.segments) == 1:
+                ft.rafter_section.set(result.rafter_layout.segments[0].section_name)
+            changed = True
+        if changed:
+            self._clear_stale_results()
+            self.frame_tab.render_requested.emit()
 
     def _on_render(self) -> None:
         try:
