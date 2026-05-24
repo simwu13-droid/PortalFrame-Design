@@ -11,7 +11,7 @@ Wraps QtInteractor with:
 """
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 from pyvistaqt import QtInteractor
 
@@ -66,6 +66,9 @@ from portal_frame.models.geometry import FrameTopology
 
 class FrameCanvas(QWidget):
     """Qt widget containing the portal frame 2D viewport."""
+
+    # Emitted when the user double-clicks a member line on the canvas.
+    member_double_clicked = Signal(int)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -148,6 +151,11 @@ class FrameCanvas(QWidget):
         from PySide6.QtCore import QEvent
         if obj is self.plotter:
             t = event.type()
+            if t == QEvent.Type.MouseButtonDblClick and event.button() == Qt.MouseButton.LeftButton:
+                mid = self._pick_member_at(event.position().x(), event.position().y())
+                if mid is not None:
+                    self.member_double_clicked.emit(mid)
+                    return True
             if t == QEvent.Type.Enter:
                 # Grab keyboard focus on hover so shortcuts work without a click.
                 self.plotter.setFocus()
@@ -179,6 +187,34 @@ class FrameCanvas(QWidget):
         return False
 
     # --- Public API ------------------------------------------------------
+
+    def _pick_member_at(self, qt_x: float, qt_y: float) -> int | None:
+        """Identify which member actor (if any) is under the given Qt pixel coords.
+
+        VTK's prop picker uses bottom-left pixel coords, so we flip qt_y, then
+        scan the renderer for an actor whose name matches "member_{id}".
+        """
+        import vtk
+        if self._topology is None:
+            return None
+        renderer = self.plotter.renderer
+        ren_size = renderer.GetSize()   # (width, height) in pixels
+        ren_h = ren_size[1] if ren_size and ren_size[1] > 0 else self.plotter.height()
+        vtk_x, vtk_y = int(qt_x), int(ren_h - qt_y)
+        picker = vtk.vtkPropPicker()
+        if not picker.Pick(vtk_x, vtk_y, 0, renderer):
+            return None
+        picked_actor = picker.GetActor()
+        if picked_actor is None:
+            return None
+        # Find the actor's name in the renderer's actor dict.
+        for name, actor in renderer.actors.items():
+            if actor is picked_actor and name.startswith("member_"):
+                try:
+                    return int(name.split("member_", 1)[1])
+                except (ValueError, IndexError):
+                    return None
+        return None
 
     def render_topology(self, topology: FrameTopology) -> None:
         """Render topology, place node labels, redraw dimension/diagram overlays."""

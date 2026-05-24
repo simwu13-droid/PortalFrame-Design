@@ -162,6 +162,7 @@ class PortalFrameQtApp(QMainWindow):
         self.frame_tab.render_requested.connect(self._on_render)
         self.frame_tab.canopy_toggled.connect(self._on_canopy_toggled)
         self.frame_tab.optimise_requested.connect(self._open_optimiser)
+        self.canvas.member_double_clicked.connect(self._open_member_popout)
         self.analyse_button.clicked.connect(self._on_analyse)
         self.case_selector.currentIndexChanged.connect(self._on_case_index_changed)
         self.eq_tab.set_geometry_provider(self._eq_geometry)
@@ -460,6 +461,27 @@ class PortalFrameQtApp(QMainWindow):
         if changed:
             self._clear_stale_results()
             self.frame_tab.render_requested.emit()
+
+    def _open_member_popout(self, mid: int) -> None:
+        """Open the per-member detail dialog on canvas double-click."""
+        from PySide6.QtWidgets import QMessageBox
+        from portal_frame.gui_qt.dialogs.member_popout import MemberPopout
+
+        output = getattr(self, "_last_output", None)
+        request = getattr(self, "_last_request", None)
+        if output is None or request is None:
+            QMessageBox.information(
+                self, "Member detail",
+                "Run analysis first — the detail view needs M/V/N/δ data.")
+            return
+        if mid not in request.topology.members:
+            return
+        initial_case = self.case_selector.currentText() or None
+        # Use a plain window (non-modal) so the user can open several at once
+        # and keep using the main canvas.
+        dlg = MemberPopout(self, mid, output, request.topology,
+                           initial_case=initial_case)
+        dlg.show()
 
     def _on_render(self) -> None:
         try:
