@@ -199,9 +199,17 @@ class StiffenerEditor(QWidget):
 
     Displays a colored SegmentBar showing proportional sections, plus a
     QTableWidget with From / To / Section columns for precise editing.
+
+    Invariants enforced by the editor:
+      * From cells are auto-derived from the previous row's To (read-only).
+      * The last row's To is locked at total_length (read-only).
+      * To cells are clamped to keep every segment ≥ MIN_SEG_M and within
+        [previous boundary, next boundary]; over-length input snaps back.
+      * get_layout() normalises rounding so the layout always validates.
     """
 
     value_changed = Signal()
+    MIN_SEG_M = 0.1   # matches gui/stiffener_editor_logic.MIN_SEG_M
 
     def __init__(
         self,
@@ -310,6 +318,7 @@ class StiffenerEditor(QWidget):
         n = self.table.rowCount()
         if n == 0:
             self._append_row(0.0, self._total_length, self.base_combo.currentText())
+            self._refresh_editability()
             self.value_changed.emit()
             return
         try:
@@ -335,13 +344,32 @@ class StiffenerEditor(QWidget):
         else:
             new_to = min(last_to + 0.5, self._total_length)
             self._append_row(last_to, new_to, self.base_combo.currentText())
+        self._refresh_editability()
         self.value_changed.emit()
 
     def remove_selected_segment(self) -> None:
         rows = self.table.selectionModel().selectedRows()
         if not rows or self.table.rowCount() <= 1:
             return
-        self.table.removeRow(rows[0].row())
+        removed_row = rows[0].row()
+        self.table.removeRow(removed_row)
+        # Patch any gap left by the removal: the row that took the removed
+        # row's place still has the old From — sync it to the new previous
+        # row's To (or 0 if the removed row was row 0).
+        if removed_row < self.table.rowCount():
+            prev_to = "0.00"
+            if removed_row > 0:
+                prev_item = self.table.item(removed_row - 1, 1)
+                if prev_item is not None:
+                    prev_to = prev_item.text()
+            self.table.blockSignals(True)
+            try:
+                new_from = self.table.item(removed_row, 0)
+                if new_from is not None:
+                    new_from.setText(prev_to)
+            finally:
+                self.table.blockSignals(False)
+        self._refresh_editability()
         self.value_changed.emit()
 
     # ── Private helpers ───────────────────────────────────────────────
@@ -352,10 +380,12 @@ class StiffenerEditor(QWidget):
         )
 
     def _on_table_item_changed(self, item: QTableWidgetItem) -> None:
-        """Propagate a To-cell edit to the next row's From so the boundary moves as one.
+        """Validate, clamp, and propagate a To-cell edit.
 
-        Edits to From cells are reverted (they are auto-derived). Edits to the
-        Section cell or to any non-To/From cell just fire value_changed.
+        From cells are read-only and any sneaked edit is reverted. To cells
+        are parsed as float, clamped so the segment and its neighbour stay
+        ≥ MIN_SEG_M and within [0, total_length], then propagated to the
+        next row's From.
         """
         col = item.column()
         row = item.row()
@@ -374,16 +404,85 @@ class StiffenerEditor(QWidget):
                     self.table.blockSignals(False)
             self.value_changed.emit()
             return
-        if col == 1 and row + 1 < self.table.rowCount():
-            # To column — push the new value into the next row's From.
+        if col != 1:
+            # Anything else (Section column shouldn't fire here, but be safe).
+            self.value_changed.emit()
+            return
+
+        # ── To column ─────────────────────────────────────────────────
+        try:
+            requested = float(item.text())
+        except (ValueError, TypeError):
+            # Invalid — revert to a safe value (From + MIN_SEG_M).
+            from_item = self.table.item(row, 0)
+            try:
+                row_from = float(from_item.text()) if from_item else 0.0
+            except (ValueError, TypeError):
+                row_from = 0.0
+            requested = row_from + self.MIN_SEG_M
+
+        clamped = self._clamp_to_value(row, requested)
+        clamped_str = f"{clamped:.2f}"
+        if item.text() != clamped_str:
+            self.table.blockSignals(True)
+            try:
+                item.setText(clamped_str)
+            finally:
+                self.table.blockSignals(False)
+        # Propagate the clamped value to the next row's From.
+        if row + 1 < self.table.rowCount():
             next_from = self.table.item(row + 1, 0)
-            if next_from is not None and next_from.text() != item.text():
+            if next_from is not None and next_from.text() != clamped_str:
                 self.table.blockSignals(True)
                 try:
-                    next_from.setText(item.text())
+                    next_from.setText(clamped_str)
                 finally:
                     self.table.blockSignals(False)
         self.value_changed.emit()
+
+    def _clamp_to_value(self, row: int, requested: float) -> float:
+        """Clamp the To value at the given row.
+
+        Lower bound = row's From + MIN_SEG_M.
+        Upper bound = next row's To − MIN_SEG_M, or total_length for the last row.
+        Also clamped overall to [0, total_length].
+        """
+        from_item = self.table.item(row, 0)
+        try:
+            row_from = float(from_item.text()) if from_item else 0.0
+        except (ValueError, TypeError):
+            row_from = 0.0
+        lo = row_from + self.MIN_SEG_M
+        if row + 1 >= self.table.rowCount():
+            hi = self._total_length
+        else:
+            next_to_item = self.table.item(row + 1, 1)
+            try:
+                next_to = (float(next_to_item.text()) if next_to_item
+                           else self._total_length)
+            except (ValueError, TypeError):
+                next_to = self._total_length
+            hi = next_to - self.MIN_SEG_M
+        # Outer cap: never exceed the member length.
+        hi = min(hi, self._total_length)
+        if lo > hi:
+            # Degenerate (extremely short member) — pin to From for safety.
+            return row_from
+        return max(lo, min(hi, requested))
+
+    def _refresh_editability(self) -> None:
+        """Lock the last row's To cell at total_length; unlock interior To cells."""
+        n = self.table.rowCount()
+        for r in range(n):
+            item = self.table.item(r, 1)
+            if item is None:
+                continue
+            if r == n - 1:
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                item.setForeground(QColor("#888888"))
+            else:
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsEditable)
+                item.setForeground(QColor("#dcdcdc"))
 
     def _on_bar_drag(self, boundary_index: int, new_pos_m: float) -> None:
         """Apply a segment-bar drag: rewrite the two cells flanking the boundary.
@@ -422,6 +521,7 @@ class StiffenerEditor(QWidget):
         for t0, t1, sec in rows:
             self._append_row(t0, t1, sec)
         self.table.blockSignals(False)
+        self._refresh_editability()
 
     def _append_row(self, t0: float, t1: float, sec: str) -> None:
         r = self.table.rowCount()
