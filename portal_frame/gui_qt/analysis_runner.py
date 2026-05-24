@@ -22,6 +22,39 @@ from portal_frame.models.supports import SupportCondition
 from portal_frame.solvers.base import AnalysisRequest
 
 
+def _compose_geometry(
+    *,
+    span: float,
+    eave_height: float,
+    roof_pitch: float,
+    roof_pitch_2: float | None,
+    bay_spacing: float,
+    roof_type: str,
+    crane: CraneInputs | None,
+    column_layout: StiffenerLayout | None,
+    rafter_layout: StiffenerLayout | None,
+    canopy_left: CanopyConfig | None,
+    canopy_right: CanopyConfig | None,
+) -> PortalFrameGeometry:
+    """Compose the PortalFrameGeometry shared by build_request and build_optimiser_inputs."""
+    geometry = PortalFrameGeometry(
+        span=span,
+        eave_height=eave_height,
+        roof_pitch=roof_pitch,
+        roof_pitch_2=roof_pitch_2,
+        bay_spacing=bay_spacing,
+        roof_type=roof_type,
+        crane_rail_height=crane.rail_height if crane is not None else None,
+    )
+    geometry.column_stiffeners = column_layout
+    geometry.rafter_stiffeners = rafter_layout
+    if canopy_left is not None:
+        geometry.canopy_left = canopy_left
+    if canopy_right is not None:
+        geometry.canopy_right = canopy_right
+    return geometry
+
+
 def build_request(
     *,
     span: float,
@@ -53,21 +86,19 @@ def build_request(
     col_sec = sections[column_section_name]
     raf_sec = sections[rafter_section_name]
 
-    geometry = PortalFrameGeometry(
+    geometry = _compose_geometry(
         span=span,
         eave_height=eave_height,
         roof_pitch=roof_pitch,
         roof_pitch_2=roof_pitch_2,
         bay_spacing=bay_spacing,
         roof_type=roof_type,
-        crane_rail_height=crane.rail_height if crane is not None else None,
+        crane=crane,
+        column_layout=column_layout,
+        rafter_layout=rafter_layout,
+        canopy_left=canopy_left,
+        canopy_right=canopy_right,
     )
-    geometry.column_stiffeners = column_layout
-    geometry.rafter_stiffeners = rafter_layout
-    if canopy_left is not None:
-        geometry.canopy_left = canopy_left
-    if canopy_right is not None:
-        geometry.canopy_right = canopy_right
     topology = geometry.to_topology_with_sections(
         column_section_name, rafter_section_name
     )
