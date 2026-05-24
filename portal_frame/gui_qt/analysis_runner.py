@@ -20,6 +20,7 @@ from portal_frame.models.sections import CFS_Section
 from portal_frame.models.stiffeners import StiffenerLayout
 from portal_frame.models.supports import SupportCondition
 from portal_frame.solvers.base import AnalysisRequest
+from portal_frame.standards.stiffener_optimiser import OptimiserInputs
 
 
 def _compose_geometry(
@@ -123,6 +124,94 @@ def build_request(
         eave_height=eave_height,
         roof_pitch=roof_pitch,
         bay_spacing=bay_spacing,
+    )
+
+
+def build_optimiser_inputs(
+    *,
+    span: float,
+    eave_height: float,
+    roof_pitch: float,
+    bay_spacing: float,
+    column_section_name: str,
+    rafter_section_name: str,
+    sections: dict[str, CFS_Section],
+    roof_pitch_2: float | None = None,
+    roof_type: str = "gable",
+    supports: SupportCondition | None = None,
+    dead_load_roof: float = 0.0,
+    dead_load_wall: float = 0.0,
+    live_load_roof: float = 0.25,
+    wind_cases: list | None = None,
+    earthquake: EarthquakeInputs | None = None,
+    crane: CraneInputs | None = None,
+    column_layout: StiffenerLayout | None = None,
+    rafter_layout: StiffenerLayout | None = None,
+    canopy_left: CanopyConfig | None = None,
+    canopy_right: CanopyConfig | None = None,
+    sls_apex_ratio_wind: int = 180,
+    sls_apex_ratio_eq: int = 360,
+    sls_drift_ratio_wind: int = 150,
+    sls_drift_ratio_eq: int = 300,
+) -> OptimiserInputs:
+    """Compose OptimiserInputs from explicit primitive inputs.
+
+    Reuses build_request for load_input/supports composition and
+    _compose_geometry for the geometry, so the optimiser sees exactly the
+    same model as the main analysis path.
+
+    Raises KeyError if either section name is missing from `sections`.
+    L_col / L_raf mirror the app.py design-check fallback
+    (eave_height / 1.5) because the Qt UI does not expose effective lengths.
+    """
+    req = build_request(
+        span=span,
+        eave_height=eave_height,
+        roof_pitch=roof_pitch,
+        bay_spacing=bay_spacing,
+        column_section_name=column_section_name,
+        rafter_section_name=rafter_section_name,
+        sections=sections,
+        roof_pitch_2=roof_pitch_2,
+        roof_type=roof_type,
+        supports=supports,
+        dead_load_roof=dead_load_roof,
+        dead_load_wall=dead_load_wall,
+        live_load_roof=live_load_roof,
+        wind_cases=wind_cases,
+        earthquake=earthquake,
+        crane=crane,
+        column_layout=column_layout,
+        rafter_layout=rafter_layout,
+        canopy_left=canopy_left,
+        canopy_right=canopy_right,
+    )
+    geometry = _compose_geometry(
+        span=span,
+        eave_height=eave_height,
+        roof_pitch=roof_pitch,
+        roof_pitch_2=roof_pitch_2,
+        bay_spacing=bay_spacing,
+        roof_type=roof_type,
+        crane=crane,
+        column_layout=column_layout,
+        rafter_layout=rafter_layout,
+        canopy_left=canopy_left,
+        canopy_right=canopy_right,
+    )
+    return OptimiserInputs(
+        geometry=geometry,
+        loads=req.load_input,
+        supports=req.supports,
+        column_section_name=column_section_name,
+        rafter_section_name=rafter_section_name,
+        section_library=sections,
+        L_col=eave_height,
+        L_raf=1.5,
+        sls_apex_ratio_wind=sls_apex_ratio_wind,
+        sls_apex_ratio_eq=sls_apex_ratio_eq,
+        sls_drift_ratio_wind=sls_drift_ratio_wind,
+        sls_drift_ratio_eq=sls_drift_ratio_eq,
     )
 
 
