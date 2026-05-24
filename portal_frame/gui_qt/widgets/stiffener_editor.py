@@ -168,6 +168,18 @@ class StiffenerEditor(QWidget):
                 length_m=self._total_length,
                 section_name=self.base_combo.currentText(),
             )]
+        # Normalise so total exactly matches member length — the table shows
+        # 2-decimal values (cm precision) but the true member length usually
+        # has sub-mm precision (e.g. 11.1081 m for a √-of-sum rafter). The
+        # last segment absorbs the rounding delta so validate_layout_length
+        # (±1 mm tolerance) never spuriously rejects user-typed values.
+        total = sum(s.length_m for s in segments)
+        delta = self._total_length - total
+        if abs(delta) > 1e-9:
+            last = segments[-1]
+            new_len = max(1e-6, last.length_m + delta)
+            segments[-1] = StiffenerSegment(
+                length_m=new_len, section_name=last.section_name)
         return StiffenerLayout(
             base_section=self.base_combo.currentText(),
             segments=segments,
