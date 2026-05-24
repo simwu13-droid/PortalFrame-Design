@@ -446,15 +446,17 @@ class PortalFrameQtApp(QMainWindow):
         if apply_column and result.column_layout is not None:
             if allow_splits:
                 ft.column_editor.set_layout(result.column_layout)
+                changed = True
             elif len(result.column_layout.segments) == 1:
                 ft.column_section.set(result.column_layout.segments[0].section_name)
-            changed = True
+                changed = True
         if apply_rafter and result.rafter_layout is not None:
             if allow_splits:
                 ft.rafter_editor.set_layout(result.rafter_layout)
+                changed = True
             elif len(result.rafter_layout.segments) == 1:
                 ft.rafter_section.set(result.rafter_layout.segments[0].section_name)
-            changed = True
+                changed = True
         if changed:
             self._clear_stale_results()
             self.frame_tab.render_requested.emit()
