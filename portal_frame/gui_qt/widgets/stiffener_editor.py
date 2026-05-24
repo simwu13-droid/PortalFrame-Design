@@ -41,27 +41,46 @@ def _color_for_section(name: str, base_name: str) -> str:
 
 
 class SegmentBar(QWidget):
-    """Horizontal colored bar showing segment proportions.
+    """Horizontal colored bar with draggable boundary handles.
 
-    Colours match SECTION_COLORS so the editor and the canvas tell the same
-    visual story: S2=amber, S1=green, base section=blue.
+    Each boundary between segments shows a draggable handle the user can grab
+    to resize adjacent segments. Colours match SECTION_COLORS so the editor
+    and the canvas tell the same visual story: S2=amber, S1=green,
+    base section=blue.
+
+    Emits ``boundary_changed(index, position_m)`` while dragging — index is
+    the boundary between segment[index] and segment[index+1], position_m is
+    the new boundary position along the member (0 → total_length).
     """
+
+    boundary_changed = Signal(int, float)
+
+    HANDLE_HIT_PX = 6     # mouse hit radius around each boundary line
+    HANDLE_W_PX = 4       # visible width of the handle
+    MIN_SEG_M = 0.1       # matches gui/stiffener_editor_logic.MIN_SEG_M
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setFixedHeight(22)
-        self._fracs: list[tuple[float, str]] = []   # [(fraction, section_name), ...]
+        self.setFixedHeight(28)
+        self.setMouseTracking(True)
+        # Stored in metres so pixel/metre conversion stays correct as the
+        # widget is resized.
+        self._segments: list[tuple[float, str]] = []   # [(length_m, name), …]
+        self._total_length: float = 0.0
         self._base_name: str = ""
+        self._hover_handle: int = -1
+        self._drag_handle: int = -1
 
     def update_layout(
         self, layout: StiffenerLayout | None, total_length: float, base_name: str = ""
     ) -> None:
+        self._total_length = float(total_length)
         self._base_name = base_name
         if layout is None or not layout.segments or total_length <= 0:
-            self._fracs = []
+            self._segments = []
         else:
-            self._fracs = [
-                (seg.length_m / total_length, seg.section_name)
+            self._segments = [
+                (seg.length_m, seg.section_name)
                 for seg in layout.segments
                 if seg.length_m > 1e-6
             ]
@@ -71,15 +90,19 @@ class SegmentBar(QWidget):
         painter = QPainter(self)
         w, h = self.width(), self.height()
 
-        if not self._fracs:
+        if not self._segments or self._total_length <= 0:
             painter.fillRect(0, 0, w, h, QColor("#2d2d30"))
             painter.end()
             return
 
+        # Draw segments and remember boundary x-positions for handle drawing.
         x = 0
-        for i, (frac, sec_name) in enumerate(self._fracs):
-            # Last segment takes remaining pixels to avoid rounding gaps.
-            seg_w = (w - x) if i == len(self._fracs) - 1 else max(1, int(frac * w))
+        boundary_xs: list[int] = []
+        for i, (length_m, sec_name) in enumerate(self._segments):
+            frac = length_m / self._total_length
+            # Last segment claims any remaining pixels to avoid rounding gaps.
+            seg_w = (w - x) if i == len(self._segments) - 1 else max(
+                1, int(round(frac * w)))
             color = _color_for_section(sec_name, self._base_name)
             painter.fillRect(x, 0, seg_w, h, QColor(color))
             if seg_w > 40:
@@ -87,8 +110,88 @@ class SegmentBar(QWidget):
                 painter.drawText(x + 2, 0, seg_w - 4, h,
                                  Qt.AlignmentFlag.AlignCenter, sec_name)
             x += seg_w
+            if i < len(self._segments) - 1:
+                boundary_xs.append(x)
+
+        # Draw a handle at each interior boundary.
+        for i, bx in enumerate(boundary_xs):
+            active = (i == self._drag_handle) or (i == self._hover_handle)
+            hx = bx - self.HANDLE_W_PX // 2
+            painter.fillRect(hx, 0, self.HANDLE_W_PX, h,
+                             QColor("#ffffff" if active else "#cccccc"))
+            painter.setPen(QColor("#1e1e1e"))
+            painter.drawRect(hx, 0, self.HANDLE_W_PX - 1, h - 1)
 
         painter.end()
+
+    # ── Mouse interaction ────────────────────────────────────────────
+
+    def _boundary_x_positions(self) -> list[int]:
+        """x-pixel positions of interior segment boundaries (left → right)."""
+        if not self._segments or self._total_length <= 0:
+            return []
+        w = self.width()
+        x = 0
+        out: list[int] = []
+        for i, (length_m, _) in enumerate(self._segments[:-1]):
+            frac = length_m / self._total_length
+            x += max(1, int(round(frac * w)))
+            out.append(x)
+        return out
+
+    def _handle_at(self, x_px: float) -> int:
+        for i, bx in enumerate(self._boundary_x_positions()):
+            if abs(x_px - bx) <= self.HANDLE_HIT_PX:
+                return i
+        return -1
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 (Qt convention)
+        x = event.position().x()
+        if self._drag_handle >= 0:
+            self._emit_drag(x)
+            return
+        h = self._handle_at(x)
+        if h != self._hover_handle:
+            self._hover_handle = h
+            self.setCursor(
+                Qt.CursorShape.SizeHorCursor if h >= 0
+                else Qt.CursorShape.ArrowCursor)
+            self.update()
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt convention)
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        h = self._handle_at(event.position().x())
+        if h >= 0:
+            self._drag_handle = h
+            self.update()
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 (Qt convention)
+        if event.button() == Qt.MouseButton.LeftButton and self._drag_handle >= 0:
+            self._drag_handle = -1
+            self.update()
+
+    def leaveEvent(self, event) -> None:  # noqa: N802 (Qt convention)
+        if self._drag_handle < 0 and self._hover_handle >= 0:
+            self._hover_handle = -1
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+            self.update()
+
+    def _emit_drag(self, x_px: float) -> None:
+        if self._drag_handle < 0 or self._total_length <= 0:
+            return
+        w = self.width()
+        if w <= 0:
+            return
+        idx = self._drag_handle
+        # Cumulative metres at the start of segment[idx] and end of segment[idx+1].
+        before = sum(length for length, _ in self._segments[:idx])
+        through = before + self._segments[idx][0] + self._segments[idx + 1][0]
+        pos_m = (x_px / w) * self._total_length
+        lo = before + self.MIN_SEG_M
+        hi = through - self.MIN_SEG_M
+        pos_m = max(lo, min(hi, pos_m))
+        self.boundary_changed.emit(idx, pos_m)
 
 
 class StiffenerEditor(QWidget):
@@ -126,6 +229,7 @@ class StiffenerEditor(QWidget):
         layout.addLayout(top)
 
         self._bar = SegmentBar()
+        self._bar.boundary_changed.connect(self._on_bar_drag)
         layout.addWidget(self._bar)
 
         self.table = QTableWidget(0, 3)
@@ -243,6 +347,26 @@ class StiffenerEditor(QWidget):
         self._bar.update_layout(
             self.get_layout(), self._total_length, self.base_combo.currentText()
         )
+
+    def _on_bar_drag(self, boundary_index: int, new_pos_m: float) -> None:
+        """Apply a segment-bar drag: rewrite the two cells flanking the boundary.
+
+        Boundary index ``b`` sits between table row ``b`` (its To cell) and
+        row ``b+1`` (its From cell). Both must update together so the
+        adjacent segments resize symmetrically.
+        """
+        new_pos = round(new_pos_m, 2)
+        self.table.blockSignals(True)
+        try:
+            item_to = self.table.item(boundary_index, 1)
+            if item_to is not None:
+                item_to.setText(f"{new_pos:.2f}")
+            item_from = self.table.item(boundary_index + 1, 0)
+            if item_from is not None:
+                item_from.setText(f"{new_pos:.2f}")
+        finally:
+            self.table.blockSignals(False)
+        self.value_changed.emit()
 
     def _cell_text(self, row: int, col: int) -> str:
         item = self.table.item(row, col)
