@@ -50,5 +50,5 @@ def test_add_segment_fires_value_changed(qtbot):
 def test_remove_segment_keeps_at_least_one(qtbot):
     ed = StiffenerEditor(section_names=["A"], base_section="A", total_length_m=6.0)
     qtbot.addWidget(ed)
-    ed.remove_selected_segment()
+    ed.remove_last_segment()
     assert len(ed.get_layout().segments) == 1

@@ -248,13 +248,20 @@ class StiffenerEditor(QWidget):
         # only ever edits the To column. itemChanged propagates a To edit
         # forward to the next row's From, then emits value_changed once.
         self.table.itemChanged.connect(self._on_table_item_changed)
-        layout.addWidget(self.table, stretch=1)
+        layout.addWidget(self.table)
+
+        # The table auto-sizes to row content (no internal scrolling) so 3+
+        # segments are all visible at once.
+        self.table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.table.setEditTriggers(self.table.EditTrigger.DoubleClicked
+                                   | self.table.EditTrigger.SelectedClicked)
 
         btns = QHBoxLayout()
         self.add_btn = QPushButton("+ Add segment")
         self.add_btn.clicked.connect(self.add_segment)
-        self.remove_btn = QPushButton("- Remove selected")
-        self.remove_btn.clicked.connect(self.remove_selected_segment)
+        self.remove_btn = QPushButton("- Remove last row")
+        self.remove_btn.clicked.connect(self.remove_last_segment)
         btns.addWidget(self.add_btn)
         btns.addWidget(self.remove_btn)
         layout.addLayout(btns)
@@ -347,28 +354,21 @@ class StiffenerEditor(QWidget):
         self._refresh_editability()
         self.value_changed.emit()
 
-    def remove_selected_segment(self) -> None:
-        rows = self.table.selectionModel().selectedRows()
-        if not rows or self.table.rowCount() <= 1:
+    def remove_last_segment(self) -> None:
+        """Drop the final segment and extend the new last segment to total_length."""
+        n = self.table.rowCount()
+        if n <= 1:
             return
-        removed_row = rows[0].row()
-        self.table.removeRow(removed_row)
-        # Patch any gap left by the removal: the row that took the removed
-        # row's place still has the old From — sync it to the new previous
-        # row's To (or 0 if the removed row was row 0).
-        if removed_row < self.table.rowCount():
-            prev_to = "0.00"
-            if removed_row > 0:
-                prev_item = self.table.item(removed_row - 1, 1)
-                if prev_item is not None:
-                    prev_to = prev_item.text()
-            self.table.blockSignals(True)
-            try:
-                new_from = self.table.item(removed_row, 0)
-                if new_from is not None:
-                    new_from.setText(prev_to)
-            finally:
-                self.table.blockSignals(False)
+        self.table.removeRow(n - 1)
+        # Extend the new last row to cover the freed length so the layout
+        # still spans the full member.
+        self.table.blockSignals(True)
+        try:
+            new_last = self.table.item(self.table.rowCount() - 1, 1)
+            if new_last is not None:
+                new_last.setText(f"{self._total_length:.2f}")
+        finally:
+            self.table.blockSignals(False)
         self._refresh_editability()
         self.value_changed.emit()
 
@@ -483,6 +483,15 @@ class StiffenerEditor(QWidget):
             else:
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsEditable)
                 item.setForeground(QColor("#dcdcdc"))
+        self._resize_table_to_rows()
+
+    def _resize_table_to_rows(self) -> None:
+        """Size the table so every row is visible without an inner scroll bar."""
+        header_h = self.table.horizontalHeader().height()
+        total = header_h + 2 * self.table.frameWidth()
+        for r in range(self.table.rowCount()):
+            total += self.table.rowHeight(r)
+        self.table.setFixedHeight(max(total, header_h + 24))
 
     def _on_bar_drag(self, boundary_index: int, new_pos_m: float) -> None:
         """Apply a segment-bar drag: rewrite the two cells flanking the boundary.
