@@ -57,6 +57,11 @@ from portal_frame.gui_qt.canvas.load_arrows import (
     render_baselines,
     set_load_scale,
 )
+from portal_frame.gui_qt.canvas.reactions import (
+    clear_reaction_labels,
+    clear_reactions,
+    render_reactions,
+)
 from portal_frame.gui_qt.canvas.sls_overlay import apply_sls_overlay, clear_sls_overlay
 from portal_frame.gui_qt.canvas.uls_overlay import apply_uls_overlay, clear_uls_overlay
 from portal_frame.gui_qt.canvas.world_label import WorldAnchoredLabel
@@ -120,6 +125,7 @@ class FrameCanvas(QWidget):
         self._load_arrow_names: list[str] = []
         self._load_labels: list = []
         self._baseline_names: list[str] = []
+        self._reaction_labels: list = []
         self._geometry_inputs: dict = {}
         self._topology: FrameTopology | None = None
         self._analysis_output: AnalysisOutput | None = None
@@ -140,6 +146,7 @@ class FrameCanvas(QWidget):
         self.hud.uls_toggled.connect(self._redraw_uls)
         self.hud.sls_toggled.connect(self._redraw_sls)
         self.hud.load_arrows_toggled.connect(self._on_load_arrows_toggled)
+        self.hud.reactions_toggled.connect(lambda _: self._redraw_reactions())
 
     # Held-key + scroll scales a diagram type (Tk SCALE_KEYMAP parity:
     # m=Moment, s=Shear, n=Axial, d=Deflection). 'l' is handled separately
@@ -277,6 +284,7 @@ class FrameCanvas(QWidget):
         self._active_case = case_name
         self._redraw_force_diagram()
         self._redraw_load_arrows()
+        self._redraw_reactions()
 
     def clear_analysis(self) -> None:
         """Discard stale analysis results (call when geometry changes)."""
@@ -298,6 +306,9 @@ class FrameCanvas(QWidget):
         self._load_labels = []
         clear_baselines(self.plotter, self._baseline_names)
         self._baseline_names = []
+        clear_reactions(self.plotter)
+        clear_reaction_labels(self._reaction_labels)
+        self._reaction_labels = []
         self.plotter.render()
 
     def set_geometry_inputs(self, inputs: dict) -> None:
@@ -332,6 +343,7 @@ class FrameCanvas(QWidget):
         self._redraw_force_diagram()
         self._redraw_uls()
         self._redraw_sls()
+        self._redraw_reactions()
 
     def showEvent(self, event):  # noqa: N802 — Qt API
         super().showEvent(event)
@@ -368,7 +380,28 @@ class FrameCanvas(QWidget):
         result = self._analysis_output.case_results.get(self._active_case)
         if result is None and self._analysis_output.combo_results:
             result = self._analysis_output.combo_results.get(self._active_case)
+        # For envelope cases fall back to the max curve so callers that expect
+        # a single CaseResult (ULS/SLS overlays) still work.
+        if result is None:
+            pair = self._active_envelope_pair()
+            if pair is not None:
+                result = pair[0]   # max envelope
         return result
+
+    _ENVELOPE_ATTRS = {
+        "ULS Envelope":           "uls_envelope_curves",
+        "SLS Envelope":           "sls_envelope_curves",
+        "SLS Wind Only Envelope": "sls_wind_only_envelope_curves",
+    }
+
+    def _active_envelope_pair(self) -> tuple | None:
+        """Return (max CaseResult, min CaseResult) when an envelope is selected."""
+        if self._analysis_output is None or self._active_case is None:
+            return None
+        attr = self._ENVELOPE_ATTRS.get(self._active_case)
+        if attr is None:
+            return None
+        return getattr(self._analysis_output, attr, None)
 
     def _on_amplitude_changed(self, _dtype: str, _value: float) -> None:
         """Scroll-scale handler: live curve update now, full redraw on settle."""
@@ -401,29 +434,60 @@ class FrameCanvas(QWidget):
             self.plotter.render()
             return
 
-        case = self._active_case_result()
-        if case is None or self._topology is None:
+        # Determine whether we're drawing a single case or an envelope pair.
+        envelope_pair = self._active_envelope_pair()
+        if envelope_pair is not None:
+            draw_cases = list(envelope_pair)   # [max CaseResult, min CaseResult]
+        else:
+            case = self._active_case_result()
+            if case is None or self._topology is None:
+                self.plotter.render()
+                return
+            draw_cases = [case]
+
+        if self._topology is None:
             self.plotter.render()
             return
 
         for diagram_type in active:
             amplitude = self.hud.amplitudes.get(diagram_type, 1.0)
-            if diagram_type == "d":
-                labels = draw_deflection(
-                    self.plotter, self._topology, case, amplitude, parent=self,
-                    render=False, with_labels=not quick,
-                )
-                if not quick:
-                    self._defl_labels = labels
-            else:
-                labels = draw_force_diagram(
-                    self.plotter, self, self._topology, case,
-                    diagram_type, amplitude, render=False, with_labels=not quick,
-                )
-                if not quick:
-                    self._fd_labels.extend(labels)
+            for idx, case in enumerate(draw_cases):
+                with_lbl = not quick and idx == 0  # labels only for first (max) curve
+                if diagram_type == "d":
+                    labels = draw_deflection(
+                        self.plotter, self._topology, case, amplitude, parent=self,
+                        render=False, with_labels=with_lbl,
+                    )
+                    if with_lbl:
+                        self._defl_labels = labels
+                else:
+                    labels = draw_force_diagram(
+                        self.plotter, self, self._topology, case,
+                        diagram_type, amplitude, render=False, with_labels=with_lbl,
+                    )
+                    if not quick:
+                        self._fd_labels.extend(labels)
         # Single render after all diagrams are built — avoids one render per
         # actor (clear) + one per diagram, which thrashed during scroll-scaling.
+        self.plotter.render()
+
+    def _redraw_reactions(self) -> None:
+        clear_reactions(self.plotter)
+        clear_reaction_labels(self._reaction_labels)
+        self._reaction_labels = []
+        if (
+            self.hud.reactions_visible
+            and self._analysis_output is not None
+            and self._topology is not None
+        ):
+            case = self._active_case_result()
+            envelope_pair = self._active_envelope_pair()
+            min_cr = envelope_pair[1] if envelope_pair is not None else None
+            if case is not None:
+                self._reaction_labels = render_reactions(
+                    self.plotter, self, self._topology, case,
+                    min_case_result=min_cr,
+                )
         self.plotter.render()
 
     def _redraw_uls(self) -> None:

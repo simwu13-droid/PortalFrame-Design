@@ -44,6 +44,7 @@ class Hud(QWidget):
     uls_toggled = Signal(bool)
     sls_toggled = Signal(bool)
     load_arrows_toggled = Signal(bool)
+    reactions_toggled = Signal(bool)
     diagram_type_changed = Signal(str)
     amplitude_changed = Signal(str, float)
     normalize_requested = Signal()
@@ -71,6 +72,7 @@ class Hud(QWidget):
         self.uls_visible = False
         self.sls_visible = False
         self.load_arrows_visible = False  # Fix 4: default OFF
+        self.reactions_visible = False
         # Fix 5: multiple simultaneous diagram types
         self.active_diagram_types: set[str] = set()  # all off by default
         self.amplitudes: dict[str, float] = {t: 1.0 for t in DIAGRAM_TYPES}
@@ -111,6 +113,13 @@ class Hud(QWidget):
         self.uls_button.setCheckable(True)
         self.uls_button.clicked.connect(self._on_uls_clicked)
         layout.addWidget(self.uls_button)
+
+        self.reactions_button = QPushButton("R")
+        self.reactions_button.setCheckable(True)
+        self.reactions_button.setChecked(False)
+        self.reactions_button.setToolTip("Toggle support reactions")
+        self.reactions_button.clicked.connect(self._on_reactions_clicked)
+        layout.addWidget(self.reactions_button)
 
         # Fix 5 + Fix 8: diagram buttons come BEFORE scale controls
         self._diagram_buttons: dict[str, QPushButton] = {}
@@ -193,6 +202,10 @@ class Hud(QWidget):
     def _on_load_arrows_clicked(self) -> None:
         self.load_arrows_visible = self.load_arrows_button.isChecked()
         self.load_arrows_toggled.emit(self.load_arrows_visible)
+
+    def _on_reactions_clicked(self) -> None:
+        self.reactions_visible = self.reactions_button.isChecked()
+        self.reactions_toggled.emit(self.reactions_visible)
 
     def set_load_arrows_visible(self, on: bool) -> None:
         """Set load-arrows state programmatically and emit the signal."""

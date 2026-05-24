@@ -687,6 +687,22 @@ class PortalFrameQtApp(QMainWindow):
                 label = f"{name}: {desc}" if desc else name
                 self.case_selector.addItem(label, userData=name)
 
+        # Envelope cases — show only if the output has the curves.
+        _envelope_labels = [
+            ("ULS Envelope",           "uls_envelope_curves"),
+            ("SLS Envelope",           "sls_envelope_curves"),
+            ("SLS Wind Only Envelope", "sls_wind_only_envelope_curves"),
+        ]
+        has_envelopes = any(
+            getattr(output, attr, None) is not None
+            for _, attr in _envelope_labels
+        )
+        if has_envelopes:
+            self.case_selector.insertSeparator(self.case_selector.count())
+            for label, attr in _envelope_labels:
+                if getattr(output, attr, None) is not None:
+                    self.case_selector.addItem(label, userData=label)
+
         # Restore previous selection if still valid; otherwise go to index 0.
         restored = False
         if prev_key:
