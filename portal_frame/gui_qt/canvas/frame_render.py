@@ -25,26 +25,25 @@ NODE_ACTOR = "frame_all_nodes"
 SUPPORT_ACTOR_PREFIX = "support_"
 CANOPY_COLOR = "#7bcfee"   # matches Tk ROLE_COLORS["canopy"]
 
-# Section colour palette — matches gui_qt/widgets/stiffener_editor.py so the
-# canvas and the editor bar are always visually consistent.
+# Section colour palette — matches gui_qt/widgets/stiffener_editor.py exactly
+# so the segment bar in the editor and the canvas members tell the same story.
 _SECTION_COLORS = {
     "S2":       "#e5c07b",   # amber
     "S1":       "#98c379",   # green
-    "fallback": "#888888",
+    "base":     "#7eb6ff",   # blue — section matches the member's base
+    "fallback": "#888888",   # grey — any other section name
 }
 
 
-def _color_for_section(name: str, base_name: str, base_color: str) -> str:
-    """Return a hex colour for a section relative to the member's base section.
-
-    S2/S1 suffix → fixed stiffener palette colour.
-    Matches the base section or is unknown → use the role's base colour.
-    """
+def _color_for_section(name: str, base_name: str) -> str:
+    """Map a section name to a colour using the same rule as the editor bar."""
     if name.endswith("S2"):
         return _SECTION_COLORS["S2"]
     if name.endswith("S1"):
         return _SECTION_COLORS["S1"]
-    return base_color   # base section or unrecognised — keep role colour
+    if name == base_name:
+        return _SECTION_COLORS["base"]
+    return _SECTION_COLORS["fallback"]
 
 
 def _member_color(
@@ -57,20 +56,22 @@ def _member_color(
     section_name: str = "",
     base_col: str = "",
     base_raf: str = "",
+    use_section_palette: bool = False,
 ) -> str:
     """Resolve a member's line colour.
 
-    When section_name is provided (stiffener layouts active), colours are
-    driven by the section suffix (S2=amber, S1=green, base/other=role colour).
+    When use_section_palette=True (stiffener layouts are active), colours are
+    driven by the section name relative to the member's base section, using
+    the same palette as the editor's SegmentBar. Otherwise fall back to the
+    role-based colour (teal columns, blue rafters).
     """
     if member.role == "canopy":
         return CANOPY_COLOR
     is_col = member.role == "column" or abs(ax - bx) < 1e-6
-    base_color = col_color if is_col else raf_color
-    if not section_name:
-        return base_color
-    base_name = base_col if is_col else base_raf
-    return _color_for_section(section_name, base_name, base_color)
+    if use_section_palette and section_name:
+        base_name = base_col if is_col else base_raf
+        return _color_for_section(section_name, base_name)
+    return col_color if is_col else raf_color
 
 
 def render_frame(
@@ -94,9 +95,12 @@ def render_frame(
     raf_color = rafter_color or COLORS["frame_raf"]
 
     # Section assignments — used to colour stiffener sub-members distinctly.
+    # When the topology has more than the two base sections (id 1 + id 2),
+    # stiffener splits are active and we switch to the section palette.
     sec_assignments = topology.section_assignments   # dict[int, str]
     base_col = sec_assignments.get(1, "")
     base_raf = sec_assignments.get(2, "")
+    use_section_palette = len(sec_assignments) > 2
 
     # IDs we'll have after this call.
     new_names = {
@@ -122,6 +126,7 @@ def render_frame(
         color = _member_color(
             member, a.x, b.x, col_color, raf_color,
             section_name=section_name, base_col=base_col, base_raf=base_raf,
+            use_section_palette=use_section_palette,
         )
 
         actor_name = f"{FRAME_ACTOR_PREFIX}{member.id}"
