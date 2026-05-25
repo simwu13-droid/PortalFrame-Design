@@ -15,29 +15,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from portal_frame.gui_qt.section_colors import color_for_section as _color_for_section
 from portal_frame.gui_qt.theme import FONT
 from portal_frame.models.stiffeners import StiffenerLayout, StiffenerSegment
-
-
-# Section colour palette — matches gui/stiffener_editor.py and frame_render.py
-# so the editor bar and canvas are visually consistent.
-SECTION_COLORS = {
-    "S2":       "#e5c07b",   # amber  — heaviest stiffener variant
-    "S1":       "#98c379",   # green  — lighter stiffener variant
-    "base":     "#7eb6ff",   # blue   — base (un-stiffened) section
-    "fallback": "#888888",   # grey   — any other section name
-}
-
-
-def _color_for_section(name: str, base_name: str) -> str:
-    """Return a hex colour for a section name relative to the member's base section."""
-    if name.endswith("S2"):
-        return SECTION_COLORS["S2"]
-    if name.endswith("S1"):
-        return SECTION_COLORS["S1"]
-    if name == base_name:
-        return SECTION_COLORS["base"]
-    return SECTION_COLORS["fallback"]
 
 
 class SegmentBar(QWidget):

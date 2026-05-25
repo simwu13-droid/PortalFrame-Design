@@ -67,6 +67,7 @@ def draw_force_diagram(
     amplitude: float,
     render: bool = True,
     with_labels: bool = True,
+    series_tag: str = "",
 ) -> list[WorldAnchoredLabel]:
     """Draw M / V / N polylines for each member of topology.
 
@@ -77,6 +78,11 @@ def draw_force_diagram(
     drawing several diagrams can batch them into a single render.
     ``with_labels=False`` draws only the curve meshes and creates no
     label widgets — used for the fast live update while scroll-scaling.
+
+    ``series_tag`` lets the caller draw multiple curves of the same
+    diagram type onto the same member without colliding actor names —
+    used when rendering an envelope pair (max + min) so both curves
+    survive instead of the second overwriting the first.
     """
     if diagram_type not in _TYPE_COLORS:
         return []
@@ -136,7 +142,10 @@ def draw_force_diagram(
         n_points = len(points)
         poly.lines = [n_points] + list(range(n_points))
 
-        actor_name = f"{FORCE_DIAGRAM_ACTOR_PREFIX}{diagram_type}_{member_id}"
+        suffix = f"_{series_tag}" if series_tag else ""
+        actor_name = (
+            f"{FORCE_DIAGRAM_ACTOR_PREFIX}{diagram_type}_{member_id}{suffix}"
+        )
         plotter.add_mesh(
             poly,
             color=color,

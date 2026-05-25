@@ -25,25 +25,7 @@ NODE_ACTOR = "frame_all_nodes"
 SUPPORT_ACTOR_PREFIX = "support_"
 CANOPY_COLOR = "#7bcfee"   # matches Tk ROLE_COLORS["canopy"]
 
-# Section colour palette — matches gui_qt/widgets/stiffener_editor.py exactly
-# so the segment bar in the editor and the canvas members tell the same story.
-_SECTION_COLORS = {
-    "S2":       "#e5c07b",   # amber
-    "S1":       "#98c379",   # green
-    "base":     "#7eb6ff",   # blue — section matches the member's base
-    "fallback": "#888888",   # grey — any other section name
-}
-
-
-def _color_for_section(name: str, base_name: str) -> str:
-    """Map a section name to a colour using the same rule as the editor bar."""
-    if name.endswith("S2"):
-        return _SECTION_COLORS["S2"]
-    if name.endswith("S1"):
-        return _SECTION_COLORS["S1"]
-    if name == base_name:
-        return _SECTION_COLORS["base"]
-    return _SECTION_COLORS["fallback"]
+from portal_frame.gui_qt.section_colors import color_for_section as _color_for_section
 
 
 def _member_color(

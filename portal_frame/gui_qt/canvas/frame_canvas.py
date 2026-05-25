@@ -92,6 +92,18 @@ class FrameCanvas(QWidget):
         self.hud = Hud(self)
         self.hud.hide()
 
+        # After every VTK render (pan/rotate/zoom triggers many), the native
+        # OpenGL surface can leave Qt overlay widgets visually trailing. Force
+        # the HUD to repaint and stay on top at the end of each render pass.
+        # NOTE: the EndEvent must be observed on the RENDER WINDOW, not the
+        # interactor — on the interactor it only fires when the interactor
+        # is destroyed.
+        try:
+            self.plotter.render_window.AddObserver(
+                "EndEvent", self._on_vtk_end_render)
+        except Exception:  # noqa: BLE001 — observer is a polish-layer, not load-bearing
+            pass
+
         self._held_key: str | None = None
         self._load_scale: float = 1.0   # `l` + scroll load-arrow length multiplier
         self.plotter.installEventFilter(self)
@@ -355,6 +367,20 @@ class FrameCanvas(QWidget):
         super().resizeEvent(event)
         self._reposition_hud()
 
+    def _on_vtk_end_render(self, *_args) -> None:
+        """Force the HUD overlay to repaint after each VTK render.
+
+        VTK's native OpenGL surface can leave Qt overlay widgets stale or
+        partially clobbered when the camera moves. ``repaint()`` (not
+        ``update()``) is synchronous so the HUD pixels are guaranteed to
+        be redrawn before the next VTK render starts — ``update()`` only
+        queues a paint event, which may not be processed during a tight
+        interaction burst.
+        """
+        if self.hud.isVisible():
+            self.hud.raise_()
+            self.hud.repaint()
+
     def _reposition_hud(self) -> None:
         """Pin the HUD to the top-right corner with a small margin."""
         margin = 8
@@ -449,21 +475,27 @@ class FrameCanvas(QWidget):
             self.plotter.render()
             return
 
+        # When an envelope is active, draw BOTH curves with distinct actor
+        # tags so they don't overwrite each other in pyvista's named-actor
+        # cache, and label both so the user sees max AND min peaks per member.
+        is_envelope = len(draw_cases) > 1
         for diagram_type in active:
             amplitude = self.hud.amplitudes.get(diagram_type, 1.0)
             for idx, case in enumerate(draw_cases):
-                with_lbl = not quick and idx == 0  # labels only for first (max) curve
+                with_lbl = not quick
+                tag = ("max", "min")[idx] if is_envelope else ""
                 if diagram_type == "d":
                     labels = draw_deflection(
                         self.plotter, self._topology, case, amplitude, parent=self,
-                        render=False, with_labels=with_lbl,
+                        render=False, with_labels=with_lbl, series_tag=tag,
                     )
                     if with_lbl:
-                        self._defl_labels = labels
+                        self._defl_labels.extend(labels)
                 else:
                     labels = draw_force_diagram(
                         self.plotter, self, self._topology, case,
                         diagram_type, amplitude, render=False, with_labels=with_lbl,
+                        series_tag=tag,
                     )
                     if not quick:
                         self._fd_labels.extend(labels)

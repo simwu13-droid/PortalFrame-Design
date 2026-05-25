@@ -459,8 +459,18 @@ class PortalFrameQtApp(QMainWindow):
                 ft.rafter_section.set(result.rafter_layout.segments[0].section_name)
                 changed = True
         if changed:
+            # Cancel the frame_tab debounced render timer started by
+            # set_layout / combo.set above — without this, the timer fires
+            # ~350 ms after we return and re-runs _on_render, which calls
+            # _clear_stale_results() and wipes the analysis output we are
+            # about to compute below.
+            ft._render_timer.stop()
             self._clear_stale_results()
             self.frame_tab.render_requested.emit()
+            # Re-run the analysis automatically so the canvas force/deflection
+            # diagrams update to reflect the newly-adopted layout — the
+            # optimiser only kept the winning layout, not its AnalysisOutput.
+            self._on_analyse()
 
     def _open_member_popout(self, mid: int) -> None:
         """Open the per-member detail dialog on canvas double-click."""

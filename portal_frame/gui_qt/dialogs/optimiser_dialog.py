@@ -188,7 +188,7 @@ class OptimiserDialog(QDialog):
         g.addWidget(QLabel("CPU cores"), 3, 0)
         self._workers = QComboBox()
         self._workers.addItems([str(i) for i in range(1, cpu_max + 1)])
-        self._workers.setCurrentText(str(min(4, cpu_max)))
+        self._workers.setCurrentText(str(cpu_max))
         g.addWidget(self._workers, 3, 1)
         g.addWidget(QLabel(f"(machine has {cpu_max})"), 3, 2, 1, 2)
 

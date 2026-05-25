@@ -369,9 +369,16 @@ Why metaheuristics (GA, simulated annealing, surrogate models) are intentionally
 ### MAX_CANDIDATES soft cap
 `MAX_CANDIDATES = 50000` — bounds the size of the predicted-mass sort key precomputation, not the number of FEM solves. The hybrid algorithm short-circuits well before evaluating the whole space.
 
+### Asymmetric-side layout (CRITICAL — mono-pitch and asymmetric gable)
+`score_layout` and `_predict_mass` both call `_apply_layouts_to_geometry()` which builds a **scaled right-side layout** whenever the two sides have different lengths:
+- **Mono-pitch**: right column length = `geom.ridge_height` (left column = `eave_height`). `mirror_columns=False` and `column_stiffeners_right` is auto-derived from `column_stiffeners` via `_scale_layout_to_length()` (segment lengths scaled proportionally, sections preserved).
+- **Asymmetric gable** (`roof_pitch_2 ≠ roof_pitch`): left and right rafter lengths differ → `mirror_rafters=False` and `rafter_stiffeners_right` is built the same way.
+
+Without this, the un-laid-out side keeps the user's **base section name** (e.g. `"50x1"`). If that base has no span-table data, the right column's ULS check returns `NO_DATA` and EVERY candidate fails — producing the misleading "No passing layout" result even when manual layouts pass. Symptom: optimiser succeeds with one base section selected but fails with another, even though the ticked candidate family is identical.
+
 ### GUI (`gui/dialogs/optimiser_dialog.py`)
 - **Default-tick related sections**: `_related_to_base(base_name, all_names)` extracts the leading numeric stem (regex `^\d+`) and matches any section starting with that stem followed by a non-digit (or end). So base `63020N` ticks `63020N, 63020S1, 63020S2`; `50020` does not match `500200`.
-- **CPU cores combobox**: populated `1..os.cpu_count()` with `(machine has N)` hint. Default `min(4, cpu_count)`.
+- **CPU cores combobox**: populated `1..os.cpu_count()` with `(machine has N)` hint. Default = `cpu_count` (max).
 - **Live elapsed timer**: right-aligned label updated every 100 ms via `self.after(100, _tick_elapsed)`. Stopped on finish/cancel/error via `_stop_timer`. Final elapsed locks in next to the result message.
 - **Accept/Cancel flow**: after a successful run, the Run button relabels to **Accept** and the dialog stays open. Result is only applied via `_on_accept` calling `on_result(result)`. Cancel discards without applying. If no layout passed, Run stays as Run so the user can retune and re-run.
 
@@ -393,6 +400,22 @@ Canvas-drawn heads-up display in top-right corner. Layout (left to right):
 Overlay state is single-slot (`_overlay_mode: "off" | "uls" | "sls"`), giving mutual exclusion for free.
 
 HUD buttons support optional tooltips (hover text drawn as canvas items, chained via `add="+"` on Enter/Leave handlers). All annotation labels (dimensions, ULS capacity, SLS badges) are draggable — offsets persist across redraws and overlay toggles.
+
+## Qt Canvas Gotchas (PySide6 + PyVista/VTK)
+
+### Envelope force diagrams — actor name collision
+`draw_force_diagram` / `draw_deflection` build actor names from `member_id` + diagram type. When the canvas draws an envelope (ULS Envelope / SLS Envelope), the renderer calls these functions TWICE per member — once for the max curve, once for the min. Pyvista's `add_mesh(name=...)` is **replace-in-place**, so the second call overwrites the first and only one envelope curve is visible. Both `draw_force_diagram` and `draw_deflection` accept a `series_tag` param (`"max"` / `"min"`) which is suffixed onto the actor name to keep both curves alive. The caller in `frame_canvas._redraw_force_diagram` passes distinct tags when `len(draw_cases) > 1`.
+
+### Section colour palette — hash-based, not suffix-based
+`gui_qt/section_colors.py::color_for_section(name)` uses an MD5 hash over a 10-colour palette so the same name always maps to the same colour and different names rarely collide. The earlier suffix-based mapping (`name.endswith("S1")` → green, `"S2"` → amber) mistakenly assigned the same colour to e.g. `63020S1` and `650180295S1`. Both the editor's `SegmentBar` and the canvas's `frame_render._color_for_section` import this single helper so the editor bar, table chips, and canvas members tell the same visual story.
+
+### HUD overlay artifacts after pan/rotate
+`QtInteractor` paints to a **native OpenGL surface** that bypasses Qt's normal Z-compositor. Qt overlay widgets (the HUD) can be visually clobbered as the camera moves. Two fixes are layered:
+1. `WA_AlwaysStackOnTop` on the HUD (defensive — strictly only valid for `QOpenGLWidget`, but documents intent).
+2. **VTK render-end observer** on `plotter.render_window` (NOT `plotter.iren` — on the interactor `EndEvent` only fires at destruction). The observer calls `hud.raise_()` + `hud.repaint()` after every VTK render. Use `repaint()` (synchronous), not `update()` (queues a paint event that may never run during a tight VTK interaction burst).
+
+### Debounced render timer can clobber explicit analysis
+`frame_tab` has a 350 ms debounced `_render_timer` started by `value_changed`/`_schedule_render`. Any caller that sets editor state synchronously and then runs `_on_analyse()` immediately MUST also call `frame_tab._render_timer.stop()` first — otherwise the timer fires after the function returns, re-runs `_on_render` → `_clear_stale_results()`, and wipes the freshly-computed `_last_output`. See `_apply_optimiser_result` for the pattern.
 
 ## Testing
 - Unit tests: `python -m pytest tests/ -v` (223 tests covering standards, models, output, crane, PyNite solver, CFS checks incl. shear, serviceability)

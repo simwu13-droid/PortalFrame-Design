@@ -53,6 +53,12 @@ class Hud(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
+        # VTK's QtInteractor paints to a native OpenGL surface that bypasses
+        # Qt's normal Z-compositor — without WA_AlwaysStackOnTop, child Qt
+        # widgets drawn over it can get clobbered when the camera rotates or
+        # pans and frame geometry crosses the HUD region.
+        self.setAttribute(Qt.WidgetAttribute.WA_AlwaysStackOnTop, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, False)
         self.setStyleSheet(
             "Hud { background: rgba(45, 45, 48, 220); border-radius: 4px; }"
             "QPushButton {"

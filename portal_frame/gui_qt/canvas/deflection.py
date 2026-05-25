@@ -67,6 +67,7 @@ def draw_deflection(
     parent: QWidget | None = None,
     render: bool = True,
     with_labels: bool = True,
+    series_tag: str = "",
 ) -> list[WorldAnchoredLabel]:
     """Draw deflected polyline per member based on station displacements.
 
@@ -124,7 +125,8 @@ def draw_deflection(
         arr = np.array(pts, dtype=float)
         poly = pv.lines_from_points(arr)
 
-        actor_name = f"{DEFLECTION_ACTOR_PREFIX}{member_id}"
+        suffix = f"_{series_tag}" if series_tag else ""
+        actor_name = f"{DEFLECTION_ACTOR_PREFIX}{member_id}{suffix}"
         plotter.add_mesh(
             poly,
             color=_DEFL_COLOR,
