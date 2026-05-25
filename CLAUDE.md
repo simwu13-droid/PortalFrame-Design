@@ -15,12 +15,23 @@ new functional requirements get `FR-*` IDs in PRD.md; architectural or layer
 changes update ARCHITECTURE.md. Flag any request that conflicts with these
 documents rather than silently diverging.
 
-The UI has migrated from Tkinter (`gui/`, mature reference) to Qt
+The UI has migrated from Tkinter (`gui/`, FROZEN reference) to Qt
 (`gui_qt/`, PySide6 + PyVista/VTK, active target). M7 (canopy port) is
 complete and tagged `qt-m7-complete`. M8 (Member Optimiser dialog port) is
 complete — Qt UI now has full feature parity with Tk. Qt tab order:
 Frame · Gravity · Wind · Earthquake · Crane · Deflection · Combos.
 See ARCHITECTURE.md §13 for full migration status.
+
+> **⚠️ TK DELETION REMINDER (2026-08-25):** The Tkinter UI (`portal_frame/gui/`,
+> `portal_frame/run_gui.py`, `portal_frame_gui.py`) was frozen on 2026-05-25 as
+> a 3-month read-only reference. **On or after 2026-08-25, remind the user that
+> Tk is scheduled for deletion** — extract the pure-logic modules still imported
+> by tests (`gui.diagram_controller.synthesise_envelope_reactions`,
+> `gui.stiffener_editor_logic`, `gui.widgets._filter_substring`) into proper
+> homes under `analysis/` / helpers, delete `portal_frame/gui/`, delete the
+> Tk entry points, drop `tests/test_preview.py`, and resolve
+> ARCHITECTURE.md §14 dual-UI debt item. Do NOT edit code in `gui/` during the
+> freeze — if you catch yourself about to, redirect to `gui_qt/` instead.
 
 ## Commands
 
