@@ -308,7 +308,7 @@ The product is mid-migration from the Tkinter UI (`gui/`) to a PySide6 + PyVista
 
 **Rationale.** PyVista/VTK provides a true 3D-capable viewport — the prerequisite for the planned integration with the `cad3d` 3D-modelling effort. Tkinter's `Canvas` is 2D-only and cannot support that direction.
 
-**Status (2026-05-22).**
+**Status (2026-05-25).**
 - Milestones **M0–M5 are tagged complete** (`qt-m0-complete` … `qt-m5-complete`): application skeleton, world-anchored-label spike, the Frame / Wind / Earthquake / Crane input tabs, and the canvas with force and deflection diagrams.
 - **M6 — the feature-parity block** (base supports, load arrows, save/load, SpaceGass export, Combos tab, reactions CSV, stiffener segments) — is implemented and committed on `feature/qt-ui-foundation` (not yet tagged), followed by ongoing UI-polish, performance, and refactor work.
 - **M7 — Canopy port** — implemented and committed on `feature/qt-ui-foundation` (`qt-m7-complete`).
@@ -320,6 +320,13 @@ The product is mid-migration from the Tkinter UI (`gui/`) to a PySide6 + PyVista
   - Wiring: `frame_tab.optimise_requested` signal → `app._open_optimiser` / `_apply_optimiser_result`
   - Effective-length fallback: `L_col = eave_height`, `L_raf = 1.5` (mirrors the Qt design-check path; no separate Le inputs in the Qt UI).
 - **M8 closes the last feature-parity gap.** The Qt UI is now the full replacement for the Tk reference implementation.
+- **M8 polish pass (2026-05-25).** Post-M8 fixes hardening the Qt canvas and optimiser:
+  - **Optimiser asymmetric-side fix.** `score_layout` / `_predict_mass` now share `_apply_layouts_to_geometry()` which builds a scaled `column_stiffeners_right` for mono-pitch and a scaled `rafter_stiffeners_right` for asymmetric gable. Without this, the un-laid-out side kept the user's base section, causing `NO_DATA` capacity checks when the base had no span-table entry (e.g. "50x1") and producing misleading "No passing layout" results.
+  - **Envelope dual curves.** `draw_force_diagram` / `draw_deflection` accept a `series_tag` so envelope max + min curves get distinct actor names and don't overwrite each other in pyvista's named-actor cache. Both curves labelled.
+  - **Section colours.** New `gui_qt/section_colors.py` — hash-based palette. Same name → same colour, different names rarely collide (fixes `63020S1` and `650180295S1` sharing green under the old suffix-based rule). Editor `SegmentBar` and canvas `frame_render` import the single helper.
+  - **Auto-rerun analysis after optimiser accept.** `_apply_optimiser_result` stops the 350 ms frame-tab debounce timer and calls `_on_analyse` so force diagrams update without a manual Analyse click.
+  - **HUD overlay polish.** Render-end observer on `plotter.render_window` (not interactor) + `hud.repaint()` keeps the overlay crisp during pan/zoom that crosses the HUD region.
+  - CPU-cores default in the optimiser dialog raised to the machine maximum.
 
 **Invariants held during the migration.**
 - Both UIs share the entire core unchanged — only `gui/` and `gui_qt/` differ. The UI toolkit never changes a computed result or an exported file (PRD NFR-UI-1).
