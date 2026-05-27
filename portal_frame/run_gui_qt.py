@@ -19,9 +19,16 @@ def _register_bundled_fonts() -> None:
     if not _FONTS_DIR.exists():
         return
     from PySide6.QtGui import QFontDatabase
+    attempted = 0
+    failed = 0
     for path in _FONTS_DIR.iterdir():
         if path.suffix.lower() in (".ttf", ".woff2", ".otf"):
-            QFontDatabase.addApplicationFont(str(path))
+            attempted += 1
+            if QFontDatabase.addApplicationFont(str(path)) == -1:
+                failed += 1
+    if failed:
+        print(f"[fonts] warning: {failed}/{attempted} bundled fonts failed to register",
+              file=sys.stderr)
 
 
 def main() -> int:
@@ -29,6 +36,7 @@ def main() -> int:
     app = QApplication.instance() or QApplication(sys.argv)
     _register_bundled_fonts()
     from portal_frame.gui_qt.app import main as app_main
+    assert QApplication.instance() is app, "gui_qt.app.main() must reuse the existing QApplication"
     return app_main()
 
 

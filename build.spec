@@ -23,7 +23,7 @@ if os.path.isfile(span_table_src):
 # the top of build.spec for the CFS span table.
 fonts_src = os.path.join(os.path.dirname(os.path.abspath(SPEC)), "portal_frame", "gui_qt", "fonts")
 if os.path.isdir(fonts_src):
-    for fname in os.listdir(fonts_src):
+    for fname in sorted(os.listdir(fonts_src)):
         if fname.lower().endswith((".ttf", ".woff2", ".otf")):
             datas.append((os.path.join(fonts_src, fname), "portal_frame/gui_qt/fonts"))
 

@@ -79,6 +79,11 @@ COLORS = {
     "analyse_btn":       "#2d7d46",
     "analyse_btn_hover": "#38a055",
     "canvas_grid":  "#2a2a3e",
+
+    # Scrollbar handle (idle / hover) — kept as tokens so the QSS below
+    # doesn't drift away from the "no raw hex outside this file" rule.
+    "scrollbar":       "#333",
+    "scrollbar_hover": "#444",
 }
 
 # Font family names (set after QFontDatabase registration in run_gui_qt.main)
@@ -92,9 +97,9 @@ def font(size: int = 13, weight: int = QFont.Weight.Normal,
     """Construct a tokenised QFont. Use this instead of QFont(...) directly.
 
     `tabular=True` enables OpenType `tnum` for tabular numerics (Qt 6.6+).
-    Falls back to plain font on older Qt. `letter_spacing_em` applies
-    QFont.AbsoluteSpacing equivalent (Qt has no em-spacing, so we
-    convert via the size in pt → 1 em ≈ size pixels).
+    Falls back to plain font on older Qt. `letter_spacing_em` is applied
+    as `QFont.SpacingType.PercentageSpacing` where each `em` adds 100%
+    extra tracking (close enough to CSS `em` for headings/eyebrows).
     """
     f = QFont(family, size)
     f.setWeight(weight)
@@ -184,18 +189,18 @@ QScrollBar:vertical {{
     margin: 0;
 }}
 QScrollBar::handle:vertical {{
-    background: #333;
+    background: {COLORS["scrollbar"]};
     border-radius: 4px;
     min-height: 28px;
     margin: 2px;
 }}
-QScrollBar::handle:vertical:hover {{ background: #444; }}
+QScrollBar::handle:vertical:hover {{ background: {COLORS["scrollbar_hover"]}; }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
 QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 0; }}
 QScrollBar::handle:horizontal {{
-    background: #333; border-radius: 4px; min-width: 28px; margin: 2px;
+    background: {COLORS["scrollbar"]}; border-radius: 4px; min-width: 28px; margin: 2px;
 }}
-QScrollBar::handle:horizontal:hover {{ background: #444; }}
+QScrollBar::handle:horizontal:hover {{ background: {COLORS["scrollbar_hover"]}; }}
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; }}
 
 /* Generic buttons (overridden by FsBtnPrimary / FsBtnGhost when used). */
@@ -214,13 +219,13 @@ QPushButton:pressed {{ background: rgba(255,255,255,0.07); }}
 QPushButton:disabled {{ color: {COLORS["steel03"]}; }}
 
 /* Status bar */
+/* letter-spacing applied programmatically — see Chunk 3 TopBar */
 QStatusBar {{
     background: {COLORS["bg"]};
     color: {COLORS["steel04"]};
     border-top: 1px solid {COLORS["rule"]};
     font-family: "{FONT_DETAIL}";
     font-size: 11px;
-    letter-spacing: 0.06em;
 }}
 
 /* Menu (during transition; will fade as more goes into TopBar). */
