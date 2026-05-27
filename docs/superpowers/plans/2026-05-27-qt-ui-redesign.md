@@ -108,6 +108,20 @@ Hard-edged industrial. Never use 6 px or 8 px.
 
 ---
 
+### A note on Qt typography (READ BEFORE WRITING PRIMITIVES)
+
+Qt's QSS is a subset of CSS. The following CSS properties **are not supported** in Qt stylesheets and will be silently ignored:
+
+- `font-variant-numeric` (tabular nums) — use `theme.font(tabular=True)` programmatically.
+- `letter-spacing` — use `theme.font(letter_spacing_em=N)` programmatically.
+- `box-shadow` — for halos, use `QGraphicsDropShadowEffect`; for outlines, use a paintEvent override.
+- `transition` — use `QPropertyAnimation`.
+- `outline` — works on some widgets, fails silently on others. Don't rely on it.
+
+Every primitive in this plan that needs letter-spacing or tabular nums calls the `font()` helper from `theme.py` and applies the result via `widget.setFont(...)`. The stylesheet string only handles colour/background/border/border-radius/padding/font-family/font-size/font-weight — properties Qt actually honours.
+
+When you see `font-family: 'X'; font-size: Ypx; font-weight: Z;` in a stylesheet snippet below, that's the safe subset. When you see `letter-spacing:` or `font-variant-numeric:` in any snippet I've written below, that's a bug — replace with `widget.setFont(theme.font(...))`.
+
 ## Primitive Catalogue (`gui_qt/widgets/fs/`)
 
 A new package containing the design system primitives. Every UI surface composes from these — never style fields/buttons inline in feature widgets.
@@ -205,11 +219,31 @@ tests/test_app_shell_smoke.py
 - **All primitives radius 2 px.** Everything else radius 0.
 - **Numerics in Display Pro tabular-nums**, not mono. Mono is reserved for eyebrows / units / IDs / clauses.
 
+## Risks (read before starting)
+
+These risks are not bugs in the plan — they are areas where the implementer should expect to need adjustment during execution. Flag any to the user immediately if hit:
+
+- **VTK / OpenGL overlay interactions.** The plan removes the floating HUD (and with it the `render_window.EndEvent → hud.repaint()` defence). But it introduces new Qt widgets layered over the canvas: `EmptyState`, `MemberBanner`, `MemberBadges`, and possibly the DimEditor popover. On Windows these can suffer from the same z-order / repaint-timing class of bug. If any of them flicker, leave trails, or "disappear behind the canvas" during pan/zoom, reinstate a `render_window.EndEvent` observer that calls `repaint()` on each overlay. The badge widgets are anchored to world coords via `WorldAnchoredLabel`, which already handles this for its own painter — verify the new badges inherit that, don't rebuild from scratch.
+- **Bundled font resolution on Windows.** The plan assumes `QFontDatabase.addApplicationFont()` resolves the family names exactly as declared by the .ttf/.woff2 internal name table. If `QFont("Neue Haas Grotesk Display Pro")` falls back to a system font at runtime (most commonly because the bundle uses a different internal family name, or because the .woff2 loader fails on Qt for Windows), every fontFamily reference downstream silently degrades. After Task 1.3, the implementer must log `QFontDatabase.families()` and assert the bundled families appear. If a family is missing, switch the path to load via `QRawFont.fromFont(...)` or fall back to whichever variant did register.
+- **Splitter animation via `maximumWidth`.** The rail collapse animates the right widget's `maximumWidth` rather than calling `splitter.setSizes()`. This works on Windows but can let the centre column briefly over-expand mid-animation. If visual jitter appears, switch to animating `splitter.setSizes()` directly via a `QVariantAnimation` driving an `update_sizes(int)` slot.
+- **QSS feature coverage.** Qt's QSS is a SUBSET of CSS. The plan deliberately avoids `box-shadow` and `transition` and `font-variant-numeric` in stylesheets — these are unsupported. Where the prototype uses them, the plan uses programmatic Qt APIs instead. If you find yourself wanting to "just add it to the stylesheet", check it actually applies before committing.
+
 ---
 
 ## Chunks
 
 Eleven chunks. Each is one logically-committable unit. Subagent-driven mode dispatches one task at a time per chunk; the chunks can also be merged in parallel branches if needed.
+
+### Preflight (applies to EVERY task that modifies an existing file)
+
+Before applying any task that touches an existing file, the implementer MUST:
+
+1. Read the current contents of every file the task lists under "Files: Modify". Do not trust the line numbers I cite — they may have drifted.
+2. Confirm every attribute / method / signal name referenced in the task's code blocks actually exists on the current object. If it doesn't, STOP and surface the mismatch to the user before guessing.
+3. If the task says "replace the `QTabWidget` block" or similar — locate that block; if the structure has changed, surface the difference, don't improvise.
+4. For widget creation tasks: launch the GUI briefly with `python -m portal_frame.run_gui_qt` and confirm the surface you're about to change still renders today. If it's already broken, fix that FIRST before stacking new changes.
+
+This preflight is the antidote to the plan being written without full access to the current file contents.
 
 Index:
 1. Fonts + tokens + global QSS
@@ -230,21 +264,26 @@ Index:
 
 Goal: bundle brand fonts, replace `theme.py` wholesale, register fonts at startup, bundle into PyInstaller. App should launch with the new colours/fonts even though every widget still has old layout.
 
+### Task 1.0: Preflight — confirm font bundle source
+
+- [ ] **Step 1: List the source bundle to confirm it's present and complete.**
+
+```powershell
+Get-ChildItem "Examples\portal-frame-design Claude design UI\project\brand\fonts\"
+```
+
+Expected: Neue Haas Display files (`.ttf`) and PP Supply Sans files (`.woff2`). If empty or missing, STOP and ask the user — the redesign cannot proceed without these.
+
 ### Task 1.1: Copy bundled font files into the repo
 
 **Files:**
-- Create: `portal_frame/gui_qt/fonts/NeueHaasDisplayLight.ttf` and 7 others
-- Create: `portal_frame/gui_qt/fonts/PPSupplySans-Regular.woff2` and 4 others
+- Create: `portal_frame/gui_qt/fonts/` populated from the brand bundle.
 
 - [ ] **Step 1: Create the destination folder.**
-
-Run from repo root:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path "portal_frame\gui_qt\fonts"
 ```
-
-Expected: directory exists.
 
 - [ ] **Step 2: Copy font files from the prototype bundle.**
 
@@ -259,7 +298,7 @@ Copy-Item -Force "Examples\portal-frame-design Claude design UI\project\brand\fo
 Get-ChildItem portal_frame\gui_qt\fonts\
 ```
 
-Expected output: 9 NeueHaasDisplay*.ttf files (Light/Roman/Medium/Bold + Italic variants, optional Thin) and 5 PPSupplySans-*.woff2 files (Ultralight, Light, Regular, Medium, Bold). If only some are present, that's acceptable — we use Light/Roman/Medium/Bold of Display Pro and Regular/Medium of Supply Sans.
+Expected: at minimum the 4 core Neue Haas Display weights — `NeueHaasDisplayLight.ttf`, `NeueHaasDisplayRoman.ttf`, `NeueHaasDisplayMedium.ttf`, `NeueHaasDisplayBold.ttf` (italic variants optional) — and at minimum `PPSupplySans-Regular.woff2`, `PPSupplySans-Medium.woff2` (Ultralight/Light/Bold optional). If a core weight is missing, STOP and ask the user.
 
 - [ ] **Step 4: Commit.**
 
@@ -295,6 +334,7 @@ COLORS = {
     "steel04":      "#CDCDCD",
     "white":        "#FFFFFF",
     "energy":       "#00F093",
+    "energy_hover": "#1AFFA1",      # 8% brightness lift; NOT for primary fills
 
     # App-specific surfaces (dark-app adaptation)
     "bg":           "#1a1a1a",
@@ -341,14 +381,30 @@ FONT_DETAIL  = "PP Supply Sans"
 
 
 def font(size: int = 13, weight: int = QFont.Weight.Normal,
-         family: str = FONT_DISPLAY, mono: bool = False) -> QFont:
-    """Construct a tokenised QFont. Use this instead of QFont(...) directly."""
+         family: str = FONT_DISPLAY, tabular: bool = False,
+         letter_spacing_em: float = 0.0) -> QFont:
+    """Construct a tokenised QFont. Use this instead of QFont(...) directly.
+
+    `tabular=True` enables OpenType `tnum` for tabular numerics (Qt 6.6+).
+    Falls back to plain font on older Qt. `letter_spacing_em` applies
+    QFont.AbsoluteSpacing equivalent (Qt has no em-spacing, so we
+    convert via the size in pt → 1 em ≈ size pixels).
+    """
     f = QFont(family, size)
     f.setWeight(weight)
     f.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
-    if mono:
-        # Display Pro w/ tabular-nums; we don't switch family.
-        f.setFeatures(["tnum"]) if hasattr(f, "setFeatures") else None
+    # OpenType tabular nums. Qt 6.6+ has QFont.setFeature(QFont.Tag, int);
+    # silently skip if the API isn't present (Qt 6.5 etc.).
+    if tabular:
+        try:
+            tag = QFont.Tag("tnum")              # Qt 6.6+
+            f.setFeature(tag, 1)
+        except (AttributeError, TypeError):
+            pass
+    if letter_spacing_em:
+        # PercentageSpacing: 100 = normal, 116 = +16% (matches CSS 0.16em).
+        f.setLetterSpacing(QFont.SpacingType.PercentageSpacing,
+                           100.0 + letter_spacing_em * 100.0)
     return f
 
 
@@ -356,11 +412,13 @@ def font(size: int = 13, weight: int = QFont.Weight.Normal,
 FONT = font(13)
 FONT_BOLD = font(13, weight=QFont.Weight.Medium)
 FONT_HEADER = font(14, weight=QFont.Weight.Medium)
-FONT_TITLE = font(20)
+FONT_TITLE = font(20, tabular=True)              # numerics: tabular nums
 FONT_SMALL = font(12)
-FONT_DETAIL_FONT = font(11, family=FONT_DETAIL)
-FONT_EYEBROW = font(11, family=FONT_DETAIL)
-FONT_MONO = font(11, family=FONT_DETAIL)  # alias for legacy callers
+FONT_DETAIL_FONT = font(11, family=FONT_DETAIL,
+                       letter_spacing_em=0.08)
+FONT_EYEBROW = font(11, family=FONT_DETAIL,
+                    letter_spacing_em=0.16)
+FONT_MONO = font(11, family=FONT_DETAIL)         # alias for legacy callers
 
 
 # ── Global QSS ─────────────────────────────────────────────────────────
@@ -509,7 +567,7 @@ LOAD_ARROW_COLORS = {
 python -m pytest tests/ -x -q
 ```
 
-Expected: all 553 tests pass (the tests don't assert on specific hex values).
+Expected: every previously-passing test still passes. Record the count BEFORE making theme changes so you have a baseline (`python -m pytest tests/ --collect-only -q | Select-String "test"` → count).
 
 - [ ] **Step 3: Commit.**
 
@@ -609,8 +667,11 @@ Expected: lines showing `datas = []` (declared at top) and `datas` passed to `An
 Insert these lines just before `a = Analysis(`:
 
 ```python
-# Bundle the brand fonts so PyInstaller-built .exe has the same look
-# even on machines that don't have the fonts installed.
+# Bundle the brand fonts so the PyInstaller-built .exe has the same
+# look even on machines that don't have the fonts installed.
+# Note: `SPEC` is a global PyInstaller injects into every .spec file
+# (it holds the spec file's own path). Same pattern already used at
+# the top of build.spec for the CFS span table.
 fonts_src = os.path.join(os.path.dirname(os.path.abspath(SPEC)), "portal_frame", "gui_qt", "fonts")
 if os.path.isdir(fonts_src):
     for fname in os.listdir(fonts_src):
@@ -838,8 +899,15 @@ class FsSection(QWidget):
 ```python
 """FsField — Label · QLineEdit (numeric) · Unit.
 
-Grid: 112 / 1fr / 36. Focus state replaces border with Energy + 2 px halo.
-Emits `value_changed(float)` whenever the user commits a new value.
+Grid: 112 / 1fr / 36. Emits `value_changed(float)` whenever the user
+commits a new value.
+
+Focus state: the border colour swaps from `rule` to `energy`. Qt has
+no CSS `box-shadow`, so the "halo" effect from the prototype is
+approximated as a border-colour change only. If a true halo is needed
+later, wrap the QLineEdit in a parent widget and apply
+QGraphicsDropShadowEffect on focus (deferred — visual fidelity vs
+complexity trade-off the user accepted at design time).
 """
 from __future__ import annotations
 
@@ -957,8 +1025,6 @@ class FsField(QWidget):
 
 ```python
 # tests/test_fs_select.py
-from PySide6.QtCore import Qt
-from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from portal_frame.gui_qt.widgets.fs.select import FsSelect
@@ -1579,7 +1645,7 @@ class FsBtnPrimary(QPushButton):
             f"  font-size: {size};"
             f"  font-weight: 500;"
             f"}}"
-            f"QPushButton:hover {{ background: #1AFFA1; }}"
+            f"QPushButton:hover {{ background: {T['energy_hover']}; }}"
             f"QPushButton:disabled {{"
             f"  background: {T['steel02']};"
             f"  color: {T['steel03']};"
@@ -1635,7 +1701,7 @@ Expected: python alive, no Traceback. The old tabs/canvas still appear (we haven
 python -m pytest tests/ -x -q
 ```
 
-Expected: 555 tests pass (553 existing + 2 new in test_fs_select.py).
+Expected: every previously-passing test still passes, plus the 2 new ones in `test_fs_select.py`.
 
 - [ ] **Step 4: Commit the whole `fs/` package.**
 
@@ -1826,12 +1892,14 @@ class TopBar(QWidget):
 """Empty-state overlay — shown over the canvas before any analysis ran.
 
 Per pf-app.jsx: rgba bg + hairline border + eyebrow + instruction text.
-The overlay sits at canvas centre, has pointerEvents auto on the inner
-panel so clicks inside it don't fall through to VTK.
+The overlay sits at canvas centre. It is a child of the canvas widget
+and installs an event filter on the canvas so it automatically follows
+resize events (splitter drags, window resize). Parent must call
+``setVisible(False)`` to hide once analysis completes.
 """
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout, QWidget
 
 from portal_frame.gui_qt.widgets.fs.eyebrow import FsEyebrow
@@ -1839,9 +1907,12 @@ from portal_frame.gui_qt.widgets.fs.tokens import T, FONTS
 
 
 class EmptyState(QWidget):
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
+        # Overlay itself is transparent to clicks (so the canvas still
+        # gets mouse events); only the inner panel intercepts.
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
         outer = QVBoxLayout(self)
         outer.setAlignment(Qt.AlignmentFlag.AlignCenter)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -1864,12 +1935,20 @@ class EmptyState(QWidget):
         msg.setWordWrap(True)
         msg.setStyleSheet(
             f"color: {T['steel04']};"
-            f"font-family: '{FONTS['text']}'; font-size: 13px; line-height: 1.4;"
+            f"font-family: '{FONTS['text']}'; font-size: 13px;"
         )
         msg.setMaximumWidth(360)
         pl.addWidget(msg)
-
         outer.addWidget(panel)
+
+        # Track parent resize so the overlay always fills the canvas.
+        parent.installEventFilter(self)
+        self.setGeometry(parent.rect())
+
+    def eventFilter(self, obj, event):  # noqa: N802
+        if event.type() == QEvent.Type.Resize and obj is self.parent():
+            self.setGeometry(obj.rect())
+        return False
 ```
 
 ### Task 3.3: `Splitter` for resizable left rail
@@ -3152,7 +3231,140 @@ git add portal_frame/gui_qt/tabs/<file>.py
 git commit -m "refactor(qt): port <tab> tab to FS primitives"
 ```
 
-(Apply Steps 1–6 separately for each of the 7 tabs.)
+---
+
+### Task 6.1 — Frame tab
+
+**Preflight:** Read `portal_frame/gui_qt/tabs/frame_tab.py` in full. Note current `get_inputs()` return keys — those keys MUST survive unchanged. Note existing signals (`render_requested`, `optimise_requested`, `canopy_toggled`, `roof_type_changed`) — keep them.
+
+**Three FsSections in order:**
+
+1. **`FsSection("Geometry", right_text=...)`** — right meta = `"Mono pitch"` if mono else `"Gable / dual pitch"`. Body, in order:
+   - `FsSegmented({"gable":"Gable","mono":"Mono"})` for roof type. Emit `roof_type_changed(str)` on change.
+   - `FsField("Span", v=25, unit="m", step=0.1, min=5, max=60)` → input key `"span"`.
+   - `FsField("Eave height", v=6, unit="m", step=0.1, min=3, max=15)` → key `"eave_height"`.
+   - `FsField("Pitch (L)"|"Pitch", v=8, unit="°", step=0.5, min=1, max=40)` → key `"roof_pitch"`. Label changes with roof type.
+   - `FsField("Pitch (R)", v=8, unit="°", step=0.5, min=1, max=40)` → key `"roof_pitch_2"`. Dim+disable when mono via parent widget `setEnabled(False)` + `0.35` opacity (use `QGraphicsOpacityEffect`).
+   - `FsField("Bay spacing", v=6, unit="m", step=0.1, min=2, max=12)` → key `"bay_spacing"`.
+   - `FsField("Building depth", v=30, unit="m", step=1, min=6, max=120)` → key `"building_depth"`.
+   - A separator (top hairline border) + a row with two `FsCheck`s: "Left canopy" and "Right canopy" → keys `"canopy_left_enabled"`, `"canopy_right_enabled"`. When either toggles, emit `canopy_toggled` so wind-tab's canopy sub-tab visibility syncs.
+   - The existing `CanopyInputs` widgets are NOT in this section anymore — they move to the Wind tab (Task 6.3). The Frame tab only carries the on/off checkboxes.
+
+2. **`FsSection("Member sections", right_text="AS/NZS 4600")`** — body:
+   - `FsCheck("Member varies along beam")` → `self.stiffeners_enabled` state.
+   - When OFF: two rows, each `[QLabel("Column"|"Rafter"), FsSelect(...sections...)]` at column widths 112/1fr. Emit `value_changed` on section change → trigger render debounce.
+   - When ON: two `SegmentEditor`s (one column, one rafter) — `SegmentEditor` lands in Chunk 7; for Chunk 6 just leave the slot, the editor adds itself when Chunk 7 ports the widget. Keep `column_layout` / `rafter_layout` keys in `get_inputs()` exactly as today.
+   - Below: `FsBtnGhost("Member Optimization")` → emit existing `optimise_requested` signal.
+
+3. **`FsSection("Supports")`** — body:
+   - Row with 76px label "Left base" + horizontal flex of three `FsRadio` (Pinned / Fixed / Partial); state in `left_base`. Use mutually-exclusive logic: clicking any one clears the other two.
+   - Same for "Right base" → state in `right_base`.
+   - `FsField("Fixity", v=0, unit="%", step=1, min=0, max=100)` → key `"fixity_percent"`.
+   - `FsCheck("Apply to SLS only", checked=True)` with hint span "(ULS uses pinned)" → key `"sls_partial_only"`.
+
+**Signals exposed (unchanged from today plus one new):**
+- `render_requested` (debounced)
+- `optimise_requested`
+- `canopy_toggled`
+- `roof_type_changed(str)` ← NEW; existing code emits this implicitly via `value_changed` — promote to its own signal so Chunk 9 can wire the morph.
+
+**`get_inputs()` return keys (UNCHANGED):** `span`, `eave_height`, `roof_pitch`, `roof_pitch_2`, `bay_spacing`, `building_depth`, `roof_type`, `column_section`, `rafter_section`, `left_base`, `right_base`, `fixity_percent`, `sls_partial_only`, `canopy_left`, `canopy_right`, optionally `column_layout` / `rafter_layout`.
+
+Smoke + visual check. Commit `refactor(qt): port Frame tab to FS primitives`.
+
+### Task 6.2 — Gravity tab
+
+**Preflight:** Read `gui_qt/tabs/gravity_tab.py`. Note existing `inputs_changed` signal and `get_inputs()` keys.
+
+**Single `FsSection("Gravity loads", right_text="AS/NZS 1170.1")`:**
+- `FsField("SDL — roof", v=0.15, unit="kPa", step=0.05)` → key `"dead_load_roof"`.
+- `FsField("DL — wall", v=0.15, unit="kPa", step=0.05)` → key `"dead_load_wall"`.
+- `FsField("Q — live", v=0.25, unit="kPa", step=0.05)` → key `"live_load_roof"`.
+- `FsCheck("Include self-weight in dead load", checked=True)` → key `"include_self_weight"`.
+- `FsCheck("Apply live-load reduction (ψa)", checked=True)` → key `"reduce_live_load"`.
+
+Every `value_changed` → emit `inputs_changed`. Commit.
+
+### Task 6.3 — Wind tab
+
+**Preflight:** Read `gui_qt/tabs/wind_tab.py` and the `WindSurfacePanel` it embeds. This tab is bigger than the others — it has a params form + AUTO GENERATE button + a sub-panel with internal sub-tabs (Walls / Roof Transverse / Roof Crosswind / Canopy).
+
+**Sections:**
+
+1. **`FsSection("Wind params", right_text="NZS 1170.2")`** — body:
+   - `FsField`s for: qu (kPa), qs (kPa), Kc,e, Kc,i, Cp,i uplift, Cp,i downward, Cp,e windward. Keys unchanged from today.
+   - `FsBtnGhost("Auto-generate W1–W8")` → existing handler.
+
+2. **`FsSection("Wind cases")`** — the existing `WindSurfacePanel` lives here unchanged structurally. Restyle its `QTabWidget` for the sub-tabs via global QSS (already covered in Chunk 1).
+
+3. **Canopy sub-tab content** (inside `WindSurfacePanel`) — when either canopy is enabled in the Frame tab, this sub-tab becomes visible. Its existing `CanopyInputs` widgets STAY here (move from Frame tab in Task 6.1) — restyle the internal QLineEdit/QComboBox using the global QSS only. No structural change.
+
+Commit.
+
+### Task 6.4 — Earthquake tab
+
+**Preflight:** Read `gui_qt/tabs/eq_tab.py`. Note `inputs_changed` signal.
+
+**Sections:**
+
+1. **`FsSection("Site & soil", right_text="NZS 1170.5")`** — body:
+   - `FsCheck("Include earthquake")` → key `"eq_enabled"`.
+   - `FsSelect("Location", [129 NZ locations from `NZ_HAZARD_FACTORS`])` → key `"location"`. Below it a small dim label showing the auto-filled Z and D(km) hint.
+   - `FsSegmented({"A":"A","B":"B","C":"C","D":"D","E":"E"})` for soil class.
+
+2. **`FsSection("Ductility & spectral")`** — body:
+   - `FsSegmented` of presets (Nominal / Elastic) — sets μ, R_uls, R_sls.
+   - `FsField`s for: μ, Sp_uls, Sp_sls, R_uls, R_sls, N(T,D), extra mass, T1 override.
+
+3. **`FsSection("Computed", right_text="live")`** — display-only block (use existing `Computed` pattern from prototype: label + value rows). Shows: Wt, T1, Cd(T1), V, F_node.
+
+Commit.
+
+### Task 6.5 — Crane tab
+
+**Preflight:** Read `gui_qt/tabs/crane_tab.py`.
+
+**Sections:**
+
+1. **`FsSection("Crane")`** — body:
+   - `FsCheck("Enable")` → key `"crane_enabled"`.
+   - `FsField("Rail height", v=3.0, unit="m", step=0.1, min=0.5, max=20)` → key `"rail_height"`.
+   - Two `FsField` rows for Gc left/right (kN), two for Qc left/right (kN).
+
+2. **`FsSection("Hc — transverse ULS")`** — dynamic. The existing `_build_hc_section(...)` helper renders a list of rows; reuse it but each "Add row" / "Remove" button becomes `FsBtnGhost(dense=True)` and each row uses `FsField`s.
+
+3. **`FsSection("Hc — transverse SLS")`** — same shape.
+
+Commit.
+
+### Task 6.6 — Deflection tab
+
+**Preflight:** Read `gui_qt/tabs/deflection_tab.py`.
+
+**Sections:**
+
+1. **`FsSection("SLS limits")`** — body:
+   - `FsField("Apex δy — wind", v=180, unit="L/X", step=10, min=50, max=500)` → key `"apex_limit_wind"`.
+   - `FsField("Apex δy — EQ", v=360, unit="L/X")` → key `"apex_limit_eq"`.
+   - `FsField("Eave drift — wind", v=150, unit="h/X")` → key `"drift_limit_wind"`.
+   - `FsField("Eave drift — EQ", v=300, unit="h/X")` → key `"drift_limit_eq"`.
+
+2. **`FsSection("Canopy tip")`** — VISIBLE ONLY when a canopy is enabled (subscribe to `frame_tab.canopy_toggled`). Body:
+   - `FsField("Canopy tip — wind", v=120, unit="L_cn/X")` → key `"canopy_tip_ratio_wind"`.
+   - `FsField("Canopy tip — EQ", v=240, unit="L_cn/X")` → key `"canopy_tip_ratio_eq"`.
+
+Commit.
+
+### Task 6.7 — Combos tab
+
+**Preflight:** Read `gui_qt/tabs/combos_tab.py`. This tab is read-only display.
+
+**Single `FsSection("Combinations")`** with right meta showing combo count. Body is a scrollable list of rows, one per generated combo:
+- Row layout: `[FsPill(combo_id), label, description]` in a 60/1fr/1fr grid.
+- The description uses `FONTS["detail"]` 10.5px.
+- Empty state: a single line "Generate combos via Analyse" in dim text.
+
+Commit.
 
 ---
 
@@ -3468,11 +3680,16 @@ class MemberBanner(QWidget):
 ```python
 """MemberBadges — manages M1..Mn badge widgets keyed off the
 LogicalMemberSummary list. Anchors each badge to its member's midpoint
-in world coords via WorldAnchoredLabel(clickable=True).
+in world coords via a MemberBadgeLabel subclass that subclasses
+WorldAnchoredLabel and overrides enterEvent/leaveEvent properly
+(no lambda monkey-patching). Highlight is driven by a graphics-effect
+drop shadow (Qt-supported) — NOT by mutating the stylesheet string.
 """
 from __future__ import annotations
 
 from PySide6.QtCore import QObject, Signal
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QGraphicsDropShadowEffect
 
 from portal_frame.gui_qt.canvas.world_label import WorldAnchoredLabel
 from portal_frame.gui_qt.widgets.fs.tokens import T, FONTS
@@ -3486,14 +3703,34 @@ _STATUS_COLOR = {
 }
 
 
+class MemberBadgeLabel(WorldAnchoredLabel):
+    """WorldAnchoredLabel that emits hover events with its global rect."""
+    hovered = Signal(str, int, int)   # role_id + global tl x,y
+    unhovered = Signal()
+
+    def __init__(self, *, role_id: str, **kw):
+        super().__init__(**kw, clickable=True)
+        self._role_id = role_id
+
+    def enterEvent(self, e):  # noqa: N802
+        gp = self.mapToGlobal(self.rect().topLeft())
+        self.hovered.emit(self._role_id, gp.x(), gp.y())
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):  # noqa: N802
+        self.unhovered.emit()
+        super().leaveEvent(e)
+
+
 class MemberBadges(QObject):
-    badge_clicked = Signal(str)        # role_id
-    badge_hovered = Signal(str, int, int)   # role_id + global x,y for banner
+    badge_clicked = Signal(str)
+    badge_hovered = Signal(str, int, int)
+    badge_unhovered = Signal()
 
     def __init__(self, canvas) -> None:
         super().__init__(canvas)
         self.canvas = canvas
-        self._labels: dict[str, WorldAnchoredLabel] = {}
+        self._labels: dict[str, MemberBadgeLabel] = {}
 
     def set_summaries(self, summaries: list, midpoints: dict[str, tuple[float, float]]) -> None:
         """summaries: list of LogicalMemberSummary
@@ -3504,9 +3741,11 @@ class MemberBadges(QObject):
                 continue
             x, y = midpoints[s.role_id]
             col = _STATUS_COLOR.get(s.status, T["steel03"])
-            lbl = WorldAnchoredLabel(
-                self.canvas.plotter, world_xyz=(x, y, 0.0),
-                text=s.role_id, clickable=True,
+            lbl = MemberBadgeLabel(
+                role_id=s.role_id,
+                plotter=self.canvas.plotter,
+                world_xyz=(x, y, 0.0),
+                text=s.role_id,
             )
             lbl.setStyleSheet(
                 f"WorldAnchoredLabel {{"
@@ -3520,11 +3759,8 @@ class MemberBadges(QObject):
                 f"}}"
             )
             lbl.clicked.connect(lambda *_a, r=s.role_id: self.badge_clicked.emit(r))
-            # Hover: forward enter/leave
-            lbl.enterEvent = lambda e, r=s.role_id, l=lbl: self.badge_hovered.emit(
-                r, l.mapToGlobal(l.rect().topRight()).x(),
-                   l.mapToGlobal(l.rect().topRight()).y()
-            )
+            lbl.hovered.connect(self.badge_hovered.emit)
+            lbl.unhovered.connect(self.badge_unhovered.emit)
             self._labels[s.role_id] = lbl
 
     def clear(self) -> None:
@@ -3533,16 +3769,23 @@ class MemberBadges(QObject):
         self._labels.clear()
 
     def set_highlight(self, role_id: str) -> None:
+        """Apply / clear a drop-shadow halo on the matching badge.
+
+        Uses QGraphicsDropShadowEffect — the Qt-supported way to render
+        a halo around a widget. Each badge has its own effect (one
+        cannot be shared); we clear the old one and set a new one.
+        """
         for rid, lbl in self._labels.items():
-            on = (rid == role_id)
-            lbl.setProperty("highlight", on)
-            lbl.style().polish(lbl)
-            # A simple highlight: drop-shadow halo via a different stylesheet line
-            current = lbl.styleSheet()
-            if on and "outline" not in current:
-                lbl.setStyleSheet(current + " WorldAnchoredLabel { outline: 2px solid rgba(0,240,147,0.3); }")
-            elif not on:
-                lbl.setStyleSheet(current.replace(" WorldAnchoredLabel { outline: 2px solid rgba(0,240,147,0.3); }", ""))
+            if rid == role_id:
+                effect = QGraphicsDropShadowEffect()
+                effect.setBlurRadius(16)
+                effect.setOffset(0, 0)
+                halo = QColor(T["energy"])
+                halo.setAlpha(160)
+                effect.setColor(halo)
+                lbl.setGraphicsEffect(effect)
+            else:
+                lbl.setGraphicsEffect(None)
 ```
 
 ### Task 8.4: Wire badges to the rail
@@ -3690,6 +3933,12 @@ In `frame_tab.py`, when the user clicks the Gable/Mono `FsSegmented`, emit a `ro
 
 ```python
 self.frame_tab.roof_type_changed.connect(self._on_roof_type_changed)
+# Connect morph_finished → re-render ONCE at __init__. Use a guard flag
+# to decide whether the slot should actually act when fired.
+# (Re-`connect`-ing per toggle and trying to disconnect by stored
+# Connection object is fragile in PySide6 — see plan Risks section.)
+self.canvas.morph_finished.connect(self._on_morph_finished)
+self._morph_pending = False
 
 def _on_roof_type_changed(self, new_type: str) -> None:
     # Build morph geometry data (gable target + mono target topologies).
@@ -3698,11 +3947,16 @@ def _on_roof_type_changed(self, new_type: str) -> None:
         "mono":      self._build_topology_for("mono"),
         "interp_fn": self._interp_topology,
     }
+    self._morph_pending = True
     self.canvas.start_morph(to_mono=(new_type == "mono"))
-    # Defer the actual re-analysis until morph finishes.
-    if hasattr(self, "_post_morph_conn"):
-        self.canvas.morph_finished.disconnect(self._post_morph_conn)
-    self._post_morph_conn = self.canvas.morph_finished.connect(self._on_render)
+
+def _on_morph_finished(self) -> None:
+    """Fires every time a morph animation completes. Guard prevents
+    re-running analysis when nothing triggered the morph from us."""
+    if not self._morph_pending:
+        return
+    self._morph_pending = False
+    self._on_render()
 ```
 
 The `_build_topology_for(roof_type)` and `_interp_topology(g, m, t)` helpers are added next to `_on_render` — `_interp_topology` linearly blends node positions between the two target topologies.
@@ -3862,17 +4116,13 @@ git add CLAUDE.md docs/ARCHITECTURE.md
 git commit -m "docs(qt): document M9 UI redesign — FS primitives + new shell"
 ```
 
-- [ ] **Step 2: Tag.**
+- [ ] **Step 2: Tag locally (do NOT push).**
 
 ```powershell
 git tag qt-m9-complete
-git push  # push commits
-git push --tags
 ```
 
-- [ ] **Step 3: Push.**
-
-(Wait for user confirmation if `git push` is destructive. Per project memory `feedback_no_auto_push.md`: do not push unless the user asks. Just stage commits and stop here.)
+Per project memory `feedback_no_auto_push.md`: do not run `git push` or `git push --tags`. Once tagged locally, STOP and surface the completed milestone to the user; they decide whether to push.
 
 ---
 
