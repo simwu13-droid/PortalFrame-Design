@@ -1,9 +1,8 @@
-"""Qt theme — colours, fonts, and global QSS stylesheet.
+"""Qt theme — Formsteel brand tokens + global QSS.
 
-Mirrors ``portal_frame.gui.theme`` for parity. The COLORS dict is content-
-identical (single source of truth for hex values). Fonts are exposed as
-PySide6 ``QFont`` instances. ``QSS_MAIN`` is a stylesheet string applied
-once at app startup via ``QApplication.setStyleSheet``.
+Single source of truth for every colour, font, radius, and stylesheet rule
+used by the design system primitives in ``gui_qt/widgets/fs/``. Do not
+add new hex values to feature widgets — register them here.
 """
 from __future__ import annotations
 
@@ -11,170 +10,258 @@ from PySide6.QtGui import QFont
 
 
 COLORS = {
-    "bg":           "#1e1e1e",
-    "bg_panel":     "#252526",
-    "bg_input":     "#2d2d30",
-    "bg_header":    "#007acc",
-    "fg":           "#cccccc",
-    "fg_dim":       "#808080",
-    "fg_bright":    "#ffffff",
-    "accent":       "#007acc",
-    "accent_hover": "#1a8ad4",
-    "success":      "#4ec9b0",
-    "warning":      "#dcdcaa",
-    "error":        "#f44747",
-    "border":       "#3e3e42",
-    "canvas_bg":    "#1a1a2e",
-    "canvas_grid":  "#2a2a3e",
+    # Brand palette (Formsteel)
+    "steel01":      "#303030",
+    "steel02":      "#4C4C4C",
+    "steel03":      "#818181",
+    "steel04":      "#CDCDCD",
+    "white":        "#FFFFFF",
+    "energy":       "#00F093",
+    "energy_hover": "#1AFFA1",      # 8% brightness lift; NOT for primary fills
+
+    # App-specific surfaces (dark-app adaptation)
+    "bg":           "#1a1a1a",
+    "rail":         "#303030",
+    "card":         "#262626",
+    "input":        "#252525",
+    "paper":        "#1a1a1a",
+
+    # Hairlines
+    "rule":         "rgba(255,255,255,0.10)",
+    "rule_strong":  "rgba(255,255,255,0.18)",
+
+    # Semantic engineering signals (rationed energy)
+    "pass":         "#00F093",
+    "warn":         "#FFB547",
+    "fail":         "#FF4D6D",
+    "stale":        "#FFB547",
+    "load":         "#FFD56B",
+    "moment":       "#FF6B8A",
+
+    # Legacy keys preserved so existing canvas modules don't break before
+    # they're updated in later chunks. Remove these once everything reads
+    # from the new tokens directly.
+    "canvas_bg":    "#1a1a1a",
+    "frame_node":   "#FFFFFF",
+    "diagram_moment": "#FF6B8A",
+    "diagram_shear":  "#FFB547",
+    "diagram_axial":  "#FFD56B",
+    "dc_pass":      "#00F093",
+    "dc_warn":      "#FFB547",
+    "dc_fail":      "#FF4D6D",
+    "dc_nodata":    "#818181",
+    "frame_col":    "#CDCDCD",
+    "frame_raf":    "#CDCDCD",
+    "frame_col_dim": "#4C4C4C",
+    "frame_raf_dim": "#4C4C4C",
+    "frame_load":   "#FFD56B",
+    "frame_support": "#CDCDCD",
+
+    # Additional legacy aliases — still referenced by non-canvas gui_qt
+    # modules (tabs/, dialogs/, widgets/) that will be ported in later
+    # chunks. Mapped to the closest new-token equivalents so the running
+    # GUI stays bootable during the transition. DO NOT introduce new
+    # usages — port the call site to a new token instead.
+    "fg":           "#FFFFFF",       # → white
+    "fg_dim":       "#818181",       # → steel03
+    "fg_bright":    "#FFFFFF",       # → white
+    "bg_panel":     "#262626",       # → card
+    "bg_input":     "#252525",       # → input
+    "bg_header":    "#303030",       # → rail
+    "border":       "#3e3e42",       # near rule_strong opaque
+    "accent":       "#00F093",       # → energy
+    "accent_hover": "#1AFFA1",       # → energy_hover
+    "success":      "#00F093",       # → pass
+    "warning":      "#FFB547",       # → warn
+    "error":        "#FF4D6D",       # → fail
     "hud_bg":       "#2d2d30",
     "hud_bg_hover": "#3e3e42",
-    "frame_col":        "#4ec9b0",
-    "frame_col_dim":    "#2a5c54",
-    "frame_raf":        "#569cd6",
-    "frame_raf_dim":    "#2c4e6a",
-    "frame_load":   "#dcdcaa",
-    "frame_node":   "#ffffff",
-    "frame_support":"#ce9178",
-    "diagram_moment":    "#e06c75",
-    "diagram_shear":     "#c678dd",
-    "diagram_axial":     "#e5c07b",
     "analyse_btn":       "#2d7d46",
     "analyse_btn_hover": "#38a055",
-    "dc_pass":           "#4ec9b0",
-    "dc_warn":           "#dcdcaa",
-    "dc_fail":           "#f44747",
-    "dc_nodata":         "#808080",
+    "canvas_grid":  "#2a2a3e",
 }
 
-FONT_FAMILY = "Segoe UI"
-FONT_MONO_FAMILY = "Consolas"
+# Font family names (set after QFontDatabase registration in run_gui_qt.main)
+FONT_DISPLAY = "Neue Haas Grotesk Display Pro"
+FONT_DETAIL  = "PP Supply Sans"
 
 
-def font(size: int = 9, bold: bool = False) -> QFont:
-    f = QFont(FONT_FAMILY, size)
-    f.setBold(bold)
+def font(size: int = 13, weight: int = QFont.Weight.Normal,
+         family: str = FONT_DISPLAY, tabular: bool = False,
+         letter_spacing_em: float = 0.0) -> QFont:
+    """Construct a tokenised QFont. Use this instead of QFont(...) directly.
+
+    `tabular=True` enables OpenType `tnum` for tabular numerics (Qt 6.6+).
+    Falls back to plain font on older Qt. `letter_spacing_em` applies
+    QFont.AbsoluteSpacing equivalent (Qt has no em-spacing, so we
+    convert via the size in pt → 1 em ≈ size pixels).
+    """
+    f = QFont(family, size)
+    f.setWeight(weight)
+    f.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
+    # OpenType tabular nums. Qt 6.6+ has QFont.setFeature(QFont.Tag, int);
+    # silently skip if the API isn't present (Qt 6.5 etc.).
+    if tabular:
+        try:
+            tag = QFont.Tag("tnum")              # Qt 6.6+
+            f.setFeature(tag, 1)
+        except (AttributeError, TypeError):
+            pass
+    if letter_spacing_em:
+        # PercentageSpacing: 100 = normal, 116 = +16% (matches CSS 0.16em).
+        f.setLetterSpacing(QFont.SpacingType.PercentageSpacing,
+                           100.0 + letter_spacing_em * 100.0)
     return f
 
 
-def font_mono(size: int = 9) -> QFont:
-    return QFont(FONT_MONO_FAMILY, size)
+# Convenience presets matching the prototype's main type sizes.
+FONT = font(13)
+FONT_BOLD = font(13, weight=QFont.Weight.Medium)
+FONT_HEADER = font(14, weight=QFont.Weight.Medium)
+FONT_TITLE = font(20, tabular=True)              # numerics: tabular nums
+FONT_SMALL = font(12)
+FONT_DETAIL_FONT = font(11, family=FONT_DETAIL,
+                       letter_spacing_em=0.08)
+FONT_EYEBROW = font(11, family=FONT_DETAIL,
+                    letter_spacing_em=0.16)
+FONT_MONO = font(11, family=FONT_DETAIL)         # alias for legacy callers
 
 
-# Convenience presets matching gui/theme.py
-FONT = font(9)
-FONT_BOLD = font(9, bold=True)
-FONT_HEADER = font(11, bold=True)
-FONT_TITLE = font(14, bold=True)
-FONT_SMALL = font(8)
-FONT_MONO = font_mono(9)
-
-
+# ── Global QSS ─────────────────────────────────────────────────────────
 QSS_MAIN = f"""
-QMainWindow {{
+QMainWindow, QWidget {{
     background-color: {COLORS["bg"]};
-    color: {COLORS["fg"]};
+    color: {COLORS["white"]};
+    font-family: "{FONT_DISPLAY}";
+    font-size: 13px;
 }}
-QWidget {{
-    background-color: {COLORS["bg_panel"]};
-    color: {COLORS["fg"]};
+QLabel {{ background: transparent; color: {COLORS["white"]}; }}
+QToolTip {{
+    background: {COLORS["card"]};
+    color: {COLORS["white"]};
+    border: 1px solid {COLORS["rule_strong"]};
+    padding: 6px 8px;
+    font-family: "{FONT_DETAIL}";
+    font-size: 11px;
 }}
-QTabWidget::pane {{
-    border: 1px solid {COLORS["border"]};
-    background: {COLORS["bg_panel"]};
+
+/* Standard inputs — used by tabs that haven't been ported yet.
+   FsField wraps these. */
+QLineEdit, QSpinBox, QDoubleSpinBox {{
+    background: {COLORS["input"]};
+    color: {COLORS["white"]};
+    border: 1px solid {COLORS["rule"]};
+    border-radius: 2px;
+    padding: 6px 10px;
+    selection-background-color: {COLORS["energy"]};
+    selection-color: {COLORS["steel01"]};
 }}
-QTabBar::tab {{
-    background: {COLORS["bg"]};
-    color: {COLORS["fg_dim"]};
-    padding: 6px 12px;
-    border: 1px solid {COLORS["border"]};
-    border-bottom: none;
+QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
+    border: 1px solid {COLORS["energy"]};
 }}
-QTabBar::tab:selected {{
-    background: {COLORS["bg_panel"]};
-    color: {COLORS["fg_bright"]};
-    border-bottom: 2px solid {COLORS["accent"]};
-}}
-QTabBar::tab:hover:!selected {{
-    color: {COLORS["fg"]};
-}}
-QStatusBar {{
-    background: {COLORS["bg"]};
-    color: {COLORS["fg_dim"]};
-    border-top: 1px solid {COLORS["border"]};
-}}
-QMenuBar {{
-    background: {COLORS["bg"]};
-    color: {COLORS["fg"]};
-}}
-QMenuBar::item:selected {{
-    background: {COLORS["bg_panel"]};
-}}
-QMenu {{
-    background: {COLORS["bg_panel"]};
-    color: {COLORS["fg"]};
-    border: 1px solid {COLORS["border"]};
-}}
-QMenu::item:selected {{
-    background: {COLORS["accent"]};
-    color: {COLORS["fg_bright"]};
-}}
-QLineEdit {{
-    background: {COLORS["bg_input"]};
-    color: {COLORS["fg_bright"]};
-    border: 1px solid {COLORS["border"]};
-    padding: 2px 4px;
-    selection-background-color: {COLORS["accent"]};
-}}
-QLineEdit:focus {{
-    border: 1px solid {COLORS["accent"]};
-}}
+
+/* Combobox — FsSelect is preferred; this styles any leftover QComboBox. */
 QComboBox {{
-    background: {COLORS["bg_input"]};
-    color: {COLORS["fg_bright"]};
-    border: 1px solid {COLORS["border"]};
-    padding: 2px 4px;
+    background: {COLORS["input"]};
+    color: {COLORS["white"]};
+    border: 1px solid {COLORS["rule"]};
+    border-radius: 2px;
+    padding: 6px 10px;
 }}
-QComboBox:focus {{
-    border: 1px solid {COLORS["accent"]};
-}}
+QComboBox:focus {{ border: 1px solid {COLORS["steel03"]}; }}
 QComboBox QAbstractItemView {{
-    background: {COLORS["bg_input"]};
-    color: {COLORS["fg_bright"]};
-    selection-background-color: {COLORS["accent"]};
-    border: 1px solid {COLORS["border"]};
+    background: {COLORS["card"]};
+    color: {COLORS["white"]};
+    border: 1px solid {COLORS["rule_strong"]};
+    selection-background-color: rgba(255,255,255,0.08);
+    border-radius: 2px;
 }}
-QLabel {{
+
+/* Scrollbars — slim, dark, near-invisible idle. */
+QScrollBar:vertical {{
     background: transparent;
-    color: {COLORS["fg"]};
+    width: 10px;
+    margin: 0;
 }}
+QScrollBar::handle:vertical {{
+    background: #333;
+    border-radius: 4px;
+    min-height: 28px;
+    margin: 2px;
+}}
+QScrollBar::handle:vertical:hover {{ background: #444; }}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 0; }}
+QScrollBar::handle:horizontal {{
+    background: #333; border-radius: 4px; min-width: 28px; margin: 2px;
+}}
+QScrollBar::handle:horizontal:hover {{ background: #444; }}
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; }}
+
+/* Generic buttons (overridden by FsBtnPrimary / FsBtnGhost when used). */
 QPushButton {{
-    background: {COLORS["bg_input"]};
-    color: {COLORS["fg"]};
-    border: 1px solid {COLORS["border"]};
-    padding: 4px 10px;
+    background: transparent;
+    color: {COLORS["steel04"]};
+    border: 1px solid {COLORS["rule"]};
+    border-radius: 2px;
+    padding: 6px 12px;
 }}
 QPushButton:hover {{
-    background: {COLORS["hud_bg_hover"]};
-    color: {COLORS["fg_bright"]};
+    background: rgba(255,255,255,0.04);
+    color: {COLORS["white"]};
 }}
-QPushButton:pressed {{
-    background: {COLORS["accent"]};
-    color: {COLORS["fg_bright"]};
+QPushButton:pressed {{ background: rgba(255,255,255,0.07); }}
+QPushButton:disabled {{ color: {COLORS["steel03"]}; }}
+
+/* Status bar */
+QStatusBar {{
+    background: {COLORS["bg"]};
+    color: {COLORS["steel04"]};
+    border-top: 1px solid {COLORS["rule"]};
+    font-family: "{FONT_DETAIL}";
+    font-size: 11px;
+    letter-spacing: 0.06em;
 }}
-QSplitter::handle {{
-    background: {COLORS["border"]};
+
+/* Menu (during transition; will fade as more goes into TopBar). */
+QMenuBar, QMenu {{
+    background: {COLORS["bg"]};
+    color: {COLORS["white"]};
+    font-family: "{FONT_DISPLAY}";
+    font-size: 12px;
 }}
-QSplitter::handle:horizontal {{
-    width: 4px;
+QMenu {{ border: 1px solid {COLORS["rule_strong"]}; }}
+QMenu::item:selected {{
+    background: rgba(255,255,255,0.08);
+    color: {COLORS["white"]};
 }}
+
+/* QTabBar — still present in WindSurfacePanel sub-tabs; restyle so it
+   looks coherent with the new shell. */
+QTabBar {{ background: transparent; }}
+QTabBar::tab {{
+    background: transparent;
+    color: {COLORS["steel03"]};
+    padding: 8px 14px;
+    border: none;
+    font-family: "{FONT_DISPLAY}";
+    font-size: 12.5px;
+}}
+QTabBar::tab:selected {{
+    color: {COLORS["white"]};
+    border-bottom: 2px solid {COLORS["white"]};
+}}
+QTabBar::tab:hover:!selected {{ color: {COLORS["steel04"]}; }}
+
+QTabWidget::pane {{ border: none; }}
 """
 
-_ARROW_COLOR = COLORS["frame_load"]  # "#dcdcaa" — matches Tk ARROW_COLOR
 
+# Legacy convenience — load arrow colours read from `COLORS["load"]` now.
 LOAD_ARROW_COLORS = {
-    "dead":       _ARROW_COLOR,
-    "live":       _ARROW_COLOR,
-    "wind":       _ARROW_COLOR,
-    "earthquake": _ARROW_COLOR,
-    "crane":      _ARROW_COLOR,
+    "dead":       COLORS["load"],
+    "live":       COLORS["load"],
+    "wind":       COLORS["load"],
+    "earthquake": COLORS["load"],
+    "crane":      COLORS["load"],
 }
