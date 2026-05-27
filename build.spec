@@ -16,6 +16,17 @@ span_table_src = os.path.join(os.path.dirname(os.path.abspath(SPEC)), "docs", "C
 if os.path.isfile(span_table_src):
     datas.append((span_table_src, "docs"))
 
+# Bundle the brand fonts so the PyInstaller-built .exe has the same
+# look even on machines that don't have the fonts installed.
+# Note: `SPEC` is a global PyInstaller injects into every .spec file
+# (it holds the spec file's own path). Same pattern already used at
+# the top of build.spec for the CFS span table.
+fonts_src = os.path.join(os.path.dirname(os.path.abspath(SPEC)), "portal_frame", "gui_qt", "fonts")
+if os.path.isdir(fonts_src):
+    for fname in os.listdir(fonts_src):
+        if fname.lower().endswith((".ttf", ".woff2", ".otf")):
+            datas.append((os.path.join(fonts_src, fname), "portal_frame/gui_qt/fonts"))
+
 a = Analysis(
     ['portal_frame_gui.py'],
     pathex=[],
