@@ -137,7 +137,7 @@ class CanvasChrome(QWidget):
         return dict(self.layer_group._state)  # noqa: SLF001
 
     def util_mode(self) -> str:
-        return self.util_seg.value() if hasattr(self.util_seg, "value") else "off"
+        return self.util_seg.value()
 
 
 class _VRule(QFrame):

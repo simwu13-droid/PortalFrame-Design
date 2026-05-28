@@ -58,6 +58,10 @@ from portal_frame.models.supports import SupportCondition
 
 TAB_NAMES = ("Frame", "Gravity", "Wind", "Earthquake", "Crane", "Deflection", "Combos")
 
+# Default expanded width (px) of the results rail when toggled back on.
+# Matches the splitter's own default so reopening restores the previous layout.
+RESULTS_RAIL_DEFAULT_WIDTH = 380
+
 
 class PortalFrameQtApp(QMainWindow):
     """Top-level window for the Qt port. M2 vertical slice."""
@@ -69,6 +73,10 @@ class PortalFrameQtApp(QMainWindow):
 
         self._sections = load_all_sections()
         self._current_path: str | None = None
+        # Re-entrancy guard for the case_selector ↔ chrome bidirectional sync.
+        # FsSelect already drops no-op setCurrentIndex calls, but this is
+        # defense-in-depth so a future FsSelect change can't trigger a loop.
+        self._syncing_case = False
 
         self._build_menu()
         self._build_central()
@@ -219,7 +227,7 @@ class PortalFrameQtApp(QMainWindow):
         self.eq_tab.inputs_changed.connect(self._on_render)
         # Diagram scale shortcuts: hold m/s/n/d + scroll wheel in the canvas
         # viewport (handled by FrameCanvas.eventFilter via plotter.installEventFilter).
-        # scale_up / scale_down / normalize remain available as public Hud API.
+        # scale_up / scale_down / normalize remain available as public canvas API.
         # Auto-render default geometry once the event loop is running.
         QTimer.singleShot(0, self._on_render)
 
@@ -806,8 +814,12 @@ class PortalFrameQtApp(QMainWindow):
         if key:
             self.canvas.set_active_case(key)
             # Mirror combo-box selection into the chrome selector + description.
-            if getattr(self, "chrome", None) is not None:
-                self.chrome.set_load_case(key)
+            if getattr(self, "chrome", None) is not None and not self._syncing_case:
+                self._syncing_case = True
+                try:
+                    self.chrome.set_load_case(key)
+                finally:
+                    self._syncing_case = False
                 self.chrome.set_description(self._description_for_case(key))
 
     def _on_load_case_changed(self, key: str) -> None:
@@ -817,7 +829,12 @@ class PortalFrameQtApp(QMainWindow):
         for i in range(self.case_selector.count()):
             if self.case_selector.itemData(i) == key:
                 if self.case_selector.currentIndex() != i:
-                    self.case_selector.setCurrentIndex(i)
+                    if not self._syncing_case:
+                        self._syncing_case = True
+                        try:
+                            self.case_selector.setCurrentIndex(i)
+                        finally:
+                            self._syncing_case = False
                 else:
                     # Same index — re-fire the canvas update path explicitly.
                     self.canvas.set_active_case(key)
@@ -875,7 +892,7 @@ class PortalFrameQtApp(QMainWindow):
         # The placeholder is collapsed (max=0) by default. Flip between 0
         # and a sensible default width.
         cur = self._right_placeholder.maximumWidth()
-        new = 380 if cur <= 1 else 0
+        new = RESULTS_RAIL_DEFAULT_WIDTH if cur <= 1 else 0
         self._right_placeholder.setMaximumWidth(new)
         self._right_placeholder.setMinimumWidth(new if new > 0 else 0)
 

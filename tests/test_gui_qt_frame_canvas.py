@@ -112,3 +112,15 @@ def test_frame_canvas_dim_toggles_draw_dimensions(qtbot):
         k.startswith(DIM_ACTOR_PREFIX) for k in c.plotter.renderer.actors
     )
     assert not has_dim_after
+
+
+@pytest.mark.usefixtures("qtbot")
+def test_set_util_mode_uls_sls_mutually_exclusive(qtbot):
+    c = FrameCanvas()
+    qtbot.addWidget(c)
+    c.set_util_mode("uls")
+    assert c.uls_visible and not c.sls_visible
+    c.set_util_mode("sls")
+    assert c.sls_visible and not c.uls_visible
+    c.set_util_mode("off")
+    assert not c.uls_visible and not c.sls_visible

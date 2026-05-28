@@ -12,12 +12,11 @@ Wraps QtInteractor with:
 The floating HUD overlay was removed in Chunk 4 of the Qt UI redesign — its
 state (active_diagram_types, amplitudes, reactions_visible, dim_visible,
 nodes_visible, uls_visible, sls_visible, load_arrows_visible) now lives as
-plain attributes on the canvas. The new CanvasChrome toolbar drives the
-canvas via these signals/slots:
-    layer_changed(dict)       — emitted internally; chrome calls set_layers
-    util_mode_changed(str)    — emitted internally; chrome calls set_util_mode
-    load_case_picked(str)     — emitted internally; app handles routing
-    results_toggled()         — bubbles up to app
+plain attributes on the canvas. Data flow is one-way: CanvasChrome (and the
+app) drive the canvas via slots (set_layers, set_util_mode,
+set_load_arrows_visible, set_reactions_visible, set_load_case, scale_up,
+scale_down, normalize_amplitudes). The canvas does NOT emit any chrome-state
+signals back — chrome holds the authoritative widget state.
 """
 from __future__ import annotations
 
@@ -91,12 +90,6 @@ class FrameCanvas(QWidget):
 
     # Emitted when the user double-clicks a member line on the canvas.
     member_double_clicked = Signal(int)
-
-    # New chrome-driven signals (Chunk 4 — formerly HUD signals).
-    layer_changed = Signal(dict)
-    util_mode_changed = Signal(str)
-    load_case_picked = Signal(str)
-    results_toggled = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -410,7 +403,6 @@ class FrameCanvas(QWidget):
             self._set_diagram_active("d", bool(state["defl"]))
         if "moment" in state or "defl" in state:
             self._redraw_force_diagram()
-        self.layer_changed.emit(dict(state))
 
     def _set_diagram_active(self, key: str, active: bool) -> None:
         if active:
@@ -436,7 +428,6 @@ class FrameCanvas(QWidget):
             self.sls_visible = False
         self._redraw_uls()
         self._redraw_sls()
-        self.util_mode_changed.emit(m)
 
     def set_load_arrows_visible(self, on: bool) -> None:
         """Programmatic load-arrow toggle (kept for callers/tests)."""

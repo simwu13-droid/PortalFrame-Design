@@ -72,7 +72,7 @@ def draw_deflection(
     """Draw deflected polyline per member based on station displacements.
 
     Auto-scales so the max deflection ~= TARGET_FRACTION of frame diagonal
-    at amplitude=1.0; HUD [+]/[-] multiplies this base scale.
+    at amplitude=1.0; canvas scale_up/scale_down multiplies this base scale.
 
     ``render=False`` skips the final ``plotter.render()`` so the caller
     can batch several overlays into a single render.

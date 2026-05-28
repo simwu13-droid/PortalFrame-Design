@@ -1,4 +1,4 @@
-"""Integration tests: load arrows on FrameCanvas via HUD [L] toggle (M6.2d)."""
+"""Integration tests: load arrows on FrameCanvas via canvas set_load_arrows_visible slot (M6.2d)."""
 from __future__ import annotations
 
 import pytest
