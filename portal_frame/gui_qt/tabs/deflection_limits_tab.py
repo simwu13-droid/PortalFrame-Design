@@ -4,8 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from portal_frame.gui_qt.widgets import LabeledLineEdit
-from portal_frame.gui_qt.widgets.fs import FsSection
+from portal_frame.gui_qt.widgets.fs import FsField, FsSection
 
 
 class DeflectionLimitsTab(QWidget):
@@ -28,18 +27,24 @@ class DeflectionLimitsTab(QWidget):
         sls = FsSection("SLS limits")
         layout.addWidget(sls)
 
-        self.apex_wind = LabeledLineEdit("Apex δy — wind   span /", default="180")
-        self.apex_eq   = LabeledLineEdit("Apex δy — EQ     span /", default="360")
-        self.drift_wind = LabeledLineEdit("Eave drift — wind   h /", default="150")
-        self.drift_eq   = LabeledLineEdit("Eave drift — EQ     h /",  default="300")
+        self.apex_wind  = FsField("Apex δy — wind   span /",  value=180, unit="",
+                                  step=10, minimum=10, maximum=9999)
+        self.apex_eq    = FsField("Apex δy — EQ     span /",  value=360, unit="",
+                                  step=10, minimum=10, maximum=9999)
+        self.drift_wind = FsField("Eave drift — wind   h /",  value=150, unit="",
+                                  step=10, minimum=10, maximum=9999)
+        self.drift_eq   = FsField("Eave drift — EQ     h /",  value=300, unit="",
+                                  step=10, minimum=10, maximum=9999)
         for w in (self.apex_wind, self.apex_eq, self.drift_wind, self.drift_eq):
             sls.addWidget(w)
 
         # Canopy tip section — hidden until a canopy is enabled.
         self._canopy_section = FsSection("Canopy tip")
         layout.addWidget(self._canopy_section)
-        self.canopy_wind = LabeledLineEdit("Canopy tip — wind   P /", default="120")
-        self.canopy_eq   = LabeledLineEdit("Canopy tip — EQ     P /",  default="240")
+        self.canopy_wind = FsField("Canopy tip — wind   P /", value=120, unit="",
+                                   step=10, minimum=10, maximum=9999)
+        self.canopy_eq   = FsField("Canopy tip — EQ     P /", value=240, unit="",
+                                   step=10, minimum=10, maximum=9999)
         self._canopy_section.addWidget(self.canopy_wind)
         self._canopy_section.addWidget(self.canopy_eq)
         self._canopy_section.setVisible(False)
@@ -59,12 +64,12 @@ class DeflectionLimitsTab(QWidget):
 
     def get_inputs(self) -> dict:
         return {
-            "apex_limit_wind":       int(self.apex_wind.get() or 180),
-            "apex_limit_eq":         int(self.apex_eq.get() or 360),
-            "drift_limit_wind":      int(self.drift_wind.get() or 150),
-            "drift_limit_eq":        int(self.drift_eq.get() or 300),
-            "canopy_tip_ratio_wind": int(self.canopy_wind.get() or 120),
-            "canopy_tip_ratio_eq":   int(self.canopy_eq.get() or 240),
+            "apex_limit_wind":       int(self.apex_wind.value() or 180),
+            "apex_limit_eq":         int(self.apex_eq.value() or 360),
+            "drift_limit_wind":      int(self.drift_wind.value() or 150),
+            "drift_limit_eq":        int(self.drift_eq.value() or 300),
+            "canopy_tip_ratio_wind": int(self.canopy_wind.value() or 120),
+            "canopy_tip_ratio_eq":   int(self.canopy_eq.value() or 240),
         }
 
     def get_state(self) -> dict:
