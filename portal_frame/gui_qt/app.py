@@ -676,14 +676,10 @@ class PortalFrameQtApp(QMainWindow):
         interpolation to the canvas morph engine. _on_render is deferred
         until morph_finished fires.
         """
-        # Stop the frame_tab's own render_requested from triggering _on_render
-        # mid-morph. (frame_tab already stopped its debounce timer and emitted
-        # render_requested immediately — that signal arrives BEFORE this one
-        # because roof_type_changed is emitted after render_requested in
-        # _on_roof_type_changed. The render from render_requested will have
-        # already called _on_render once; we need to prevent a second immediate
-        # call by not double-rendering, but that's acceptable — the morph
-        # animation will overwrite it within milliseconds.)
+        # Signal order in frame_tab._on_roof_type_changed:
+        #   1. roof_type_changed emitted  ← this slot fires first
+        #   2. render_requested emitted   ← _on_render fires second (fine — the
+        #      morph animation will overwrite that render within milliseconds)
         #
         # Clear overlays and stale results so the morph plays on a clean canvas.
         self.canvas.set_util_mode("off")
