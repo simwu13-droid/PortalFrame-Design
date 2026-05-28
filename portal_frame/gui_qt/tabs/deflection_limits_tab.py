@@ -2,21 +2,19 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QGridLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from portal_frame.gui_qt.theme import COLORS, FONT_HEADER
 from portal_frame.gui_qt.widgets import LabeledLineEdit
+from portal_frame.gui_qt.widgets.fs import FsSection
 
 
 class DeflectionLimitsTab(QWidget):
     """SLS deflection limit inputs.
 
     Sections:
-    - APEX DEFLECTION (vertical) — span/X for wind and earthquake.
-    - EAVE DRIFT (horizontal) — h/X for wind and earthquake.
-    - CANOPY TIP (vertical) — P/X for wind and earthquake.
-      Hidden until at least one canopy is enabled; call
-      set_canopy_enabled(True) to show it.
+    - SLS limits — apex (span/X) and drift (h/X) for wind and earthquake.
+    - Canopy tip — P/X for wind and earthquake. Hidden until at least one
+      canopy is enabled; call set_canopy_enabled(True) to show it.
     """
 
     inputs_changed = Signal()
@@ -27,54 +25,23 @@ class DeflectionLimitsTab(QWidget):
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(8)
 
-        def _grid() -> QGridLayout:
-            g = QGridLayout()
-            g.setHorizontalSpacing(8)
-            g.setVerticalSpacing(6)
-            return g
+        sls = FsSection("SLS limits")
+        layout.addWidget(sls)
 
-        # ── Apex deflection ──────────────────────────────────────────────────
-        apex_header = QLabel("APEX DEFLECTION  (vertical)")
-        apex_header.setFont(FONT_HEADER)
-        layout.addWidget(apex_header)
+        self.apex_wind = LabeledLineEdit("Apex δy — wind   span /", default="180")
+        self.apex_eq   = LabeledLineEdit("Apex δy — EQ     span /", default="360")
+        self.drift_wind = LabeledLineEdit("Eave drift — wind   h /", default="150")
+        self.drift_eq   = LabeledLineEdit("Eave drift — EQ     h /",  default="300")
+        for w in (self.apex_wind, self.apex_eq, self.drift_wind, self.drift_eq):
+            sls.addWidget(w)
 
-        apex_grid = _grid()
-        self.apex_wind = LabeledLineEdit("Wind limit   span /", default="180")
-        self.apex_eq   = LabeledLineEdit("EQ limit     span /", default="360")
-        apex_grid.addWidget(self.apex_wind, 0, 0)
-        apex_grid.addWidget(self.apex_eq,   1, 0)
-        layout.addLayout(apex_grid)
-
-        # ── Eave drift ───────────────────────────────────────────────────────
-        drift_header = QLabel("EAVE DRIFT  (horizontal)")
-        drift_header.setFont(FONT_HEADER)
-        layout.addWidget(drift_header)
-
-        drift_grid = _grid()
-        self.drift_wind = LabeledLineEdit("Wind limit   h /", default="150")
-        self.drift_eq   = LabeledLineEdit("EQ limit     h /",  default="300")
-        drift_grid.addWidget(self.drift_wind, 0, 0)
-        drift_grid.addWidget(self.drift_eq,   1, 0)
-        layout.addLayout(drift_grid)
-
-        # ── Canopy tip (hidden until canopy is enabled) ──────────────────────
-        self._canopy_header = QLabel("CANOPY TIP  (vertical)")
-        self._canopy_header.setFont(FONT_HEADER)
-        layout.addWidget(self._canopy_header)
-
-        self._canopy_section = QWidget()
-        canopy_grid = _grid()
-        self.canopy_wind = LabeledLineEdit("Wind limit   P /", default="120")
-        self.canopy_eq   = LabeledLineEdit("EQ limit     P /",  default="240")
-        canopy_grid.addWidget(self.canopy_wind, 0, 0)
-        canopy_grid.addWidget(self.canopy_eq,   1, 0)
-        canopy_layout = QVBoxLayout(self._canopy_section)
-        canopy_layout.setContentsMargins(0, 0, 0, 0)
-        canopy_layout.addLayout(canopy_grid)
+        # Canopy tip section — hidden until a canopy is enabled.
+        self._canopy_section = FsSection("Canopy tip")
         layout.addWidget(self._canopy_section)
-
-        # Hidden until a canopy is actually enabled
-        self._canopy_header.setVisible(False)
+        self.canopy_wind = LabeledLineEdit("Canopy tip — wind   P /", default="120")
+        self.canopy_eq   = LabeledLineEdit("Canopy tip — EQ     P /",  default="240")
+        self._canopy_section.addWidget(self.canopy_wind)
+        self._canopy_section.addWidget(self.canopy_eq)
         self._canopy_section.setVisible(False)
 
         layout.addStretch(1)
@@ -88,7 +55,6 @@ class DeflectionLimitsTab(QWidget):
 
     def set_canopy_enabled(self, enabled: bool) -> None:
         """Show or hide the Canopy Tip section."""
-        self._canopy_header.setVisible(enabled)
         self._canopy_section.setVisible(enabled)
 
     def get_inputs(self) -> dict:
