@@ -13,6 +13,7 @@ directly into the backend with the smallest possible surface.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Callable
 
 from portal_frame.analysis.results import AnalysisOutput, MemberDesignCheck
 from portal_frame.models.crane import CraneInputs
@@ -290,9 +291,10 @@ def compute_member_aggregations(
         return (c.member_role or "").startswith("raf")
 
     def _side(c: MemberDesignCheck) -> str:
+        # Tie at apex (x_mid == apex_x) goes right by convention.
         return "L" if x_mid_by_member.get(c.member_id, 0.0) < apex_x else "R"
 
-    roles_def: list[tuple[str, str, callable, str]] = [
+    roles_def: list[tuple[str, str, Callable[[MemberDesignCheck], bool], str]] = [
         ("M1", "Col L", _is_col, "L"),
         ("M2", "Raf L", _is_raf, "L"),
     ]

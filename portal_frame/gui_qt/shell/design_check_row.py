@@ -20,6 +20,32 @@ from portal_frame.gui_qt.widgets.fs.pill import FsPill
 from portal_frame.gui_qt.widgets.fs.tokens import T, FONTS
 
 
+def _dominant_clause(util_combined, util_mv, util_shear) -> str:
+    """Return the AS/NZS 4600 clause label matching the dominant check."""
+    util_combined = util_combined or 0.0
+    util_mv = util_mv or 0.0
+    util_shear = util_shear or 0.0
+    worst = max(util_combined, util_mv, util_shear)
+    if worst == util_shear and worst > 0:
+        return "AS/NZS 4600 · Cl 3.3.2"
+    if worst == util_mv and worst > 0:
+        return "AS/NZS 4600 · Cl 3.3.5"
+    return "AS/NZS 4600 · Cl 3.5.1"
+
+
+def _dominant_combo(wc) -> str:
+    """Return the controlling combo name corresponding to the dominant check."""
+    util_combined = wc.util_combined or 0.0
+    util_mv = wc.util_mv or 0.0
+    util_shear = wc.util_shear or 0.0
+    worst = max(util_combined, util_mv, util_shear)
+    if worst == util_shear and worst > 0:
+        return wc.controlling_combo_v or wc.controlling_combo_n
+    if worst == util_mv and worst > 0:
+        return wc.controlling_combo_mv or wc.controlling_combo_n
+    return wc.controlling_combo_n
+
+
 class DesignCheckRow(QWidget):
     clicked = Signal(str)         # emits role_id ("M1".."M4")
 
@@ -58,9 +84,7 @@ class DesignCheckRow(QWidget):
                                 letter_spacing_em=0.04))
         head.addWidget(self._sec)
         head.addStretch(1)
-        self._badge = StatusBadge(
-            summary.status if summary.status != "NO_DATA" else "PASS"
-        )
+        self._badge = StatusBadge(summary.status)
         head.addWidget(self._badge)
         outer.addLayout(head)
 
@@ -109,7 +133,7 @@ class DesignCheckRow(QWidget):
             # Footer
             foot = QHBoxLayout()
             foot.setContentsMargins(0, 0, 0, 0)
-            gov_text = QLabel(f"governing {wc.controlling_combo_n}")
+            gov_text = QLabel(f"governing {_dominant_combo(wc)}")
             gov_text.setStyleSheet(
                 f"color: {T['steel03']}; background: transparent;"
             )
@@ -118,7 +142,8 @@ class DesignCheckRow(QWidget):
                                    letter_spacing_em=0.06))
             foot.addWidget(gov_text)
             foot.addStretch(1)
-            clause = QLabel("AS/NZS 4600 · Cl 3.5.1")
+            clause = QLabel(_dominant_clause(
+                wc.util_combined, wc.util_mv, wc.util_shear))
             clause.setStyleSheet(
                 f"color: {col}; background: transparent;"
             )

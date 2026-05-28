@@ -66,6 +66,9 @@ TAB_NAMES = ("Frame", "Gravity", "Wind", "Earthquake", "Crane", "Deflection", "C
 # Default expanded width (px) of the results rail when toggled back on.
 # Matches the splitter's own default so reopening restores the previous layout.
 RESULTS_RAIL_DEFAULT_WIDTH = 380
+# Minimum width once the expand animation finishes; pinned after the
+# animation so the splitter doesn't force a one-frame jump at start.
+RESULTS_RAIL_MIN_WIDTH = 280
 
 
 class PortalFrameQtApp(QMainWindow):
@@ -915,17 +918,27 @@ class PortalFrameQtApp(QMainWindow):
         prev = getattr(self, "_rail_anim", None)
         if prev is not None:
             prev.stop()
+            prev.deleteLater()
         a = QPropertyAnimation(self.right_rail, b"maximumWidth", self)
         a.setDuration(250)
         a.setEasingCurve(QEasingCurve.Type.InOutCubic)
         a.setStartValue(self.right_rail.maximumWidth())
         a.setEndValue(target_w)
-        a.start()
-        self._rail_anim = a
         if target_w == 0:
+            # Collapse: drop the minimum immediately so the splitter
+            # can compress the rail as the animation runs.
             self.right_rail.setMinimumWidth(0)
         else:
-            self.right_rail.setMinimumWidth(280)
+            # Expand: leave minimumWidth at 0 during the animation and
+            # pin it to RESULTS_RAIL_MIN_WIDTH only once the animation
+            # finishes — otherwise the splitter forces the rail to the
+            # minimum on frame 0, causing a visible jump.
+            a.finished.connect(
+                lambda: self.right_rail.setMinimumWidth(
+                    RESULTS_RAIL_MIN_WIDTH)
+            )
+        a.start()
+        self._rail_anim = a
 
     def _on_member_highlighted(self, role_id: str) -> None:
         """Receive highlight selection from the right rail.
@@ -997,8 +1010,13 @@ class PortalFrameQtApp(QMainWindow):
 
             self.right_rail.set_output(aggs, envelope_pills, sls,
                                        stale=False)
-        except Exception:
-            # Don't let a rail-population error abort the analysis flow.
+        except (KeyError, AttributeError, ValueError, TypeError) as exc:
+            # Don't let an expected data-shape error abort the analysis
+            # flow — log so genuine bugs aren't silently swallowed, then
+            # fall back to an empty rail. Other exception types
+            # (AssertionError etc.) propagate.
+            print(f"[results-rail] populate failed: {exc!r}",
+                  file=sys.stderr)
             try:
                 self.right_rail.set_output([], [], [], stale=False)
             except Exception:
