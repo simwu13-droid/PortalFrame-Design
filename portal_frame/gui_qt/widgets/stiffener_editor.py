@@ -472,7 +472,9 @@ class SegmentEditor(QWidget):
             return
         segs = [dict(s) for s in self._segs]
         segs[i]["sectionId"] = v
-        self._segs = segs   # section change needs no tidy
+        # Deliberately skips _rebuild_table — section changes don't move boundaries,
+        # so table row widgets stay valid; only the preview bar colour needs updating.
+        self._segs = segs
         self._bar.update_segs(self._segs, self._total)
         self._emit()
 
@@ -505,8 +507,6 @@ class SegmentEditor(QWidget):
     def _on_remove_at(self, i: int) -> None:
         if len(self._segs) <= 1:
             return
-        segs = [dict(s) for s in self._segs if self._segs.index(s) != i]
-        # Use list comprehension with index tracking to avoid duplicate-value issues
         segs = [dict(s) for j, s in enumerate(self._segs) if j != i]
         self._segs = tidy_segments(segs, self._total)
         self._rebuild_table()

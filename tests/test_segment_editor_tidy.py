@@ -1,8 +1,6 @@
 """Tidy = sort segments by `from`, clamp into [0, total_length] contiguously,
 force last segment's `to` to total_length. Pure function; no Qt.
 """
-import math
-
 from portal_frame.gui_qt.widgets.stiffener_editor import tidy_segments
 
 
