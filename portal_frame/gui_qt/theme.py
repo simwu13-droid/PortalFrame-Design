@@ -139,6 +139,7 @@ QMainWindow, QWidget {{
     color: {COLORS["white"]};
     font-family: "{FONT_DISPLAY}";
     font-size: 13px;
+    font-weight: 500;
 }}
 QLabel {{ background: transparent; color: {COLORS["white"]}; }}
 QToolTip {{

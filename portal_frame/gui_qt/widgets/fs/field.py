@@ -62,6 +62,7 @@ class FsField(QWidget):
             f"color: {T['steel04']};"
             f"font-family: '{FONTS['text']}';"
             f"font-size: 12px;"
+            f"font-weight: 500;"
             f"background: transparent;"
         )
         g.addWidget(self._label, 0, 0)

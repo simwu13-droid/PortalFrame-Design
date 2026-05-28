@@ -64,8 +64,6 @@ class CanvasChrome(QWidget):
     scale_up_requested = Signal()
     scale_down_requested = Signal()
     normalize_requested  = Signal()
-    nodes_toggled      = Signal(bool)
-    reactions_toggled  = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -117,20 +115,6 @@ class CanvasChrome(QWidget):
         self.fit_btn.setToolTip("Fit view (zoom extents)")
         self.fit_btn.clicked.connect(self.fit_requested.emit)
         h.addWidget(self.fit_btn)
-
-        # --- Nodes toggle -----------------------------------------------
-        self.nodes_btn = FsBtnGhost("Nod", dense=True)
-        self.nodes_btn.setToolTip("Toggle node labels")
-        self._nodes_on = True
-        self.nodes_btn.clicked.connect(self._on_nodes_toggle)
-        h.addWidget(self.nodes_btn)
-
-        # --- Reactions toggle -------------------------------------------
-        self.react_btn = FsBtnGhost("Rxn", dense=True)
-        self.react_btn.setToolTip("Toggle reaction arrows")
-        self._react_on = False
-        self.react_btn.clicked.connect(self._on_react_toggle)
-        h.addWidget(self.react_btn)
 
         h.addWidget(_VRule())
 
@@ -190,19 +174,6 @@ class CanvasChrome(QWidget):
     def util_mode(self) -> str:
         return self.util_seg.value()
 
-    # --- Toggle helpers (Bug #2) ----------------------------------------
-
-    def _on_nodes_toggle(self) -> None:
-        self._nodes_on = not self._nodes_on
-        if hasattr(self.nodes_btn, "set_active"):
-            self.nodes_btn.set_active(self._nodes_on)
-        self.nodes_toggled.emit(self._nodes_on)
-
-    def _on_react_toggle(self) -> None:
-        self._react_on = not self._react_on
-        if hasattr(self.react_btn, "set_active"):
-            self.react_btn.set_active(self._react_on)
-        self.reactions_toggled.emit(self._react_on)
 
 
 class _VRule(QFrame):
@@ -239,13 +210,21 @@ class _LayerGroup(QWidget):
 
     layers_changed = Signal(dict)
 
-    _ITEMS = (("dims", "Dims"), ("loads", "Loads"),
-              ("moment", "Moment"), ("defl", "δ"))
+    _ITEMS = (
+        ("dims", "Dims"), ("loads", "Loads"),
+        ("moment", "Moment"), ("defl", "δ"),
+        ("nodes", "Nod"), ("reactions", "Rxn"),
+    )
+    # Defaults: dims and nodes on; loads/moment/defl/reactions off.
+    _DEFAULTS = {
+        "dims": True, "loads": False, "moment": False, "defl": False,
+        "nodes": True, "reactions": False,
+    }
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("_LayerGroup")
-        self._state: dict[str, bool] = {k: (k == "dims") for k, _ in self._ITEMS}
+        self._state: dict[str, bool] = dict(self._DEFAULTS)
 
         h = QHBoxLayout(self)
         h.setContentsMargins(0, 0, 0, 0)

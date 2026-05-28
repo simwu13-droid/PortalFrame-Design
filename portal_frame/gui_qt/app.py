@@ -27,7 +27,6 @@ from PySide6.QtWidgets import (
 from portal_frame.gui_qt.shell.canvas_chrome import CanvasChrome
 from portal_frame.gui_qt.shell.top_bar import TopBar, TABS
 from portal_frame.gui_qt.shell.splitter import RailSplitter
-from portal_frame.gui_qt.shell.empty_state import EmptyState
 from portal_frame.gui_qt.shell.results_rail import ResultsRail
 from portal_frame.gui_qt.shell.member_banner import MemberBanner
 from portal_frame.gui_qt.canvas.member_badges import MemberBadges
@@ -203,14 +202,7 @@ class PortalFrameQtApp(QMainWindow):
         self.chrome.scale_up_requested.connect(self.canvas.scale_up)
         self.chrome.scale_down_requested.connect(self.canvas.scale_down)
         self.chrome.normalize_requested.connect(self.canvas.normalize)
-        self.chrome.nodes_toggled.connect(self.canvas.set_nodes_visible)
-        self.chrome.reactions_toggled.connect(self.canvas.set_reactions_visible)
         cw.addWidget(self.canvas, 1)
-
-        # Empty-state overlay — child of the canvas, follows its geometry.
-        self._empty_state = EmptyState(self.canvas)
-        self._empty_state.setGeometry(self.canvas.rect())
-        self._empty_state.raise_()
 
         # ---- Right: real results rail (Chunk 5) ----------------------
         self.right_rail = ResultsRail()
@@ -927,8 +919,6 @@ class PortalFrameQtApp(QMainWindow):
                 self.analyse_btn.setText("Analysed ✓")
             if getattr(self, "top_bar", None) is not None:
                 self.top_bar.set_status("complete")
-            if getattr(self, "_empty_state", None) is not None:
-                self._empty_state.setVisible(False)
         except Exception as e:  # noqa: BLE001
             self.statusBar().showMessage(f"Analyse failed: {e}")
             # Failure: re-enable so the user can retry; pill back to idle.

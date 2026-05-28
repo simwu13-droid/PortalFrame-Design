@@ -29,7 +29,7 @@ class FsEyebrow(QWidget):
 
         self._label = QLabel(text.upper())
         self._label.setStyleSheet(f"color: {T['steel04']}; background: transparent;")
-        self._label.setFont(_font(10, weight=QFont.Weight.Normal,
+        self._label.setFont(_font(10, weight=QFont.Weight.Medium,
                                   family=FONTS["detail"],
                                   letter_spacing_em=0.16))
         h.addWidget(self._label, 0)
@@ -38,7 +38,7 @@ class FsEyebrow(QWidget):
 
         self._right = QLabel(right_text.upper() if right_text else "")
         self._right.setStyleSheet(f"color: {T['steel03']}; background: transparent;")
-        self._right.setFont(_font(10, weight=QFont.Weight.Normal,
+        self._right.setFont(_font(10, weight=QFont.Weight.Medium,
                                   family=FONTS["detail"],
                                   letter_spacing_em=0.08))
         self._right.setVisible(bool(right_text))

@@ -7,7 +7,7 @@ dependency.  The pure ``tidy_segments`` function is importable without Qt.
 """
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QFont, QPainter
 from PySide6.QtWidgets import (
     QDoubleSpinBox,
@@ -82,22 +82,28 @@ def tidy_segments(segs: list[dict], total_length: float) -> list[dict]:
             if next_from > s["to"]:
                 s["to"] = round(next_from, 2)
         cursor = s["to"]
-    out[-1]["to"] = round(total_length, 2)
+    # Preserve full precision of total_length on the last segment so the
+    # layout passes validate_layout_length() (1 mm tol) against the real
+    # member length, which may differ from round(total, 2) by ~2 mm.
+    out[-1]["to"] = total_length
     return out
 
 
 def default_segs(total_length: float, base_id: str) -> list[dict]:
-    """Seed two-segment layout when 'varies' first toggles on."""
+    """Seed two-segment layout when 'varies' first toggles on.
+
+    The end value preserves the full precision of ``total_length`` so the
+    resulting layout passes validate_layout_length() against the real member.
+    """
     alt_map = {
         "63020N": "63020S1", "75020N": "75020S1",
         "63015N": "63020N",  "50015N": "63015N",
     }
     alt = alt_map.get(base_id, base_id)
     mid = round(total_length / 2, 2)
-    end = round(total_length, 2)
     return [
-        {"from": 0.0,  "to": mid, "sectionId": base_id},
-        {"from": mid,  "to": end, "sectionId": alt},
+        {"from": 0.0,  "to": mid,          "sectionId": base_id},
+        {"from": mid,  "to": total_length, "sectionId": alt},
     ]
 
 
@@ -286,6 +292,11 @@ class SegmentEditor(QWidget):
             {"from": 0.0, "to": round(self._total, 2), "sectionId": base}
         ]
         self._building = False   # guard re-entrant _rebuild_table
+        # Debounce rebuilds during drag (Bug C1) — destroying/recreating
+        # row widgets at 60fps causes visible flicker.
+        self._rebuild_timer = QTimer(self)
+        self._rebuild_timer.setSingleShot(True)
+        self._rebuild_timer.timeout.connect(self._rebuild_table)
 
         vlay = QVBoxLayout(self)
         vlay.setContentsMargins(0, 4, 0, 8)
@@ -575,7 +586,11 @@ class SegmentEditor(QWidget):
         self._emit()
 
     def _on_boundary_drag(self, idx: int, new_from: float) -> None:
-        """Handle a segment-boundary drag from _PreviewBar (Bug #4)."""
+        """Handle a segment-boundary drag from _PreviewBar (Bug #4).
+
+        Updates the model + preview bar immediately, but debounces the table
+        rebuild (Bug C1) so 60fps drag events don't destroy/recreate widgets.
+        """
         if self._building:
             return
         segs = [dict(s) for s in self._segs]
@@ -583,5 +598,7 @@ class SegmentEditor(QWidget):
         segs[idx - 1]["to"] = new_from
         self._segs = tidy_segments(segs, self._total)
         self._bar.update_segs(self._segs, self._total)
-        self._rebuild_table()
+        # Debounce the table rebuild — final state lands 100ms after the
+        # user stops dragging.
+        self._rebuild_timer.start(100)
         self._emit()

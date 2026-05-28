@@ -98,7 +98,8 @@ class TopBar(QWidget):
             f"background: transparent;"
         )
         self._wordmark.setFont(_font(
-            10, family=FONTS["detail"], letter_spacing_em=0.16,
+            10, weight=QFont.Weight.Medium,
+            family=FONTS["detail"], letter_spacing_em=0.16,
         ))
         h.addWidget(self._wordmark)
         sep = QWidget()

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import vtk
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
 )
@@ -28,6 +28,13 @@ class MemberBanner(QWidget):
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self.setVisible(False)
+        # Bug D: force opaque painting so children inherit a solid background
+        # under the VTK OpenGL surface (Windows paint corruption fix).
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, False)
+        self.setAutoFillBackground(True)
+        _pal = self.palette()
+        _pal.setColor(QPalette.ColorRole.Window, QColor(T["card"]))
+        self.setPalette(_pal)
         self._hide_timer = QTimer(self)
         self._hide_timer.setSingleShot(True)
         self._hide_timer.timeout.connect(self.hide)
@@ -88,7 +95,7 @@ class MemberBanner(QWidget):
             letter_spacing_em=0.04,
         ))
         self._meta.setStyleSheet(
-            f"color: {T['steel04']}; background: transparent;"
+            f"color: {T['steel04']};"
         )
         outer.addWidget(self._meta)
 
@@ -97,7 +104,7 @@ class MemberBanner(QWidget):
             11, weight=QFont.Weight.Normal, family=FONTS["detail"],
             letter_spacing_em=0.04,
         ))
-        self._status.setStyleSheet("background: transparent;")
+        self._status.setStyleSheet("")
         outer.addWidget(self._status)
 
     # --- Public API -------------------------------------------------------
@@ -139,11 +146,11 @@ class MemberBanner(QWidget):
                 f"Σ {summary.worst_util:.2f}  ·  {wc.controlling_combo_n}"
             )
             self._status.setText(f"{summary.status}  ·  AS/NZS 4600 Cl 3.5.1")
-            self._status.setStyleSheet(f"color: {col}; background: transparent;")
+            self._status.setStyleSheet(f"color: {col};")
         else:
             self._meta.setText("No data")
             self._status.setText("")
-            self._status.setStyleSheet("background: transparent;")
+            self._status.setStyleSheet("")
 
         self.move(x, y)
         self.adjustSize()

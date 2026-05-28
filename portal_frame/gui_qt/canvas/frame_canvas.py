@@ -407,6 +407,11 @@ class FrameCanvas(QWidget):
             self._set_diagram_active("d", bool(state["defl"]))
         if "moment" in state or "defl" in state:
             self._redraw_force_diagram()
+        # Issue E: nodes + reactions now also flow through the layer group.
+        if "nodes" in state:
+            self.set_nodes_visible(bool(state["nodes"]))
+        if "reactions" in state:
+            self.set_reactions_visible(bool(state["reactions"]))
 
     def _set_diagram_active(self, key: str, active: bool) -> None:
         if active:
