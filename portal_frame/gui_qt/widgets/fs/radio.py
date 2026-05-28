@@ -68,10 +68,23 @@ class FsRadio(QWidget):
         return self._dot.checked
 
     def set_checked(self, v: bool) -> None:
+        """Set checked state silently (no signal). Use setChecked() for signal emission."""
         if v == self._dot.checked:
             return
         self._dot.checked = v
         self._dot.update()
+
+    # ── QRadioButton compatibility shims ─────────────────────────────────────
+
+    def isChecked(self) -> bool:  # noqa: N802
+        """QRadioButton compat alias for is_checked()."""
+        return self.is_checked()
+
+    def setChecked(self, v: bool) -> None:  # noqa: N802
+        """QRadioButton compat: set state AND emit selected so group wiring fires."""
+        self.set_checked(v)
+        if v:
+            self.selected.emit()
 
     # Inner box/dot absorbs clicks via its own mousePressEvent (it doesn't call super), so this handles only label/whitespace clicks.
     def mousePressEvent(self, e):  # noqa: N802

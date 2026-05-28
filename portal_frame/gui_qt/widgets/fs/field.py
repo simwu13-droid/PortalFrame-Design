@@ -127,5 +127,32 @@ class FsField(QWidget):
 
     def set_value(self, v: float) -> None:
         v = max(self._min, min(self._max, v))
+        changed = (v != self._committed)
         self._committed = v
         self._edit.setText(f"{v:g}")
+        if changed:
+            self.value_changed.emit(v)
+
+    # ── LabeledLineEdit compatibility shims ──────────────────────────────────
+    # These allow FsField to be used as a drop-in where LabeledLineEdit was,
+    # including test code that calls .set("25.5"), .text(), .get().
+
+    @property
+    def edit(self):
+        """Expose the underlying QLineEdit for legacy test reach-ins."""
+        return self._edit
+
+    def get(self) -> float:
+        """Alias for value() — LabeledLineEdit compat."""
+        return self.value()
+
+    def set(self, value) -> None:
+        """String-or-float setter — LabeledLineEdit compat."""
+        try:
+            self.set_value(float(str(value)))
+        except (ValueError, TypeError):
+            pass
+
+    def text(self) -> str:
+        """Return current text — LabeledLineEdit compat."""
+        return self._edit.text()

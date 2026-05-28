@@ -87,6 +87,16 @@ class FsCheck(QWidget):
     def _flip(self) -> None:
         self.set_checked(not self._box.checked)
 
+    # ── QCheckBox compatibility shims ────────────────────────────────────────
+
+    def isChecked(self) -> bool:  # noqa: N802
+        """QCheckBox compat alias for is_checked()."""
+        return self.is_checked()
+
+    def setChecked(self, v: bool) -> None:  # noqa: N802
+        """QCheckBox compat alias for set_checked()."""
+        self.set_checked(v)
+
     # Inner box/dot absorbs clicks via its own mousePressEvent (it doesn't call super), so this handles only label/whitespace clicks.
     def mousePressEvent(self, e):  # noqa: N802
         if e.button() == Qt.MouseButton.LeftButton:

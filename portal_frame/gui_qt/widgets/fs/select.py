@@ -169,3 +169,17 @@ class FsSelect(QWidget):
     def _pick(self, v: str) -> None:
         self.set_value(v)
         self._close_panel()
+
+    # ── LabeledCombo compatibility shims ────────────────────────────────────
+
+    def get(self) -> str:
+        """LabeledCombo compat alias for value()."""
+        return self.value()
+
+    def set(self, v: str) -> None:
+        """LabeledCombo compat alias for set_value()."""
+        self.set_value(v)
+
+    def set_values(self, options: list, keep_value: bool = True) -> None:
+        """LabeledCombo compat alias for set_options()."""
+        self.set_options(options, keep_value=keep_value)
