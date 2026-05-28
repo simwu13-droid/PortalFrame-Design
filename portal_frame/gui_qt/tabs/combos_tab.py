@@ -11,7 +11,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from portal_frame.gui_qt.theme import FONT_HEADER, FONT_MONO
+from portal_frame.gui_qt.theme import FONT_MONO
+from portal_frame.gui_qt.widgets.fs import FsSection
 
 
 _STATIC_TEXT = (
@@ -55,14 +56,13 @@ class CombosTab(QWidget):
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(8)
 
-        header = QLabel("LOAD COMBINATIONS  (AS/NZS 1170.0:2002)")
-        header.setFont(FONT_HEADER)
-        layout.addWidget(header)
+        section = FsSection("Combinations", right_text="AS/NZS 1170.0:2002")
+        layout.addWidget(section)
 
         static = QLabel(_STATIC_TEXT)
         static.setFont(FONT_MONO)
         static.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        layout.addWidget(static)
+        section.addWidget(static)
 
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["Name", "Description", "Category"])
@@ -72,7 +72,8 @@ class CombosTab(QWidget):
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.itemSelectionChanged.connect(self._on_selection_changed)
-        layout.addWidget(self.table, stretch=1)
+        section.addWidget(self.table)
+        layout.addStretch(1)
 
     def set_combos(self, combos: dict[str, str]) -> None:
         self.table.setRowCount(0)
