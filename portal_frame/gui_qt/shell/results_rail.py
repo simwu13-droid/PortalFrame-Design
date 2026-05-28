@@ -72,6 +72,25 @@ class ResultsRail(QWidget):
         scroll.setWidget(self._body)
         outer.addWidget(scroll, 1)
 
+    # ------------------------------------------------------------------
+    # Internal helpers
+    # ------------------------------------------------------------------
+
+    def _add_section_header(self, title: str, right: str = "") -> None:
+        """Hairline rule + eyebrow. Matches prototype section separator."""
+        rule = QWidget()
+        rule.setFixedHeight(1)
+        rule.setStyleSheet(f"background: {T['rule_strong']};")
+        self._body_layout.addSpacing(16)
+        self._body_layout.addWidget(rule)
+        self._body_layout.addSpacing(10)
+        self._body_layout.addWidget(FsEyebrow(title, right))
+        self._body_layout.addSpacing(4)
+
+    # ------------------------------------------------------------------
+    # Public API
+    # ------------------------------------------------------------------
+
     def set_output(self, summaries: list, envelope_pills_data: list,
                    serviceability_data: list,
                    stale: bool = False) -> None:
@@ -83,11 +102,22 @@ class ResultsRail(QWidget):
                 w.deleteLater()
         self._rows.clear()
 
-        # Status summary
+        # --- Status summary (3b) — colour reflects overall pass/fail/warn ---
         passed = sum(1 for s in summaries if s.status == "PASS")
         total = sum(1 for s in summaries if s.status != "NO_DATA")
         suffix = " · STALE" if stale else ""
+        failed = sum(1 for s in summaries if s.status == "FAIL")
+        warned = sum(1 for s in summaries if s.status == "WARN")
+        if failed:
+            summary_color = T["fail"]
+        elif warned:
+            summary_color = T["warn"]
+        else:
+            summary_color = T["energy"]
         self.status_summary.setText(f"{passed} / {total} pass{suffix}")
+        self.status_summary.setStyleSheet(
+            f"color: {summary_color}; background: transparent;"
+        )
 
         # Envelope section
         if envelope_pills_data:
@@ -95,9 +125,8 @@ class ResultsRail(QWidget):
             for d in envelope_pills_data:
                 self._body_layout.addWidget(EnvelopePill(**d))
 
-        # Design check section
-        self._body_layout.addSpacing(14)
-        self._body_layout.addWidget(FsEyebrow("Design check", "AS/NZS 4600"))
+        # Design check section (3a) — hairline rule above
+        self._add_section_header("Design check", "AS/NZS 4600")
         for s in summaries:
             if s.status == "NO_DATA":
                 continue
@@ -106,10 +135,9 @@ class ResultsRail(QWidget):
             self._rows[s.role_id] = row
             self._body_layout.addWidget(row)
 
-        # Serviceability
+        # Serviceability (3a) — hairline rule above
         if serviceability_data:
-            self._body_layout.addSpacing(14)
-            self._body_layout.addWidget(FsEyebrow("Serviceability", "SLS"))
+            self._add_section_header("Serviceability", "SLS")
             for d in serviceability_data:
                 self._body_layout.addWidget(ServiceabilityRow(**d))
 

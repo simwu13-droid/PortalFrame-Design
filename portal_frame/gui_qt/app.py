@@ -1202,19 +1202,30 @@ class PortalFrameQtApp(QMainWindow):
 
             # --- Chunk 8: populate canvas badges -------------------------
             # Build midpoints for each logical member from topology geometry.
+            # When "member varies along beam" is ON, a role may have multiple
+            # sub-members (segments). Average their midpoints so the badge
+            # sits at the visual centre of the FULL logical member, not just
+            # at the worst sub-member's midpoint.
             midpoints: dict[str, tuple[float, float]] = {}
             for s in aggs:
-                wc = s.worst_check
-                if wc is None:
+                if not s.sub_checks:
                     continue
-                try:
-                    m = req.topology.members[wc.member_id]
-                    ns = req.topology.nodes
-                    mx = 0.5 * (ns[m.node_start].x + ns[m.node_end].x)
-                    my = 0.5 * (ns[m.node_start].y + ns[m.node_end].y)
-                    midpoints[s.role_id] = (mx, my)
-                except (KeyError, AttributeError):
-                    pass
+                pts: list[tuple[float, float]] = []
+                for sc in s.sub_checks:
+                    try:
+                        m = req.topology.members[sc.member_id]
+                        ns = req.topology.nodes
+                        pts.append((
+                            0.5 * (ns[m.node_start].x + ns[m.node_end].x),
+                            0.5 * (ns[m.node_start].y + ns[m.node_end].y),
+                        ))
+                    except (KeyError, AttributeError):
+                        pass
+                if pts:
+                    midpoints[s.role_id] = (
+                        sum(p[0] for p in pts) / len(pts),
+                        sum(p[1] for p in pts) / len(pts),
+                    )
             if getattr(self, "member_badges", None) is not None:
                 self.member_badges.set_summaries(aggs, midpoints)
             self._summary_by_role = {s.role_id: s for s in aggs}
