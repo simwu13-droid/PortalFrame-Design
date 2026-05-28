@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPainter, QPen, QColor
-from PySide6.QtWidgets import QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLayout, QVBoxLayout, QWidget
 
 from portal_frame.gui_qt.widgets.fs.eyebrow import FsEyebrow
 
@@ -36,8 +36,8 @@ class FsSection(QWidget):
     def addWidget(self, w: QWidget) -> None:  # noqa: N802 — Qt naming
         self.body.addWidget(w)
 
-    def addLayout(self, l) -> None:  # noqa: N802
-        self.body.addLayout(l)
+    def addLayout(self, layout: QLayout) -> None:  # noqa: N802
+        self.body.addLayout(layout)
 
     def paintEvent(self, event) -> None:  # noqa: N802
         super().paintEvent(event)

@@ -22,6 +22,26 @@ def _normalise(opts):
     ]
 
 
+class _Panel(QFrame):
+    """Popup panel that notifies its owner when auto-closed (outside click / Escape).
+
+    Qt's Popup window flag auto-hides on outside click but does not call
+    `close()` — so we hook `hideEvent` to reset the owner's reference and
+    button styling, preventing orphan-frame accumulation.
+    """
+
+    def __init__(self, owner: "FsSelect") -> None:
+        super().__init__(owner, Qt.WindowType.Popup)
+        self._owner = owner
+
+    def hideEvent(self, e):  # noqa: N802
+        super().hideEvent(e)
+        owner = self._owner
+        if owner is not None and owner._panel is self:
+            owner._panel = None
+            owner._btn.setStyleSheet(owner._btn_style(open_=False))
+
+
 class FsSelect(QWidget):
     value_changed = Signal(str)
 
@@ -30,7 +50,7 @@ class FsSelect(QWidget):
         super().__init__(parent)
         self._opts = _normalise(options)
         self._value = value
-        self._panel: QFrame | None = None
+        self._panel: _Panel | None = None
 
         h = QHBoxLayout(self)
         h.setContentsMargins(0, 0, 0, 0)
@@ -86,7 +106,7 @@ class FsSelect(QWidget):
 
     def _open_panel(self) -> None:
         self._btn.setStyleSheet(self._btn_style(open_=True))
-        p = QFrame(self, Qt.WindowType.Popup)
+        p = _Panel(self)
         p.setStyleSheet(
             f"background: {T['card']};"
             f"border: 1px solid {T['rule_strong']};"

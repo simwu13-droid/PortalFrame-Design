@@ -45,6 +45,9 @@ class FsField(QWidget):
         self._step = step
         self._min = minimum
         self._max = maximum
+        # Last successfully-committed value; restored on bad/empty input so
+        # clearing the field or typing junk doesn't silently destroy data.
+        self._committed = max(minimum, min(maximum, value))
 
         g = QGridLayout(self)
         g.setContentsMargins(0, 0, 0, 0)
@@ -101,11 +104,18 @@ class FsField(QWidget):
         self._edit.setStyleSheet(self._edit_style(focused))
 
     def _on_commit(self) -> None:
-        try:
-            v = float(self._edit.text() or "0")
-        except ValueError:
-            v = 0.0
+        text = self._edit.text().strip()
+        if not text:
+            # Blank field — restore last committed value rather than zero it.
+            v = self._committed
+        else:
+            try:
+                v = float(text)
+            except ValueError:
+                # Intermediate validator states ('-', '.', '1e') land here.
+                v = self._committed
         v = max(self._min, min(self._max, v))
+        self._committed = v
         self._edit.setText(f"{v:g}")
         self.value_changed.emit(v)
 
@@ -113,7 +123,9 @@ class FsField(QWidget):
         try:
             return float(self._edit.text())
         except ValueError:
-            return 0.0
+            return self._committed
 
     def set_value(self, v: float) -> None:
+        v = max(self._min, min(self._max, v))
+        self._committed = v
         self._edit.setText(f"{v:g}")

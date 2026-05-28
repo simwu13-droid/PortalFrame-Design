@@ -73,6 +73,7 @@ class FsRadio(QWidget):
         self._dot.checked = v
         self._dot.update()
 
+    # Inner box/dot absorbs clicks via its own mousePressEvent (it doesn't call super), so this handles only label/whitespace clicks.
     def mousePressEvent(self, e):  # noqa: N802
         if e.button() == Qt.MouseButton.LeftButton:
             self.selected.emit()

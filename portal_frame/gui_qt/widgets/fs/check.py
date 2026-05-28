@@ -87,6 +87,7 @@ class FsCheck(QWidget):
     def _flip(self) -> None:
         self.set_checked(not self._box.checked)
 
+    # Inner box/dot absorbs clicks via its own mousePressEvent (it doesn't call super), so this handles only label/whitespace clicks.
     def mousePressEvent(self, e):  # noqa: N802
         if e.button() == Qt.MouseButton.LeftButton:
             self._flip()
