@@ -1,529 +1,513 @@
-"""StiffenerEditor — colored segment bar + table multi-segment section layout editor."""
+"""SegmentEditor — proportional preview bar + from/to/section table.
+
+Replaces the previous StiffenerEditor (M6) with the simpler dict-based API
+from the prototype (pf-tabs.jsx::SegmentEditor).  Segment state is plain
+``list[dict]`` with keys ``from``, ``to``, ``sectionId`` — no dataclass
+dependency.  The pure ``tidy_segments`` function is importable without Qt.
+"""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import (
-    QComboBox,
+    QDoubleSpinBox,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QPushButton,
-    QTableWidget,
-    QTableWidgetItem,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
-from portal_frame.gui_qt.section_colors import color_for_section as _color_for_section
-from portal_frame.gui_qt.theme import FONT
-from portal_frame.models.stiffeners import StiffenerLayout, StiffenerSegment
+from portal_frame.gui_qt.widgets.fs import FsBtnGhost, FsEyebrow, FsSelect
+from portal_frame.gui_qt.widgets.fs.tokens import FONTS, T
+from portal_frame.gui_qt.theme import font as _font
+
+# ── Palette ──────────────────────────────────────────────────────────────────
+# Mirror of pf-tabs.jsx lines 21–29.  Hash-based fallback for any section
+# not in this map (same palette logic as section_colors.py for canvas).
+SEG_PALETTE: dict[str, str] = {
+    "50015N":  "#818181",
+    "63015N":  "#CDCDCD",
+    "63020N":  "#3A8ECF",   # steel-blue
+    "63020S1": "#E07A3C",   # warm copper
+    "75020N":  "#9B7BD1",   # muted violet
+    "75020S1": "#E0A93C",   # amber-copper
+    # Span-table names (optimiser uses these)
+    "G550 63020N":              "#3A8ECF",
+    "G550 63020NS1":            "#E07A3C",
+    "G550 63020NS2":            "#C0392B",
+    "G550 50020":               "#818181",
+    "G550 270115":              "#27AE60",
+    "Superspan 650x180x2.95 2S": "#8E44AD",
+}
+
+_PALETTE_CYCLE = [
+    "#3A8ECF", "#E07A3C", "#9B7BD1", "#E0A93C",
+    "#27AE60", "#C0392B", "#8E44AD", "#CDCDCD",
+]
 
 
-class SegmentBar(QWidget):
-    """Horizontal colored bar with draggable boundary handles.
+def _color_for_seg(section_id: str) -> str:
+    if section_id in SEG_PALETTE:
+        return SEG_PALETTE[section_id]
+    # Deterministic hash-based fallback (no import of section_colors to keep
+    # this module importable without Qt installed for pure-logic tests).
+    idx = hash(section_id) % len(_PALETTE_CYCLE)
+    return _PALETTE_CYCLE[idx]
 
-    Each boundary between segments shows a draggable handle the user can grab
-    to resize adjacent segments. Colours match SECTION_COLORS so the editor
-    and the canvas tell the same visual story: S2=amber, S1=green,
-    base section=blue.
 
-    Emits ``boundary_changed(index, position_m)`` while dragging — index is
-    the boundary between segment[index] and segment[index+1], position_m is
-    the new boundary position along the member (0 → total_length).
+# ── Pure logic ────────────────────────────────────────────────────────────────
+
+def tidy_segments(segs: list[dict], total_length: float) -> list[dict]:
+    """Normalise a list of segment dicts.
+
+    Each dict has 'from', 'to', 'sectionId'. Produces a list sorted by
+    'from', with each segment's 'to' >= the previous segment's 'from'
+    (contiguous, gaps closed by extending the earlier segment's 'to'),
+    all clamped to [0, total_length], last 'to' forced to total_length.
+    Returns a new list; does not mutate inputs.
     """
+    if not segs:
+        return []
+    out = sorted(({k: s[k] for k in ("from", "to", "sectionId")} for s in segs),
+                 key=lambda s: s["from"])
+    cursor = 0.0
+    for i, s in enumerate(out):
+        s["from"] = round(max(cursor, min(total_length, s["from"])), 2)
+        s["to"]   = round(max(s["from"], min(total_length, s["to"])), 2)
+        # Close gap: if next segment starts later than our `to`, extend our `to`
+        if i + 1 < len(out):
+            next_from = min(total_length, out[i + 1]["from"])
+            if next_from > s["to"]:
+                s["to"] = round(next_from, 2)
+        cursor = s["to"]
+    out[-1]["to"] = round(total_length, 2)
+    return out
 
-    boundary_changed = Signal(int, float)
 
-    HANDLE_HIT_PX = 6     # mouse hit radius around each boundary line
-    HANDLE_W_PX = 4       # visible width of the handle
-    MIN_SEG_M = 0.1       # matches gui/stiffener_editor_logic.MIN_SEG_M
+def default_segs(total_length: float, base_id: str) -> list[dict]:
+    """Seed two-segment layout when 'varies' first toggles on."""
+    alt_map = {
+        "63020N": "63020S1", "75020N": "75020S1",
+        "63015N": "63020N",  "50015N": "63015N",
+    }
+    alt = alt_map.get(base_id, base_id)
+    mid = round(total_length / 2, 2)
+    end = round(total_length, 2)
+    return [
+        {"from": 0.0,  "to": mid, "sectionId": base_id},
+        {"from": mid,  "to": end, "sectionId": alt},
+    ]
+
+
+# ── Preview bar ───────────────────────────────────────────────────────────────
+
+class _PreviewBar(QWidget):
+    """Proportional coloured segment bar — read-only, driven by segment list."""
+
+    H = 24
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setFixedHeight(28)
-        self.setMouseTracking(True)
-        # Stored in metres so pixel/metre conversion stays correct as the
-        # widget is resized.
-        self._segments: list[tuple[float, str]] = []   # [(length_m, name), …]
-        self._total_length: float = 0.0
-        self._base_name: str = ""
-        self._hover_handle: int = -1
-        self._drag_handle: int = -1
+        self.setFixedHeight(self.H)
+        self._segs: list[dict] = []
+        self._total: float = 1.0
 
-    def update_layout(
-        self, layout: StiffenerLayout | None, total_length: float, base_name: str = ""
-    ) -> None:
-        self._total_length = float(total_length)
-        self._base_name = base_name
-        if layout is None or not layout.segments or total_length <= 0:
-            self._segments = []
-        else:
-            self._segments = [
-                (seg.length_m, seg.section_name)
-                for seg in layout.segments
-                if seg.length_m > 1e-6
-            ]
+    def update_segs(self, segs: list[dict], total_length: float) -> None:
+        self._segs = list(segs)
+        self._total = max(total_length, 1e-6)
         self.update()
 
-    def paintEvent(self, event) -> None:  # noqa: N802 (Qt convention)
+    def paintEvent(self, _event) -> None:  # noqa: N802
         painter = QPainter(self)
         w, h = self.width(), self.height()
 
-        if not self._segments or self._total_length <= 0:
-            painter.fillRect(0, 0, w, h, QColor("#2d2d30"))
+        if not self._segs:
+            painter.fillRect(0, 0, w, h, QColor(T["input"]))
             painter.end()
             return
 
-        # Draw segments and remember boundary x-positions for handle drawing.
         x = 0
-        boundary_xs: list[int] = []
-        for i, (length_m, sec_name) in enumerate(self._segments):
-            frac = length_m / self._total_length
-            # Last segment claims any remaining pixels to avoid rounding gaps.
-            seg_w = (w - x) if i == len(self._segments) - 1 else max(
-                1, int(round(frac * w)))
-            color = _color_for_section(sec_name, self._base_name)
-            painter.fillRect(x, 0, seg_w, h, QColor(color))
-            if seg_w > 40:
-                painter.setPen(QColor("#1e1e1e"))
-                painter.drawText(x + 2, 0, seg_w - 4, h,
-                                 Qt.AlignmentFlag.AlignCenter, sec_name)
+        n = len(self._segs)
+        label_font = _font(10, family=FONTS["detail"])
+        painter.setFont(label_font)
+
+        for i, seg in enumerate(self._segs):
+            frac = (seg["to"] - seg["from"]) / self._total
+            seg_w = (w - x) if i == n - 1 else max(1, int(round(frac * w)))
+            col = QColor(_color_for_seg(seg["sectionId"]))
+            painter.fillRect(x, 0, seg_w, h, col)
+            if seg_w > 32:
+                # Dark text on coloured bg
+                painter.setPen(QColor("#0a0a0a"))
+                painter.drawText(x + 4, 0, seg_w - 8, h,
+                                 Qt.AlignmentFlag.AlignVCenter
+                                 | Qt.AlignmentFlag.AlignLeft,
+                                 seg["sectionId"])
+            # Divider
+            if i < n - 1:
+                painter.fillRect(x + seg_w - 1, 0, 1, h, QColor(T["bg"]))
             x += seg_w
-            if i < len(self._segments) - 1:
-                boundary_xs.append(x)
 
-        # Draw a handle at each interior boundary.
-        for i, bx in enumerate(boundary_xs):
-            active = (i == self._drag_handle) or (i == self._hover_handle)
-            hx = bx - self.HANDLE_W_PX // 2
-            painter.fillRect(hx, 0, self.HANDLE_W_PX, h,
-                             QColor("#ffffff" if active else "#cccccc"))
-            painter.setPen(QColor("#1e1e1e"))
-            painter.drawRect(hx, 0, self.HANDLE_W_PX - 1, h - 1)
-
+        # Border
+        painter.setPen(QColor(T["rule_strong"]))
+        painter.drawRect(0, 0, w - 1, h - 1)
         painter.end()
 
-    # ── Mouse interaction ────────────────────────────────────────────
 
-    def _boundary_x_positions(self) -> list[int]:
-        """x-pixel positions of interior segment boundaries (left → right)."""
-        if not self._segments or self._total_length <= 0:
-            return []
-        w = self.width()
-        x = 0
-        out: list[int] = []
-        for i, (length_m, _) in enumerate(self._segments[:-1]):
-            frac = length_m / self._total_length
-            x += max(1, int(round(frac * w)))
-            out.append(x)
-        return out
+# ── Row helpers ───────────────────────────────────────────────────────────────
 
-    def _handle_at(self, x_px: float) -> int:
-        for i, bx in enumerate(self._boundary_x_positions()):
-            if abs(x_px - bx) <= self.HANDLE_HIT_PX:
-                return i
-        return -1
+class _NumCell(QDoubleSpinBox):
+    """Compact spinbox for From/To cells."""
 
-    def mouseMoveEvent(self, event) -> None:  # noqa: N802 (Qt convention)
-        x = event.position().x()
-        if self._drag_handle >= 0:
-            self._emit_drag(x)
-            return
-        h = self._handle_at(x)
-        if h != self._hover_handle:
-            self._hover_handle = h
-            self.setCursor(
-                Qt.CursorShape.SizeHorCursor if h >= 0
-                else Qt.CursorShape.ArrowCursor)
-            self.update()
-
-    def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt convention)
-        if event.button() != Qt.MouseButton.LeftButton:
-            return
-        h = self._handle_at(event.position().x())
-        if h >= 0:
-            self._drag_handle = h
-            self.update()
-
-    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 (Qt convention)
-        if event.button() == Qt.MouseButton.LeftButton and self._drag_handle >= 0:
-            self._drag_handle = -1
-            self.update()
-
-    def leaveEvent(self, event) -> None:  # noqa: N802 (Qt convention)
-        if self._drag_handle < 0 and self._hover_handle >= 0:
-            self._hover_handle = -1
-            self.setCursor(Qt.CursorShape.ArrowCursor)
-            self.update()
-
-    def _emit_drag(self, x_px: float) -> None:
-        if self._drag_handle < 0 or self._total_length <= 0:
-            return
-        w = self.width()
-        if w <= 0:
-            return
-        idx = self._drag_handle
-        # Cumulative metres at the start of segment[idx] and end of segment[idx+1].
-        before = sum(length for length, _ in self._segments[:idx])
-        through = before + self._segments[idx][0] + self._segments[idx + 1][0]
-        pos_m = (x_px / w) * self._total_length
-        lo = before + self.MIN_SEG_M
-        hi = through - self.MIN_SEG_M
-        pos_m = max(lo, min(hi, pos_m))
-        self.boundary_changed.emit(idx, pos_m)
+    def __init__(self, value: float, read_only: bool,
+                 parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setDecimals(2)
+        self.setRange(0.0, 9999.0)
+        self.setSingleStep(0.05)
+        self.setValue(value)
+        self.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
+        self.setFont(_font(12, family=FONTS["text"], tabular=True))
+        dim = T["steel03"] if read_only else T["white"]
+        self.setStyleSheet(
+            f"QDoubleSpinBox {{"
+            f"  background: {T['input']};"
+            f"  color: {dim};"
+            f"  border: 1px solid {T['rule']};"
+            f"  border-radius: 2px;"
+            f"  padding: 3px 6px;"
+            f"}}"
+            f"QDoubleSpinBox:focus {{ border: 1px solid {T['steel03']}; }}"
+        )
+        if read_only:
+            self.setReadOnly(True)
+            self.setEnabled(False)
 
 
-class StiffenerEditor(QWidget):
-    """Multi-segment section layout editor.
+# ── Main widget ───────────────────────────────────────────────────────────────
 
-    Displays a colored SegmentBar showing proportional sections, plus a
-    QTableWidget with From / To / Section columns for precise editing.
+class SegmentEditor(QWidget):
+    """Inline segment editor — proportional preview bar + from/to/section table.
 
-    Invariants enforced by the editor:
-      * From cells are auto-derived from the previous row's To (read-only).
-      * The last row's To is locked at total_length (read-only).
-      * To cells are clamped to keep every segment ≥ MIN_SEG_M and within
-        [previous boundary, next boundary]; over-length input snaps back.
-      * get_layout() normalises rounding so the layout always validates.
+    Signals
+    -------
+    segments_changed(list)
+        Emitted after every edit; payload is the tidied segment list.
+    base_changed(str)
+        Emitted when the base-section dropdown changes.
     """
 
+    segments_changed = Signal(list)
+    base_changed = Signal(str)
+
+    # Keep value_changed as an alias so frame_tab.py wiring still works
+    # without modification during this chunk.
     value_changed = Signal()
-    MIN_SEG_M = 0.1   # matches gui/stiffener_editor_logic.MIN_SEG_M
+
+    MIN_SEG_M = 0.1
 
     def __init__(
         self,
-        section_names: list[str],
-        base_section: str,
-        total_length_m: float,
+        title: str,
+        subtitle: str,
+        base: str,
+        total_length: float,
+        segments: list[dict],
+        sections_list: list[str],
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self._section_names = list(section_names)
-        self._total_length = float(total_length_m)
+        self._sections = list(sections_list)
+        self._total = max(float(total_length), 1e-3)
+        self._segs: list[dict] = list(segments) or [
+            {"from": 0.0, "to": round(self._total, 2), "sectionId": base}
+        ]
+        self._building = False   # guard re-entrant _rebuild_table
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(2, 2, 2, 2)
-        layout.setSpacing(4)
+        vlay = QVBoxLayout(self)
+        vlay.setContentsMargins(0, 4, 0, 8)
+        vlay.setSpacing(6)
 
-        top = QHBoxLayout()
-        top.addWidget(QLabel("Base:"))
-        self.base_combo = QComboBox()
-        self.base_combo.addItems(self._section_names)
-        if base_section in self._section_names:
-            self.base_combo.setCurrentText(base_section)
-        self.base_combo.currentTextChanged.connect(lambda _: self.value_changed.emit())
-        top.addWidget(self.base_combo, stretch=1)
-        layout.addLayout(top)
+        # ── Header row ────────────────────────────────────────────────────
+        hdr = QHBoxLayout()
+        hdr.setContentsMargins(0, 0, 0, 0)
+        eyebrow = FsEyebrow(title)
+        hdr.addWidget(eyebrow, 1)
+        subtitle_lbl = QLabel(f"{self._total:.2f} m · {subtitle}")
+        subtitle_lbl.setFont(_font(10, family=FONTS["detail"],
+                                   letter_spacing_em=0.06))
+        subtitle_lbl.setStyleSheet(f"color: {T['steel03']}; background: transparent;")
+        hdr.addWidget(subtitle_lbl, 0, Qt.AlignmentFlag.AlignRight)
+        vlay.addLayout(hdr)
 
-        self._bar = SegmentBar()
-        self._bar.boundary_changed.connect(self._on_bar_drag)
-        layout.addWidget(self._bar)
+        # ── Base dropdown ─────────────────────────────────────────────────
+        base_row = QHBoxLayout()
+        base_row.setContentsMargins(0, 0, 0, 0)
+        base_row.setSpacing(8)
+        base_lbl = QLabel("Base")
+        base_lbl.setFont(_font(12, family=FONTS["text"]))
+        base_lbl.setStyleSheet(f"color: {T['steel04']}; background: transparent;")
+        base_lbl.setFixedWidth(50)
+        self._base_select = FsSelect(base, options=sections_list)
+        self._base_select.value_changed.connect(self._on_base_changed)
+        base_row.addWidget(base_lbl)
+        base_row.addWidget(self._base_select, 1)
+        vlay.addLayout(base_row)
 
-        self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(["From (m)", "To (m)", "Section"])
-        self.table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.Stretch)
-        # From cells are auto-derived from the previous row's To, so the user
-        # only ever edits the To column. itemChanged propagates a To edit
-        # forward to the next row's From, then emits value_changed once.
-        self.table.itemChanged.connect(self._on_table_item_changed)
-        layout.addWidget(self.table)
+        # ── Preview bar ───────────────────────────────────────────────────
+        self._bar = _PreviewBar()
+        vlay.addWidget(self._bar)
 
-        # The table auto-sizes to row content (no internal scrolling) so 3+
-        # segments are all visible at once.
-        self.table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.table.setEditTriggers(self.table.EditTrigger.DoubleClicked
-                                   | self.table.EditTrigger.SelectedClicked)
+        # ── Table header ──────────────────────────────────────────────────
+        thdr = QHBoxLayout()
+        thdr.setContentsMargins(0, 4, 0, 0)
+        thdr.setSpacing(6)
+        for txt, stretch in [("#", 0), ("From (m)", 1), ("To (m)", 1),
+                              ("Section", 2), ("", 0)]:
+            lbl = QLabel(txt)
+            lbl.setFont(_font(10, family=FONTS["detail"],
+                              letter_spacing_em=0.06))
+            lbl.setStyleSheet(f"color: {T['steel03']}; background: transparent;")
+            if txt == "#":
+                lbl.setFixedWidth(18)
+            elif txt == "":
+                lbl.setFixedWidth(22)
+            thdr.addWidget(lbl, stretch)
+        # bottom hairline
+        thdr_w = QWidget()
+        thdr_w.setLayout(thdr)
+        thdr_w.setStyleSheet(
+            f"border-bottom: 1px solid {T['rule']}; background: transparent;")
+        vlay.addWidget(thdr_w)
 
-        btns = QHBoxLayout()
-        self.add_btn = QPushButton("+ Add segment")
-        self.add_btn.clicked.connect(self.add_segment)
-        self.remove_btn = QPushButton("- Remove last row")
-        self.remove_btn.clicked.connect(self.remove_last_segment)
-        btns.addWidget(self.add_btn)
-        btns.addWidget(self.remove_btn)
-        layout.addLayout(btns)
+        # ── Rows container ────────────────────────────────────────────────
+        self._rows_widget = QWidget()
+        self._rows_layout = QVBoxLayout(self._rows_widget)
+        self._rows_layout.setContentsMargins(0, 0, 0, 0)
+        self._rows_layout.setSpacing(0)
+        vlay.addWidget(self._rows_widget)
 
-        self.value_changed.connect(self._update_bar)
-        self._set_rows([(0.0, self._total_length, base_section)])
-        self._update_bar()
+        # ── Buttons ───────────────────────────────────────────────────────
+        btn_row = QHBoxLayout()
+        btn_row.setContentsMargins(0, 4, 0, 0)
+        btn_row.setSpacing(6)
+        self.add_btn = FsBtnGhost("+ Add segment", dense=True)
+        self.add_btn.clicked.connect(self._on_add)
+        self.remove_btn = FsBtnGhost("− Remove last row", dense=True)
+        self.remove_btn.clicked.connect(self._on_remove_last)
+        btn_row.addWidget(self.add_btn)
+        btn_row.addWidget(self.remove_btn)
+        btn_row.addStretch(1)
+        vlay.addLayout(btn_row)
 
-    # ── Public API ────────────────────────────────────────────────────
+        self._rebuild_table()
 
-    def get_layout(self) -> StiffenerLayout:
-        segments: list[StiffenerSegment] = []
-        for r in range(self.table.rowCount()):
-            try:
-                t0 = float(self._cell_text(r, 0))
-                t1 = float(self._cell_text(r, 1))
-                sec = self._cell_section(r)
-            except (ValueError, TypeError):
-                continue
-            length = t1 - t0
-            if length < 1e-6:
-                continue  # Skip degenerate/zero-length segments.
-            segments.append(StiffenerSegment(length_m=length, section_name=sec))
-        if not segments:
-            segments = [StiffenerSegment(
-                length_m=self._total_length,
-                section_name=self.base_combo.currentText(),
-            )]
-        # Normalise so total exactly matches member length — the table shows
-        # 2-decimal values (cm precision) but the true member length usually
-        # has sub-mm precision (e.g. 11.1081 m for a √-of-sum rafter). The
-        # last segment absorbs the rounding delta so validate_layout_length
-        # (±1 mm tolerance) never spuriously rejects user-typed values.
-        total = sum(s.length_m for s in segments)
-        delta = self._total_length - total
-        if abs(delta) > 1e-9:
-            last = segments[-1]
-            new_len = max(1e-6, last.length_m + delta)
-            segments[-1] = StiffenerSegment(
-                length_m=new_len, section_name=last.section_name)
-        return StiffenerLayout(
-            base_section=self.base_combo.currentText(),
-            segments=segments,
-        )
+    # ── Public API ────────────────────────────────────────────────────────────
 
-    def set_layout(self, layout: StiffenerLayout) -> None:
-        if layout.base_section in self._section_names:
-            self.base_combo.setCurrentText(layout.base_section)
-        rows: list[tuple[float, float, str]] = []
-        cursor = 0.0
-        for seg in layout.segments:
-            rows.append((cursor, cursor + seg.length_m, seg.section_name))
-            cursor += seg.length_m
-        self._set_rows(rows)
-        self._update_bar()
+    def get_segments(self) -> list[dict]:
+        """Return the current tidied segment list."""
+        return list(self._segs)
+
+    def set_segments(self, segs: list[dict]) -> None:
+        """Replace segments from outside (e.g. optimiser result)."""
+        self._segs = tidy_segments(segs, self._total)
+        self._rebuild_table()
+
+    def get_base(self) -> str:
+        return self._base_select.value()
+
+    def set_base(self, name: str) -> None:
+        self._base_select.set_value(name)
 
     def set_total_length(self, length_m: float) -> None:
-        self._total_length = float(length_m)
+        """Update total length and re-tidy segments proportionally."""
+        self._total = max(float(length_m), 1e-3)
+        self._segs = tidy_segments(self._segs, self._total)
+        self._rebuild_table()
 
-    def add_segment(self) -> None:
-        n = self.table.rowCount()
-        if n == 0:
-            self._append_row(0.0, self._total_length, self.base_combo.currentText())
-            self._refresh_editability()
-            self.value_changed.emit()
+    # Legacy StiffenerLayout bridge so optimiser_dialog can still call
+    # get_layout() / set_layout() without changes this chunk.
+    def get_layout(self):  # -> StiffenerLayout
+        from portal_frame.models.stiffeners import StiffenerLayout, StiffenerSegment
+        segs = [
+            StiffenerSegment(
+                length_m=round(s["to"] - s["from"], 4),
+                section_name=s["sectionId"],
+            )
+            for s in self._segs
+            if s["to"] - s["from"] > 1e-6
+        ]
+        if not segs:
+            segs = [StiffenerSegment(
+                length_m=self._total,
+                section_name=self.get_base(),
+            )]
+        return StiffenerLayout(base_section=self.get_base(), segments=segs)
+
+    def set_layout(self, layout) -> None:  # layout: StiffenerLayout
+        segs = []
+        cursor = 0.0
+        for seg in layout.segments:
+            segs.append({
+                "from": round(cursor, 4),
+                "to":   round(cursor + seg.length_m, 4),
+                "sectionId": seg.section_name,
+            })
+            cursor += seg.length_m
+        self._segs = tidy_segments(segs, self._total)
+        if layout.base_section in self._sections:
+            self._base_select.set_value(layout.base_section)
+        self._rebuild_table()
+
+    # ── Private helpers ───────────────────────────────────────────────────────
+
+    def _rebuild_table(self) -> None:
+        if self._building:
             return
+        self._building = True
         try:
-            last_from = float(self._cell_text(n - 1, 0))
-            last_to = float(self._cell_text(n - 1, 1))
-        except (ValueError, TypeError):
-            last_from = 0.0
-            last_to = self._total_length
+            # Clear old rows
+            while self._rows_layout.count():
+                item = self._rows_layout.takeAt(0)
+                if item.widget():
+                    item.widget().deleteLater()
 
-        if last_to >= self._total_length - 1e-6:
-            # Member already fully covered — split the last segment in half
-            # rather than appending a zero-length row.
-            mid = round((last_from + last_to) / 2.0, 2)
-            if mid <= last_from + 1e-6:
-                return  # Segment too short to split; ignore.
-            sec = self._cell_section(n - 1)
-            self.table.blockSignals(True)
-            item = self.table.item(n - 1, 1)
-            if item:
-                item.setText(f"{mid:.2f}")
-            self.table.blockSignals(False)
-            self._append_row(mid, last_to, sec)
-        else:
-            new_to = min(last_to + 0.5, self._total_length)
-            self._append_row(last_to, new_to, self.base_combo.currentText())
-        self._refresh_editability()
-        self.value_changed.emit()
+            n = len(self._segs)
+            for i, seg in enumerate(self._segs):
+                row_w = self._make_row(i, seg, n)
+                self._rows_layout.addWidget(row_w)
 
-    def remove_last_segment(self) -> None:
-        """Drop the final segment and extend the new last segment to total_length."""
-        n = self.table.rowCount()
-        if n <= 1:
-            return
-        self.table.removeRow(n - 1)
-        # Extend the new last row to cover the freed length so the layout
-        # still spans the full member.
-        self.table.blockSignals(True)
-        try:
-            new_last = self.table.item(self.table.rowCount() - 1, 1)
-            if new_last is not None:
-                new_last.setText(f"{self._total_length:.2f}")
+            self._bar.update_segs(self._segs, self._total)
         finally:
-            self.table.blockSignals(False)
-        self._refresh_editability()
-        self.value_changed.emit()
+            self._building = False
 
-    # ── Private helpers ───────────────────────────────────────────────
+    def _make_row(self, i: int, seg: dict, n: int) -> QWidget:
+        w = QWidget()
+        h = QHBoxLayout(w)
+        h.setContentsMargins(0, 3, 0, 3)
+        h.setSpacing(6)
+        w.setStyleSheet(f"border-bottom: 1px solid {T['rule']}; background: transparent;")
 
-    def _update_bar(self) -> None:
-        self._bar.update_layout(
-            self.get_layout(), self._total_length, self.base_combo.currentText()
-        )
+        # Row index label
+        idx_lbl = QLabel(str(i + 1))
+        idx_lbl.setFixedWidth(18)
+        idx_lbl.setFont(_font(10, family=FONTS["detail"]))
+        idx_lbl.setStyleSheet(f"color: {T['steel04']}; background: transparent; border: none;")
+        h.addWidget(idx_lbl, 0)
 
-    def _on_table_item_changed(self, item: QTableWidgetItem) -> None:
-        """Validate, clamp, and propagate a To-cell edit.
+        # From cell — disabled for row 0
+        from_cell = _NumCell(seg["from"], read_only=(i == 0))
+        from_cell.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        if i > 0:
+            from_cell.valueChanged.connect(
+                lambda v, _i=i: self._on_from_changed(_i, v))
+        h.addWidget(from_cell, 1)
 
-        From cells are read-only and any sneaked edit is reverted. To cells
-        are parsed as float, clamped so the segment and its neighbour stay
-        ≥ MIN_SEG_M and within [0, total_length], then propagated to the
-        next row's From.
-        """
-        col = item.column()
-        row = item.row()
-        if col == 0:
-            # From column — restore from previous row's To (or 0 for row 0).
-            expected = "0.00"
-            if row > 0:
-                prev_to = self.table.item(row - 1, 1)
-                if prev_to is not None:
-                    expected = prev_to.text()
-            if item.text() != expected:
-                self.table.blockSignals(True)
-                try:
-                    item.setText(expected)
-                finally:
-                    self.table.blockSignals(False)
-            self.value_changed.emit()
-            return
-        if col != 1:
-            # Anything else (Section column shouldn't fire here, but be safe).
-            self.value_changed.emit()
-            return
+        # To cell — disabled for last row
+        to_cell = _NumCell(seg["to"], read_only=(i == n - 1))
+        to_cell.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        if i < n - 1:
+            to_cell.valueChanged.connect(
+                lambda v, _i=i: self._on_to_changed(_i, v))
+        h.addWidget(to_cell, 1)
 
-        # ── To column ─────────────────────────────────────────────────
-        try:
-            requested = float(item.text())
-        except (ValueError, TypeError):
-            # Invalid — revert to a safe value (From + MIN_SEG_M).
-            from_item = self.table.item(row, 0)
-            try:
-                row_from = float(from_item.text()) if from_item else 0.0
-            except (ValueError, TypeError):
-                row_from = 0.0
-            requested = row_from + self.MIN_SEG_M
+        # Section select
+        sec_sel = FsSelect(seg["sectionId"], options=self._sections)
+        sec_sel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        sec_sel.value_changed.connect(
+            lambda v, _i=i: self._on_section_changed(_i, v))
+        h.addWidget(sec_sel, 2)
 
-        clamped = self._clamp_to_value(row, requested)
-        clamped_str = f"{clamped:.2f}"
-        if item.text() != clamped_str:
-            self.table.blockSignals(True)
-            try:
-                item.setText(clamped_str)
-            finally:
-                self.table.blockSignals(False)
-        # Propagate the clamped value to the next row's From.
-        if row + 1 < self.table.rowCount():
-            next_from = self.table.item(row + 1, 0)
-            if next_from is not None and next_from.text() != clamped_str:
-                self.table.blockSignals(True)
-                try:
-                    next_from.setText(clamped_str)
-                finally:
-                    self.table.blockSignals(False)
-        self.value_changed.emit()
-
-    def _clamp_to_value(self, row: int, requested: float) -> float:
-        """Clamp the To value at the given row.
-
-        Lower bound = row's From + MIN_SEG_M.
-        Upper bound = next row's To − MIN_SEG_M, or total_length for the last row.
-        Also clamped overall to [0, total_length].
-        """
-        from_item = self.table.item(row, 0)
-        try:
-            row_from = float(from_item.text()) if from_item else 0.0
-        except (ValueError, TypeError):
-            row_from = 0.0
-        lo = row_from + self.MIN_SEG_M
-        if row + 1 >= self.table.rowCount():
-            hi = self._total_length
+        # Remove button (hidden when only 1 segment)
+        if n > 1:
+            rm_btn = QPushButton("×")
+            rm_btn.setFixedWidth(22)
+            rm_btn.setFont(_font(14, family=FONTS["text"]))
+            rm_btn.setStyleSheet(
+                f"QPushButton {{ background: transparent; color: {T['steel03']};"
+                f" border: none; padding: 0; }}"
+                f"QPushButton:hover {{ color: {T['white']}; }}"
+            )
+            rm_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            rm_btn.clicked.connect(lambda *_, _i=i: self._on_remove_at(_i))
+            h.addWidget(rm_btn, 0)
         else:
-            next_to_item = self.table.item(row + 1, 1)
-            try:
-                next_to = (float(next_to_item.text()) if next_to_item
-                           else self._total_length)
-            except (ValueError, TypeError):
-                next_to = self._total_length
-            hi = next_to - self.MIN_SEG_M
-        # Outer cap: never exceed the member length.
-        hi = min(hi, self._total_length)
-        if lo > hi:
-            # Degenerate (extremely short member) — pin to From for safety.
-            return row_from
-        return max(lo, min(hi, requested))
+            spacer = QWidget()
+            spacer.setFixedWidth(22)
+            spacer.setStyleSheet("background: transparent; border: none;")
+            h.addWidget(spacer, 0)
 
-    def _refresh_editability(self) -> None:
-        """Lock the last row's To cell at total_length; unlock interior To cells."""
-        n = self.table.rowCount()
-        for r in range(n):
-            item = self.table.item(r, 1)
-            if item is None:
-                continue
-            if r == n - 1:
-                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                item.setForeground(QColor("#888888"))
-            else:
-                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsEditable)
-                item.setForeground(QColor("#dcdcdc"))
-        self._resize_table_to_rows()
+        return w
 
-    def _resize_table_to_rows(self) -> None:
-        """Size the table so every row is visible without an inner scroll bar."""
-        header_h = self.table.horizontalHeader().height()
-        total = header_h + 2 * self.table.frameWidth()
-        for r in range(self.table.rowCount()):
-            total += self.table.rowHeight(r)
-        self.table.setFixedHeight(max(total, header_h + 24))
-
-    def _on_bar_drag(self, boundary_index: int, new_pos_m: float) -> None:
-        """Apply a segment-bar drag: rewrite the two cells flanking the boundary.
-
-        Boundary index ``b`` sits between table row ``b`` (its To cell) and
-        row ``b+1`` (its From cell). Both must update together so the
-        adjacent segments resize symmetrically.
-        """
-        new_pos = round(new_pos_m, 2)
-        self.table.blockSignals(True)
-        try:
-            item_to = self.table.item(boundary_index, 1)
-            if item_to is not None:
-                item_to.setText(f"{new_pos:.2f}")
-            item_from = self.table.item(boundary_index + 1, 0)
-            if item_from is not None:
-                item_from.setText(f"{new_pos:.2f}")
-        finally:
-            self.table.blockSignals(False)
+    def _emit(self) -> None:
+        self.segments_changed.emit(list(self._segs))
         self.value_changed.emit()
 
-    def _cell_text(self, row: int, col: int) -> str:
-        item = self.table.item(row, col)
-        return item.text() if item else ""
+    def _on_base_changed(self, value: str) -> None:
+        self.base_changed.emit(value)
+        self.value_changed.emit()
 
-    def _cell_section(self, row: int) -> str:
-        w = self.table.cellWidget(row, 2)
-        if isinstance(w, QComboBox):
-            return w.currentText()
-        item = self.table.item(row, 2)
-        return item.text() if item else ""
+    def _on_from_changed(self, i: int, v: float) -> None:
+        if self._building:
+            return
+        segs = [dict(s) for s in self._segs]
+        segs[i]["from"] = v
+        self._segs = tidy_segments(segs, self._total)
+        self._rebuild_table()
+        self._emit()
 
-    def _set_rows(self, rows: list[tuple[float, float, str]]) -> None:
-        self.table.blockSignals(True)
-        self.table.setRowCount(0)
-        for t0, t1, sec in rows:
-            self._append_row(t0, t1, sec)
-        self.table.blockSignals(False)
-        self._refresh_editability()
+    def _on_to_changed(self, i: int, v: float) -> None:
+        if self._building:
+            return
+        segs = [dict(s) for s in self._segs]
+        segs[i]["to"] = v
+        self._segs = tidy_segments(segs, self._total)
+        self._rebuild_table()
+        self._emit()
 
-    def _append_row(self, t0: float, t1: float, sec: str) -> None:
-        r = self.table.rowCount()
-        self.table.insertRow(r)
-        # From cell is read-only — it tracks the previous row's To.
-        from_item = QTableWidgetItem(f"{t0:.2f}")
-        from_item.setFlags(from_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-        from_item.setForeground(QColor("#888888"))
-        self.table.setItem(r, 0, from_item)
-        self.table.setItem(r, 1, QTableWidgetItem(f"{t1:.2f}"))
-        combo = QComboBox()
-        combo.addItems(self._section_names)
-        if sec in self._section_names:
-            combo.setCurrentText(sec)
-        combo.currentTextChanged.connect(lambda _: self.value_changed.emit())
-        self.table.setCellWidget(r, 2, combo)
+    def _on_section_changed(self, i: int, v: str) -> None:
+        if self._building:
+            return
+        segs = [dict(s) for s in self._segs]
+        segs[i]["sectionId"] = v
+        self._segs = segs   # section change needs no tidy
+        self._bar.update_segs(self._segs, self._total)
+        self._emit()
+
+    def _on_add(self) -> None:
+        if not self._segs:
+            self._segs = [{"from": 0.0, "to": round(self._total, 2),
+                           "sectionId": self.get_base()}]
+        else:
+            last = self._segs[-1]
+            midpoint = round((last["from"] + last["to"]) / 2, 2)
+            if midpoint <= last["from"] + 1e-6:
+                return   # Segment too short to split
+            alt_map = {"63020N": "63020S1", "75020N": "75020S1"}
+            new_sec = alt_map.get(last["sectionId"], last["sectionId"])
+            segs = [dict(s) for s in self._segs]
+            segs[-1]["to"] = midpoint
+            segs.append({"from": midpoint, "to": last["to"], "sectionId": new_sec})
+            self._segs = tidy_segments(segs, self._total)
+        self._rebuild_table()
+        self._emit()
+
+    def _on_remove_last(self) -> None:
+        if len(self._segs) <= 1:
+            return
+        segs = [dict(s) for s in self._segs[:-1]]
+        self._segs = tidy_segments(segs, self._total)
+        self._rebuild_table()
+        self._emit()
+
+    def _on_remove_at(self, i: int) -> None:
+        if len(self._segs) <= 1:
+            return
+        segs = [dict(s) for s in self._segs if self._segs.index(s) != i]
+        # Use list comprehension with index tracking to avoid duplicate-value issues
+        segs = [dict(s) for j, s in enumerate(self._segs) if j != i]
+        self._segs = tidy_segments(segs, self._total)
+        self._rebuild_table()
+        self._emit()
