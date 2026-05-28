@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QCheckBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -13,8 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from portal_frame.gui_qt.theme import COLORS, FONT_MONO, FONT_SMALL
-from portal_frame.gui_qt.widgets import LabeledLineEdit
-from portal_frame.gui_qt.widgets.fs import FsBtnGhost, FsSection
+from portal_frame.gui_qt.widgets.fs import FsBtnGhost, FsCheck, FsField, FsSection
 from portal_frame.models.crane import CraneInputs, CraneTransverseCombo
 
 
@@ -34,8 +32,7 @@ class CraneTab(QWidget):
         crane_sec = FsSection("Crane")
         layout.addWidget(crane_sec)
 
-        # Kept as QCheckBox so app.py / tests can call .setChecked().
-        self.enabled = QCheckBox("Enable Gantry Crane Loading")
+        self.enabled = FsCheck("Enable Gantry Crane Loading")
         self.enabled.toggled.connect(self._on_enable_toggled)
         crane_sec.addWidget(self.enabled)
 
@@ -44,16 +41,21 @@ class CraneTab(QWidget):
         c_layout.setContentsMargins(0, 0, 0, 0)
         c_layout.setSpacing(6)
 
-        self.rail_height = LabeledLineEdit("Rail Height", default="3.0", unit="m")
+        self.rail_height = FsField("Rail Height", value=3.0, unit="m",
+                                   step=0.1, minimum=0.0, maximum=50.0)
         c_layout.addWidget(self.rail_height)
 
-        self.gc_left = LabeledLineEdit("Gc Left Bracket", default="0.0", unit="kN")
-        self.gc_right = LabeledLineEdit("Gc Right Bracket", default="0.0", unit="kN")
+        self.gc_left  = FsField("Gc Left Bracket",  value=0.0, unit="kN",
+                                step=1.0, minimum=0.0, maximum=1e6)
+        self.gc_right = FsField("Gc Right Bracket", value=0.0, unit="kN",
+                                step=1.0, minimum=0.0, maximum=1e6)
         c_layout.addWidget(self.gc_left)
         c_layout.addWidget(self.gc_right)
 
-        self.qc_left = LabeledLineEdit("Qc Left Bracket", default="0.0", unit="kN")
-        self.qc_right = LabeledLineEdit("Qc Right Bracket", default="0.0", unit="kN")
+        self.qc_left  = FsField("Qc Left Bracket",  value=0.0, unit="kN",
+                                step=1.0, minimum=0.0, maximum=1e6)
+        self.qc_right = FsField("Qc Right Bracket", value=0.0, unit="kN",
+                                step=1.0, minimum=0.0, maximum=1e6)
         c_layout.addWidget(self.qc_left)
         c_layout.addWidget(self.qc_right)
         crane_sec.addWidget(self._content)
@@ -108,14 +110,14 @@ class CraneTab(QWidget):
 
     def get_inputs(self) -> CraneInputs | None:
         """Return CraneInputs when enabled, else None."""
-        if not self.enabled.isChecked():
+        if not self.enabled.is_checked():
             return None
         return CraneInputs(
-            rail_height=self.rail_height.get(),
-            dead_left=self.gc_left.get(),
-            dead_right=self.gc_right.get(),
-            live_left=self.qc_left.get(),
-            live_right=self.qc_right.get(),
+            rail_height=self.rail_height.value(),
+            dead_left=self.gc_left.value(),
+            dead_right=self.gc_right.value(),
+            live_left=self.qc_left.value(),
+            live_right=self.qc_right.value(),
             transverse_uls=self._collect_rows(self._uls_rows),
             transverse_sls=self._collect_rows(self._sls_rows),
         )
@@ -124,12 +126,12 @@ class CraneTab(QWidget):
 
     def get_state(self) -> dict:
         return {
-            "enabled": self.enabled.isChecked(),
+            "enabled":     self.enabled.is_checked(),
             "rail_height": self.rail_height.text(),
-            "gc_left": self.gc_left.text(),
-            "gc_right": self.gc_right.text(),
-            "qc_left": self.qc_left.text(),
-            "qc_right": self.qc_right.text(),
+            "gc_left":     self.gc_left.text(),
+            "gc_right":    self.gc_right.text(),
+            "qc_left":     self.qc_left.text(),
+            "qc_right":    self.qc_right.text(),
             "uls_rows": [
                 {"name": name.text(), "left": left.text(), "right": right.text()}
                 for _, name, left, right in self._uls_rows
@@ -170,7 +172,7 @@ class CraneTab(QWidget):
                 left_edit.setText(row_data.get("left", "0.0"))
                 right_edit.setText(row_data.get("right", "0.0"))
         if "enabled" in state:
-            self.enabled.setChecked(bool(state["enabled"]))
+            self.enabled.set_checked(bool(state["enabled"]))
 
     def add_uls_row(self) -> None:
         self._add_row(self._uls_container, self._uls_rows, "Hc")
