@@ -11,20 +11,23 @@ from typing import Iterable
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QButtonGroup,
-    QCheckBox,
     QGridLayout,
     QHBoxLayout,
     QLabel,
-    QRadioButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
-from portal_frame.gui_qt.widgets import LabeledCombo, LabeledLineEdit
 from portal_frame.gui_qt.widgets.canopy_inputs import CanopyInputs
-from portal_frame.gui_qt.widgets.fs import FsBtnGhost, FsSection
+from portal_frame.gui_qt.widgets.fs import (
+    FsBtnGhost,
+    FsCheck,
+    FsField,
+    FsRadio,
+    FsSection,
+    FsSelect,
+)
 from portal_frame.gui_qt.widgets.stiffener_editor import StiffenerEditor
 
 
@@ -70,14 +73,19 @@ class FrameTab(QWidget):
         self._geom_section = FsSection("Geometry", right_text="Gable / dual pitch")
         layout.addWidget(self._geom_section)
 
-        self.roof_type = LabeledCombo(
-            "Roof type", values=["gable", "mono"], default="gable")
-        self.span = LabeledLineEdit("Span", default="20.0", unit="m")
-        self.eave = LabeledLineEdit("Eave height", default="6.0", unit="m")
-        self.pitch_l = LabeledLineEdit("Pitch (L)", default="10.0", unit="deg")
-        self.pitch_r = LabeledLineEdit("Pitch (R)", default="10.0", unit="deg")
-        self.bay_spacing = LabeledLineEdit("Bay spacing", default="6.0", unit="m")
-        self.building_depth = LabeledLineEdit("Building depth", default="30.0", unit="m")
+        self.roof_type = FsSelect("gable", options=["gable", "mono"])
+        self.span           = FsField("Span",           value=20.0, unit="m",
+                                      step=0.5, minimum=1.0, maximum=200.0)
+        self.eave           = FsField("Eave height",    value=6.0,  unit="m",
+                                      step=0.1, minimum=0.5, maximum=50.0)
+        self.pitch_l        = FsField("Pitch (L)",      value=10.0, unit="deg",
+                                      step=0.5, minimum=0.0, maximum=45.0)
+        self.pitch_r        = FsField("Pitch (R)",      value=10.0, unit="deg",
+                                      step=0.5, minimum=0.0, maximum=45.0)
+        self.bay_spacing    = FsField("Bay spacing",    value=6.0,  unit="m",
+                                      step=0.5, minimum=1.0, maximum=50.0)
+        self.building_depth = FsField("Building depth", value=30.0, unit="m",
+                                      step=1.0, minimum=1.0, maximum=500.0)
 
         for w in (self.roof_type, self.span, self.eave, self.pitch_l, self.pitch_r,
                   self.bay_spacing, self.building_depth):
@@ -110,19 +118,15 @@ class FrameTab(QWidget):
         member_section = FsSection("Member sections", right_text="AS/NZS 4600")
         layout.addWidget(member_section)
 
-        self.column_section = LabeledCombo(
-            "Column", values=section_list, default=first
-        )
-        self.rafter_section = LabeledCombo(
-            "Rafter", values=section_list, default=first
-        )
+        self.column_section = FsSelect(first, options=section_list)
+        self.rafter_section = FsSelect(first, options=section_list)
         member_section.addWidget(self.column_section)
         member_section.addWidget(self.rafter_section)
         self.column_section.value_changed.connect(self._schedule_render)
         self.rafter_section.value_changed.connect(self._schedule_render)
 
         # --- Stiffener toggle -----------------------------------------------
-        self.stiffeners_enabled = QCheckBox("Member varies along beam")
+        self.stiffeners_enabled = FsCheck("Member varies along beam")
         member_section.addWidget(self.stiffeners_enabled)
 
         section_list_for_editors = list(section_list) or [""]
@@ -171,84 +175,59 @@ class FrameTab(QWidget):
         sup_grid.setHorizontalSpacing(8)
         sup_grid.setVerticalSpacing(4)
 
-        self._left_group = QButtonGroup(self)
-        self.left_base_pinned = QRadioButton("Pinned")
-        self.left_base_fixed = QRadioButton("Fixed")
-        self.left_base_partial = QRadioButton("Partial")
-        self.left_base_pinned.setChecked(True)
-        for btn in (self.left_base_pinned, self.left_base_fixed, self.left_base_partial):
-            self._left_group.addButton(btn)
+        self.left_base_pinned  = FsRadio("Pinned",   checked=True)
+        self.left_base_fixed   = FsRadio("Fixed")
+        self.left_base_partial = FsRadio("Partial")
+        self._left_radios = (
+            self.left_base_pinned, self.left_base_fixed, self.left_base_partial)
+
+        self.right_base_pinned  = FsRadio("Pinned",  checked=True)
+        self.right_base_fixed   = FsRadio("Fixed")
+        self.right_base_partial = FsRadio("Partial")
+        self._right_radios = (
+            self.right_base_pinned, self.right_base_fixed, self.right_base_partial)
 
         sup_grid.addWidget(QLabel("Left base"), 0, 0)
-        sup_grid.addWidget(self.left_base_pinned, 0, 1)
-        sup_grid.addWidget(self.left_base_fixed, 0, 2)
+        sup_grid.addWidget(self.left_base_pinned,  0, 1)
+        sup_grid.addWidget(self.left_base_fixed,   0, 2)
         sup_grid.addWidget(self.left_base_partial, 0, 3)
 
-        self._right_group = QButtonGroup(self)
-        self.right_base_pinned = QRadioButton("Pinned")
-        self.right_base_fixed = QRadioButton("Fixed")
-        self.right_base_partial = QRadioButton("Partial")
-        self.right_base_pinned.setChecked(True)
-        for btn in (self.right_base_pinned, self.right_base_fixed, self.right_base_partial):
-            self._right_group.addButton(btn)
-
-        _RADIO_SS = (
-            "QRadioButton { color: #cccccc; spacing: 6px; }"
-            "QRadioButton::indicator { width: 14px; height: 14px; border-radius: 7px; }"
-            "QRadioButton::indicator:unchecked { border: 2px solid #808080;"
-            " background: #2d2d30; }"
-            "QRadioButton::indicator:checked { border: 2px solid #007acc;"
-            " background: #007acc; }"
-            "QRadioButton::indicator:hover { border: 2px solid #1a8ad4; }"
-        )
-        for _btn in (
-            self.left_base_pinned, self.left_base_fixed, self.left_base_partial,
-            self.right_base_pinned, self.right_base_fixed, self.right_base_partial,
-        ):
-            _btn.setStyleSheet(_RADIO_SS)
-
         sup_grid.addWidget(QLabel("Right base"), 1, 0)
-        sup_grid.addWidget(self.right_base_pinned, 1, 1)
-        sup_grid.addWidget(self.right_base_fixed, 1, 2)
+        sup_grid.addWidget(self.right_base_pinned,  1, 1)
+        sup_grid.addWidget(self.right_base_fixed,   1, 2)
         sup_grid.addWidget(self.right_base_partial, 1, 3)
 
-        self.fixity_pct = LabeledLineEdit("Fixity", default="0", unit="%")
-        self.fixity_pct.edit.setEnabled(False)
-        self.fixity_pct.edit.setStyleSheet(
-            "QLineEdit { color: #cccccc; background: #2d2d30;"
-            " border: 1px solid #3e3e42; padding: 2px; }"
-            "QLineEdit:disabled { color: #555555; background: #1e1e1e;"
-            " border: 1px solid #2d2d30; }"
-        )
-        self.sls_partial_only = QCheckBox("Apply to SLS only (ULS uses pinned)")
-        self.sls_partial_only.setChecked(True)
-        self.sls_partial_only.setStyleSheet(
-            "QCheckBox { color: #cccccc; spacing: 6px; }"
-            "QCheckBox::indicator { width: 14px; height: 14px; border-radius: 2px; }"
-            "QCheckBox::indicator:unchecked { border: 2px solid #808080;"
-            " background: #2d2d30; }"
-            "QCheckBox::indicator:checked { border: 2px solid #007acc;"
-            " background: #007acc; }"
-        )
+        self.fixity_pct = FsField("Fixity", value=0.0, unit="%",
+                                  step=5.0, minimum=0.0, maximum=100.0)
+        self.fixity_pct.setEnabled(False)
 
-        sup_grid.addWidget(self.fixity_pct, 2, 0, 1, 2)
+        self.sls_partial_only = FsCheck("Apply to SLS only (ULS uses pinned)",
+                                        checked=True)
+
+        sup_grid.addWidget(self.fixity_pct,     2, 0, 1, 2)
         sup_grid.addWidget(self.sls_partial_only, 2, 2, 1, 2)
         sup_section.addLayout(sup_grid)
 
+        # Wire mutual-exclusion for radio groups
+        for btn in self._left_radios:
+            btn.selected.connect(
+                lambda *_, b=btn, group=self._left_radios: self._pick_radio(b, group))
+        for btn in self._right_radios:
+            btn.selected.connect(
+                lambda *_, b=btn, group=self._right_radios: self._pick_radio(b, group))
+
         def _update_fixity_enabled() -> None:
             either_partial = (
-                self.left_base_partial.isChecked()
-                or self.right_base_partial.isChecked()
+                self.left_base_partial.is_checked()
+                or self.right_base_partial.is_checked()
             )
-            self.fixity_pct.edit.setEnabled(either_partial)
+            self.fixity_pct.setEnabled(either_partial)
 
-        # Use toggled (not buttonClicked) so programmatic setChecked() also fires.
-        for btn in (self.left_base_pinned, self.left_base_fixed, self.left_base_partial,
-                    self.right_base_pinned, self.right_base_fixed, self.right_base_partial):
-            btn.toggled.connect(lambda checked: (
+        for btn in (*self._left_radios, *self._right_radios):
+            btn.selected.connect(lambda *_: (
                 _update_fixity_enabled(),
                 self._schedule_render(),
-            ) if checked else None)
+            ))
 
         def _clamp_fixity() -> None:
             try:
@@ -264,6 +243,16 @@ class FrameTab(QWidget):
         self.sls_partial_only.toggled.connect(lambda _: self._schedule_render())
 
         layout.addStretch(1)
+
+    # ── Helpers ─────────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _pick_radio(clicked: FsRadio, group: tuple) -> None:
+        """Enforce mutual exclusion within a radio group."""
+        for btn in group:
+            if btn is not clicked:
+                btn.set_checked(False)
+        clicked.set_checked(True)
 
     def _update_canopy_eave_height(self, *_) -> None:
         h = self.eave.get()
@@ -282,8 +271,8 @@ class FrameTab(QWidget):
     def _seed_editors_from_combos(self) -> None:
         """Seed editors from current section combos (least surprise)."""
         from portal_frame.models.stiffeners import StiffenerLayout, StiffenerSegment
-        col = self.column_section.get()
-        raf = self.rafter_section.get()
+        col = self.column_section.value()
+        raf = self.rafter_section.value()
         col_total = self._estimate_col_length()
         raf_total = self._estimate_raf_length()
         self.column_editor.set_total_length(col_total)
@@ -296,21 +285,21 @@ class FrameTab(QWidget):
             segments=[StiffenerSegment(length_m=raf_total, section_name=raf)]))
 
     def _estimate_col_length(self) -> float:
-        return max(self.eave.get(), 0.5)
+        return max(self.eave.value(), 0.5)
 
     def _estimate_raf_length(self) -> float:
-        span = max(self.span.get(), 0.5)
-        pitch = math.radians(max(self.pitch_l.get(), 0.1))
-        if self.roof_type.get() == "mono":
+        span = max(self.span.value(), 0.5)
+        pitch = math.radians(max(self.pitch_l.value(), 0.1))
+        if self.roof_type.value() == "mono":
             return span / max(math.cos(pitch), 0.01)
         return (span / 2.0) / max(math.cos(pitch), 0.01)
 
     def _radio_value(self) -> tuple[str, str]:
         """Return (left_base, right_base) as strings: 'pinned', 'fixed', or 'partial'."""
         def _val(pinned, fixed, partial) -> str:
-            if fixed.isChecked():
+            if fixed.is_checked():
                 return "fixed"
-            if partial.isChecked():
+            if partial.is_checked():
                 return "partial"
             return "pinned"
         return (
@@ -335,28 +324,28 @@ class FrameTab(QWidget):
 
     def get_inputs(self) -> dict:
         """Return current input values as a dict."""
-        is_mono = self.roof_type.get() == "mono"
+        is_mono = self.roof_type.value() == "mono"
         left_base, right_base = self._radio_value()
         try:
             fixity = float(self.fixity_pct.text())
         except ValueError:
             fixity = 0.0
         base = {
-            "span": self.span.get(),
-            "eave_height": self.eave.get(),
-            "roof_pitch": self.pitch_l.get(),
-            "roof_pitch_2": None if is_mono else self.pitch_r.get(),
-            "bay_spacing": self.bay_spacing.get(),
-            "building_depth": self.building_depth.get(),
-            "roof_type": self.roof_type.get(),
-            "column_section": self.column_section.get(),
-            "rafter_section": self.rafter_section.get(),
-            "left_base": left_base,
-            "right_base": right_base,
+            "span":           self.span.value(),
+            "eave_height":    self.eave.value(),
+            "roof_pitch":     self.pitch_l.value(),
+            "roof_pitch_2":   None if is_mono else self.pitch_r.value(),
+            "bay_spacing":    self.bay_spacing.value(),
+            "building_depth": self.building_depth.value(),
+            "roof_type":      self.roof_type.value(),
+            "column_section": self.column_section.value(),
+            "rafter_section": self.rafter_section.value(),
+            "left_base":      left_base,
+            "right_base":     right_base,
             "fixity_percent": fixity,
-            "sls_partial_only": self.sls_partial_only.isChecked(),
+            "sls_partial_only": self.sls_partial_only.is_checked(),
         }
-        if self.stiffeners_enabled.isChecked():
+        if self.stiffeners_enabled.is_checked():
             base["column_layout"] = self.column_editor.get_layout()
             base["rafter_layout"] = self.rafter_editor.get_layout()
         base["canopy_left"] = self.canopy_left.get_config()
