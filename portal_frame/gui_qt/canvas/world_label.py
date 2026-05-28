@@ -18,7 +18,7 @@ Mechanism
 from __future__ import annotations
 
 import vtk
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QLabel, QWidget
 from pyvistaqt import QtInteractor
@@ -27,6 +27,9 @@ from pyvistaqt import QtInteractor
 class WorldAnchoredLabel(QLabel):
     """A QLabel glued to a 3D world coordinate via VTK projection."""
 
+    # Emitted when the label is clicked and clickable=True.
+    clicked = Signal()
+
     def __init__(
         self,
         text: str,
@@ -34,6 +37,7 @@ class WorldAnchoredLabel(QLabel):
         plotter: QtInteractor,
         parent: QWidget,
         draggable: bool = True,
+        clickable: bool = False,
     ) -> None:
         super().__init__(text, parent)
         self.anchor_xyz = anchor_xyz
@@ -41,6 +45,9 @@ class WorldAnchoredLabel(QLabel):
         self._renderer = plotter.renderer
         self._screen_offset = QPoint(0, 0)
         self._draggable = draggable
+        self._clickable = clickable
+        if clickable:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._drag_start_local: QPoint | None = None
         self._drag_start_offset: QPoint | None = None
         self._dragging = False
@@ -125,6 +132,10 @@ class WorldAnchoredLabel(QLabel):
     # --- Drag support ----------------------------------------------------
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
+        if self._clickable and event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+            event.accept()
+            return
         if self._draggable and event.button() == Qt.MouseButton.LeftButton:
             # Map to parent coords so deltas stay correct as the label moves.
             self._drag_start_local = self.mapToParent(event.position().toPoint())

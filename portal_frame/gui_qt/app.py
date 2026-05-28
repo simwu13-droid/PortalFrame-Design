@@ -29,6 +29,8 @@ from portal_frame.gui_qt.shell.top_bar import TopBar, TABS
 from portal_frame.gui_qt.shell.splitter import RailSplitter
 from portal_frame.gui_qt.shell.empty_state import EmptyState
 from portal_frame.gui_qt.shell.results_rail import ResultsRail
+from portal_frame.gui_qt.shell.member_banner import MemberBanner
+from portal_frame.gui_qt.canvas.member_badges import MemberBadges
 from portal_frame.gui_qt.widgets.fs.button import FsBtnPrimary
 from portal_frame.gui_qt.widgets.fs.tokens import T
 
@@ -90,6 +92,23 @@ class PortalFrameQtApp(QMainWindow):
         self._build_central()
         self._build_status_bar()
         self._wire_signals()
+
+        # --- Chunk 8: canvas badges + hover banner -----------------------
+        # MemberBadges manages WorldAnchoredLabel overlays at each member
+        # midpoint.  MemberBanner is a canvas-child overlay shown on hover.
+        self.member_badges = MemberBadges(self.canvas)
+        self.member_badges.badge_clicked.connect(self._on_badge_clicked)
+        self.member_badges.badge_hovered.connect(self._on_badge_hovered)
+        self.member_badges.badge_unhovered.connect(self._on_badge_unhovered)
+        self.member_banner = MemberBanner(self.canvas)
+        self.member_banner.closed.connect(
+            lambda: self._set_highlight("")
+        )
+        # Stores the role_id currently highlighted (or None).
+        self._highlight_role: str | None = None
+        # Lookup table populated after each successful analysis.
+        self._summary_by_role: dict = {}
+
         # Deferred auto-restore so all tab signals are wired before widgets change.
         # Suppressed if an explicit config is loaded before the event loop fires.
         self._should_auto_restore = True
@@ -344,6 +363,11 @@ class PortalFrameQtApp(QMainWindow):
             self._export_csv_action.setEnabled(False)
         if getattr(self, "combos_tab", None) is not None:
             self.combos_tab.clear_combos()
+        # Chunk 8: clear member badges and reset highlight when results go stale.
+        if getattr(self, "member_badges", None) is not None:
+            self.member_badges.clear()
+        self._summary_by_role = {}
+        self._highlight_role = None
 
     def _populate_unfactored_cases(self, load_input) -> None:
         """Populate the case selector with unfactored cases from the current load input.
@@ -941,12 +965,47 @@ class PortalFrameQtApp(QMainWindow):
         self._rail_anim = a
 
     def _on_member_highlighted(self, role_id: str) -> None:
-        """Receive highlight selection from the right rail.
+        """Receive highlight selection from the right rail (Chunk 5 stub, completed Chunk 8)."""
+        self._set_highlight(role_id)
 
-        Canvas-side highlighting wiring will land in a later chunk; for
-        now we just remember the selection so subsequent code can read it.
+    # --- Chunk 8: badge / highlight helpers -------------------------------
+
+    def _set_highlight(self, role_id: str) -> None:
+        """Single point of truth for highlight state.
+
+        Updates the right rail, all canvas badges, and the stored role.
+        Passing an empty string clears the highlight.
         """
-        self._highlighted_role_id = role_id or None
+        self._highlight_role = role_id or None
+        # Legacy alias kept so any pre-existing code that reads
+        # _highlighted_role_id still works.
+        self._highlighted_role_id = self._highlight_role
+        if getattr(self, "right_rail", None) is not None:
+            self.right_rail.highlight(role_id or "")
+        if getattr(self, "member_badges", None) is not None:
+            self.member_badges.set_highlight(role_id or "")
+
+    def _on_badge_clicked(self, role_id: str) -> None:
+        """Toggle highlight when a canvas badge is clicked."""
+        cur = self._highlight_role
+        new_id = "" if cur == role_id else role_id
+        self._set_highlight(new_id)
+
+    def _on_badge_hovered(self, role_id: str, gx: int, gy: int) -> None:
+        """Show the member banner when the cursor enters a badge."""
+        s = self._summary_by_role.get(role_id)
+        if s is None:
+            return
+        banner = getattr(self, "member_banner", None)
+        if banner is None:
+            return
+        banner.show_for(role_id, s.role_label, s, x=14, y=14)
+
+    def _on_badge_unhovered(self) -> None:
+        """Start the banner hide-soon countdown on badge mouse-leave."""
+        banner = getattr(self, "member_banner", None)
+        if banner is not None:
+            banner.hide_soon()
 
     def _populate_results_rail(self, output, req, inputs) -> None:
         """Build aggregations + envelope + SLS data and push to the rail.
@@ -1010,6 +1069,26 @@ class PortalFrameQtApp(QMainWindow):
 
             self.right_rail.set_output(aggs, envelope_pills, sls,
                                        stale=False)
+
+            # --- Chunk 8: populate canvas badges -------------------------
+            # Build midpoints for each logical member from topology geometry.
+            midpoints: dict[str, tuple[float, float]] = {}
+            for s in aggs:
+                wc = s.worst_check
+                if wc is None:
+                    continue
+                try:
+                    m = req.topology.members[wc.member_id]
+                    ns = req.topology.nodes
+                    mx = 0.5 * (ns[m.node_start].x + ns[m.node_end].x)
+                    my = 0.5 * (ns[m.node_start].y + ns[m.node_end].y)
+                    midpoints[s.role_id] = (mx, my)
+                except (KeyError, AttributeError):
+                    pass
+            if getattr(self, "member_badges", None) is not None:
+                self.member_badges.set_summaries(aggs, midpoints)
+            self._summary_by_role = {s.role_id: s for s in aggs}
+
         except (KeyError, AttributeError, ValueError, TypeError) as exc:
             # Don't let an expected data-shape error abort the analysis
             # flow — log so genuine bugs aren't silently swallowed, then
