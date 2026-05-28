@@ -67,29 +67,25 @@ def test_frame_canvas_re_render_replaces_old_topology(qtbot):
 
 
 @pytest.mark.usefixtures("qtbot")
-def test_frame_canvas_has_hud(qtbot):
-    from portal_frame.gui_qt.canvas.hud import Hud
+def test_frame_canvas_exposes_state_attrs(qtbot):
+    """Chunk 4: HUD was replaced by CanvasChrome. State attributes
+    (active_diagram_types, amplitudes, *_visible) now live on FrameCanvas."""
     c = FrameCanvas()
     qtbot.addWidget(c)
     c.resize(1000, 700)
     c.show()
     qtbot.waitExposed(c)
-    assert isinstance(c.hud, Hud)
-    # HUD right edge is in the right half of the canvas
-    assert c.hud.x() + c.hud.width() > c.width() // 2
-
-
-@pytest.mark.usefixtures("qtbot")
-def test_frame_canvas_hud_repositions_on_resize(qtbot):
-    c = FrameCanvas()
-    qtbot.addWidget(c)
-    c.resize(800, 600)
-    c.show()
-    qtbot.waitExposed(c)
-    x_before = c.hud.x()
-    c.resize(1200, 800)
-    qtbot.wait(50)  # let event loop flush
-    assert c.hud.x() != x_before  # repositioned
+    # No floating HUD child widget any more.
+    assert not hasattr(c, "hud")
+    # Migrated state attributes are present with sensible defaults.
+    assert c.dim_visible is True
+    assert c.nodes_visible is True
+    assert c.uls_visible is False
+    assert c.sls_visible is False
+    assert c.load_arrows_visible is False
+    assert c.reactions_visible is False
+    assert c.active_diagram_types == set()
+    assert all(v == 1.0 for v in c.amplitudes.values())
 
 
 @pytest.mark.usefixtures("qtbot")
@@ -105,13 +101,13 @@ def test_frame_canvas_dim_toggles_draw_dimensions(qtbot):
         "roof_pitch_2": 10.0,
     })
     c.render_topology(_topology())
-    # HUD defaults to dim_visible=True → dim actors should be present
+    # Defaults to dim_visible=True → dim actors should be present
     has_dim = any(
         k.startswith(DIM_ACTOR_PREFIX) for k in c.plotter.renderer.actors
     )
     assert has_dim
-    # Toggle DIM off via the HUD button → dim actors gone
-    c.hud.dim_button.click()
+    # Toggle DIM off via the chrome-driven slot → dim actors gone
+    c.set_layers({"dims": False})
     has_dim_after = any(
         k.startswith(DIM_ACTOR_PREFIX) for k in c.plotter.renderer.actors
     )

@@ -8,6 +8,16 @@ Wraps QtInteractor with:
 - set_geometry_inputs(inputs) — stores geometry dict, redraws dimensions
 - set_analysis_output(output, case_name) — stores analysis, redraws diagrams
 - clear() to wipe everything
+
+The floating HUD overlay was removed in Chunk 4 of the Qt UI redesign — its
+state (active_diagram_types, amplitudes, reactions_visible, dim_visible,
+nodes_visible, uls_visible, sls_visible, load_arrows_visible) now lives as
+plain attributes on the canvas. The new CanvasChrome toolbar drives the
+canvas via these signals/slots:
+    layer_changed(dict)       — emitted internally; chrome calls set_layers
+    util_mode_changed(str)    — emitted internally; chrome calls set_util_mode
+    load_case_picked(str)     — emitted internally; app handles routing
+    results_toggled()         — bubbles up to app
 """
 from __future__ import annotations
 
@@ -31,7 +41,6 @@ from portal_frame.gui_qt.canvas.frame_render import (
     SUPPORT_ACTOR_PREFIX,
     render_frame,
 )
-from portal_frame.gui_qt.canvas.hud import Hud
 from portal_frame.gui_qt.canvas.load_arrows import (
     ARROW_ACTOR_PREFIX,
     ARROW_LABEL_PREFIX,
@@ -69,11 +78,25 @@ from portal_frame.gui_qt.theme import COLORS
 from portal_frame.models.geometry import FrameTopology
 
 
+DIAGRAM_TYPES: tuple[str, ...] = ("M", "V", "N", "d")
+
+_AMPLITUDE_STEP_UP = 1.5
+_AMPLITUDE_STEP_DOWN = 1.0 / 1.5
+_AMPLITUDE_MIN = 0.01
+_AMPLITUDE_MAX = 100.0
+
+
 class FrameCanvas(QWidget):
     """Qt widget containing the portal frame 2D viewport."""
 
     # Emitted when the user double-clicks a member line on the canvas.
     member_double_clicked = Signal(int)
+
+    # New chrome-driven signals (Chunk 4 — formerly HUD signals).
+    layer_changed = Signal(dict)
+    util_mode_changed = Signal(str)
+    load_case_picked = Signal(str)
+    results_toggled = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -87,22 +110,16 @@ class FrameCanvas(QWidget):
         self.plotter.hide_axes()
         layout.addWidget(self.plotter)
 
-        # HUD overlay — child of the canvas, not the layout.
-        # Keep hidden until showEvent so _reposition_hud() has the real size.
-        self.hud = Hud(self)
-        self.hud.hide()
-
-        # After every VTK render (pan/rotate/zoom triggers many), the native
-        # OpenGL surface can leave Qt overlay widgets visually trailing. Force
-        # the HUD to repaint and stay on top at the end of each render pass.
-        # NOTE: the EndEvent must be observed on the RENDER WINDOW, not the
-        # interactor — on the interactor it only fires when the interactor
-        # is destroyed.
-        try:
-            self.plotter.render_window.AddObserver(
-                "EndEvent", self._on_vtk_end_render)
-        except Exception:  # noqa: BLE001 — observer is a polish-layer, not load-bearing
-            pass
+        # --- Canvas display state (migrated from the deleted HUD widget) ----
+        self.dim_visible: bool = True
+        self.nodes_visible: bool = True
+        self.uls_visible: bool = False
+        self.sls_visible: bool = False
+        self.load_arrows_visible: bool = False
+        self.reactions_visible: bool = False
+        # Multiple simultaneous diagram types (M / V / N / d).
+        self.active_diagram_types: set[str] = set()
+        self.amplitudes: dict[str, float] = {t: 1.0 for t in DIAGRAM_TYPES}
 
         self._held_key: str | None = None
         self._load_scale: float = 1.0   # `l` + scroll load-arrow length multiplier
@@ -146,20 +163,6 @@ class FrameCanvas(QWidget):
         self._crane_inputs = None          # CraneInputs — stashed for crane arrows
         self._eq_force_kn: float = 0.0    # F_node per eave node — stashed from analyse
 
-        # Wire HUD signals
-        self.hud.fit_requested.connect(self.fit_to_extents)
-        self.hud.nodes_toggled.connect(self._toggle_node_labels)
-        self.hud.dim_toggled.connect(lambda _v: self._redraw_dimensions())
-        self.hud.diagram_type_changed.connect(lambda _t: self._redraw_force_diagram())
-        # Scroll-scaling: redraw the curve meshes live on every tick, then
-        # do one full redraw (with value labels) once scrolling settles.
-        self.hud.amplitude_changed.connect(self._on_amplitude_changed)
-        self.hud.normalize_requested.connect(self._redraw_force_diagram)
-        self.hud.uls_toggled.connect(self._redraw_uls)
-        self.hud.sls_toggled.connect(self._redraw_sls)
-        self.hud.load_arrows_toggled.connect(self._on_load_arrows_toggled)
-        self.hud.reactions_toggled.connect(lambda _: self._redraw_reactions())
-
     # Held-key + scroll scales a diagram type (Tk SCALE_KEYMAP parity:
     # m=Moment, s=Shear, n=Axial, d=Deflection). 'l' is handled separately
     # for the load-arrow length.
@@ -201,9 +204,38 @@ class FrameCanvas(QWidget):
                 # m/s/n/d + scroll scales the corresponding force diagram.
                 if self._held_key in self._DIAGRAM_SCALE_KEYS:
                     dtype = self._DIAGRAM_SCALE_KEYS[self._held_key]
-                    self.hud.scale_type(dtype, factor)
+                    self.scale_type(dtype, factor)
                     return True  # consume — don't zoom camera
         return False
+
+    # --- Amplitude / diagram scaling API (formerly on Hud) ---------------
+
+    def scale_type(self, dtype: str, factor: float) -> None:
+        """Scale a specific diagram type's amplitude (used by held-key+scroll)."""
+        if dtype not in self.amplitudes:
+            return
+        new = self.amplitudes[dtype] * factor
+        new = max(_AMPLITUDE_MIN, min(_AMPLITUDE_MAX, new))
+        self.amplitudes[dtype] = new
+        # Live curve update + debounced full redraw with labels.
+        self._redraw_force_diagram(quick=True)
+        self._scale_redraw_timer.start()
+
+    def scale_up(self) -> None:
+        """Public shortcut target — increase every active diagram's scale."""
+        for t in list(self.active_diagram_types):
+            self.scale_type(t, _AMPLITUDE_STEP_UP)
+
+    def scale_down(self) -> None:
+        """Public shortcut target — decrease every active diagram's scale."""
+        for t in list(self.active_diagram_types):
+            self.scale_type(t, _AMPLITUDE_STEP_DOWN)
+
+    def normalize(self) -> None:
+        """Reset all diagram amplitudes to 1.0 and redraw."""
+        for t in DIAGRAM_TYPES:
+            self.amplitudes[t] = 1.0
+        self._redraw_force_diagram()
 
     # --- Public API ------------------------------------------------------
 
@@ -357,43 +389,81 @@ class FrameCanvas(QWidget):
         self._redraw_sls()
         self._redraw_reactions()
 
-    def showEvent(self, event):  # noqa: N802 — Qt API
-        super().showEvent(event)
-        self._reposition_hud()
-        self.hud.show()
-        self.hud.raise_()
+    # --- Chrome-driven slots (replace the old HUD-signal handlers) -------
 
-    def resizeEvent(self, event):  # noqa: N802 — Qt API
-        super().resizeEvent(event)
-        self._reposition_hud()
+    def set_layers(self, state: dict) -> None:
+        """Apply Dims/Loads/Moment/delta layer flags from CanvasChrome.
 
-    def _on_vtk_end_render(self, *_args) -> None:
-        """Force the HUD overlay to repaint after each VTK render.
-
-        VTK's native OpenGL surface can leave Qt overlay widgets stale or
-        partially clobbered when the camera moves. ``repaint()`` (not
-        ``update()``) is synchronous so the HUD pixels are guaranteed to
-        be redrawn before the next VTK render starts — ``update()`` only
-        queues a paint event, which may not be processed during a tight
-        interaction burst.
+        ``state`` keys: "dims", "loads", "moment", "defl" → bool.
+        Missing keys leave the current state untouched.
         """
-        if self.hud.isVisible():
-            self.hud.raise_()
-            self.hud.repaint()
+        if "dims" in state:
+            self.dim_visible = bool(state["dims"])
+            self._redraw_dimensions()
+        if "loads" in state:
+            self.load_arrows_visible = bool(state["loads"])
+            self._redraw_load_arrows()
+        # Moment / deflection toggles work like the old per-diagram buttons.
+        if "moment" in state:
+            self._set_diagram_active("M", bool(state["moment"]))
+        if "defl" in state:
+            self._set_diagram_active("d", bool(state["defl"]))
+        if "moment" in state or "defl" in state:
+            self._redraw_force_diagram()
+        self.layer_changed.emit(dict(state))
 
-    def _reposition_hud(self) -> None:
-        """Pin the HUD to the top-right corner with a small margin."""
-        margin = 8
-        x = self.width() - self.hud.width() - margin
-        y = margin
-        self.hud.move(max(0, x), y)
+    def _set_diagram_active(self, key: str, active: bool) -> None:
+        if active:
+            self.active_diagram_types.add(key)
+        else:
+            self.active_diagram_types.discard(key)
+
+    def set_util_mode(self, mode: str) -> None:
+        """Apply the Util segmented state from CanvasChrome.
+
+        ``mode`` ∈ {"off", "sls", "uls"}. ULS and SLS overlays are mutually
+        exclusive; "off" clears both.
+        """
+        m = (mode or "off").lower()
+        if m == "uls":
+            self.uls_visible = True
+            self.sls_visible = False
+        elif m == "sls":
+            self.sls_visible = True
+            self.uls_visible = False
+        else:
+            self.uls_visible = False
+            self.sls_visible = False
+        self._redraw_uls()
+        self._redraw_sls()
+        self.util_mode_changed.emit(m)
+
+    def set_load_arrows_visible(self, on: bool) -> None:
+        """Programmatic load-arrow toggle (kept for callers/tests)."""
+        self.load_arrows_visible = bool(on)
+        self._redraw_load_arrows()
+
+    def set_reactions_visible(self, on: bool) -> None:
+        """Programmatic reactions toggle."""
+        self.reactions_visible = bool(on)
+        self._redraw_reactions()
+
+    def set_dim_visible(self, on: bool) -> None:
+        """Programmatic dimension-label toggle."""
+        self.dim_visible = bool(on)
+        self._redraw_dimensions()
+
+    def set_nodes_visible(self, on: bool) -> None:
+        """Programmatic node-label toggle."""
+        self.nodes_visible = bool(on)
+        self._toggle_node_labels(self.nodes_visible)
 
     # --- Internals -------------------------------------------------------
 
     def _redraw_dimensions(self) -> None:
         clear_dimensions(self.plotter, self._dim_labels)
         self._dim_labels = []
-        if self._topology is not None and self.hud.dim_visible:
+        if self._topology is not None and self.dim_visible:
             self._dim_labels = draw_dimensions(
                 self.plotter, self, self._topology,
                 self._geometry_inputs, visible=True,
@@ -429,11 +499,6 @@ class FrameCanvas(QWidget):
             return None
         return getattr(self._analysis_output, attr, None)
 
-    def _on_amplitude_changed(self, _dtype: str, _value: float) -> None:
-        """Scroll-scale handler: live curve update now, full redraw on settle."""
-        self._redraw_force_diagram(quick=True)
-        self._scale_redraw_timer.start()
-
     def _redraw_force_diagram(self, quick: bool = False) -> None:
         """Redraw all active force / deflection diagrams.
 
@@ -454,8 +519,8 @@ class FrameCanvas(QWidget):
                 lbl.cleanup(); lbl.deleteLater()
             self._defl_labels = []
 
-        # Fix 5: draw ALL active diagram types simultaneously.
-        active = self.hud.active_diagram_types
+        # Draw ALL active diagram types simultaneously.
+        active = self.active_diagram_types
         if not active:
             self.plotter.render()
             return
@@ -480,7 +545,7 @@ class FrameCanvas(QWidget):
         # cache, and label both so the user sees max AND min peaks per member.
         is_envelope = len(draw_cases) > 1
         for diagram_type in active:
-            amplitude = self.hud.amplitudes.get(diagram_type, 1.0)
+            amplitude = self.amplitudes.get(diagram_type, 1.0)
             for idx, case in enumerate(draw_cases):
                 with_lbl = not quick
                 tag = ("max", "min")[idx] if is_envelope else ""
@@ -508,7 +573,7 @@ class FrameCanvas(QWidget):
         clear_reaction_labels(self._reaction_labels)
         self._reaction_labels = []
         if (
-            self.hud.reactions_visible
+            self.reactions_visible
             and self._analysis_output is not None
             and self._topology is not None
         ):
@@ -526,7 +591,7 @@ class FrameCanvas(QWidget):
         clear_uls_overlay(self.plotter, self._uls_labels)
         self._uls_labels = []
         if (
-            self.hud.uls_visible
+            self.uls_visible
             and self._analysis_output is not None
             and self._topology is not None
         ):
@@ -539,7 +604,7 @@ class FrameCanvas(QWidget):
         clear_sls_overlay(self._sls_labels)
         self._sls_labels = []
         if (
-            self.hud.sls_visible
+            self.sls_visible
             and self._analysis_output is not None
             and self._topology is not None
         ):
@@ -547,9 +612,6 @@ class FrameCanvas(QWidget):
                 self.plotter, self, self._topology, self._analysis_output,
             )
         self.plotter.render()
-
-    def _on_load_arrows_toggled(self, on: bool) -> None:  # noqa: ARG002
-        self._redraw_load_arrows()
 
     def _redraw_load_arrows(self, quick: bool = False) -> None:
         """Redraw load arrows.
@@ -565,7 +627,7 @@ class FrameCanvas(QWidget):
         if not quick:
             clear_arrow_labels(self._load_labels)
             self._load_labels = []
-        if not self.hud.load_arrows_visible:
+        if not self.load_arrows_visible:
             self.plotter.render()
             return
         case = self._active_case
@@ -661,7 +723,7 @@ class FrameCanvas(QWidget):
         self._node_labels = []
 
     def _place_node_labels(self, topology: FrameTopology) -> None:
-        nodes_on = self.hud.nodes_visible
+        nodes_on = self.nodes_visible
         labelled_ids: set[int] = set()
         for n in topology.get_base_nodes():
             labelled_ids.add(n.id)

@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from portal_frame.gui_qt.shell.canvas_chrome import CanvasChrome
 from portal_frame.gui_qt.shell.top_bar import TopBar, TABS
 from portal_frame.gui_qt.shell.splitter import RailSplitter
 from portal_frame.gui_qt.shell.empty_state import EmptyState
@@ -138,27 +139,30 @@ class PortalFrameQtApp(QMainWindow):
         # Legacy alias — older code paths reference `analyse_button`.
         self.analyse_button = self.analyse_btn
 
-        # ---- Centre: case bar (interim — Chunk 4 will replace) + canvas
+        # ---- Centre: CanvasChrome (Chunk 4) above the canvas viewport.
         center_wrap = QWidget()
         cw = QVBoxLayout(center_wrap)
         cw.setContentsMargins(14, 14, 14, 14)
         cw.setSpacing(10)
 
-        case_bar = QWidget(center_wrap)
-        case_bar.setFixedHeight(30)
-        case_bar_layout = QHBoxLayout(case_bar)
-        case_bar_layout.setContentsMargins(6, 2, 6, 2)
-        case_bar_layout.setSpacing(6)
-        case_lbl = QLabel("Case:")
-        case_lbl.setFixedWidth(36)
-        self.case_selector = QComboBox(case_bar)
+        # The QComboBox `case_selector` is retained as a hidden backing store
+        # for the load-case state — many helpers (_populate_unfactored_cases,
+        # _populate_case_selector, combo-selected, member popout) walk its
+        # items/userData/separators. CanvasChrome's FsSelect surfaces the
+        # same data visually; chrome and combo stay in sync via
+        # _push_cases_to_chrome().
+        self.case_selector = QComboBox(center_wrap)
         self.case_selector.setEnabled(False)
-        self.case_selector.setToolTip("Switch the displayed load case")
-        case_bar_layout.addWidget(case_lbl)
-        case_bar_layout.addWidget(self.case_selector, stretch=1)
-        cw.addWidget(case_bar)
+        self.case_selector.setVisible(False)
+
+        self.chrome = CanvasChrome(center_wrap)
+        self.chrome.load_case_changed.connect(self._on_load_case_changed)
+        cw.addWidget(self.chrome)
 
         self.canvas = FrameCanvas(center_wrap)
+        self.chrome.layers_changed.connect(self.canvas.set_layers)
+        self.chrome.util_changed.connect(self.canvas.set_util_mode)
+        self.chrome.results_toggled.connect(self._on_results_toggle)
         cw.addWidget(self.canvas, 1)
 
         # Empty-state overlay — child of the canvas, follows its geometry.
@@ -379,6 +383,8 @@ class PortalFrameQtApp(QMainWindow):
             active = self.case_selector.currentData() or self.case_selector.itemData(0)
             if active:
                 self.canvas.set_active_case(active)
+        # Push the new list into the chrome selector.
+        self._push_cases_to_chrome()
 
     def _compute_and_set_eq_force(self, req) -> None:
         """Fix 1: Compute EQ F_node from inputs (no FEM) and stash on canvas.
@@ -792,11 +798,86 @@ class PortalFrameQtApp(QMainWindow):
         self.case_selector.setEnabled(True)
         self.case_selector.blockSignals(False)
         self.combos_tab.set_combos(output.combo_descriptions or {})
+        # Refresh chrome with combo cases now appended.
+        self._push_cases_to_chrome()
 
     def _on_case_index_changed(self, index: int) -> None:
         key = self.case_selector.itemData(index)
         if key:
             self.canvas.set_active_case(key)
+            # Mirror combo-box selection into the chrome selector + description.
+            if getattr(self, "chrome", None) is not None:
+                self.chrome.set_load_case(key)
+                self.chrome.set_description(self._description_for_case(key))
+
+    def _on_load_case_changed(self, key: str) -> None:
+        """Chrome selected a new case — find its row in case_selector."""
+        if not key:
+            return
+        for i in range(self.case_selector.count()):
+            if self.case_selector.itemData(i) == key:
+                if self.case_selector.currentIndex() != i:
+                    self.case_selector.setCurrentIndex(i)
+                else:
+                    # Same index — re-fire the canvas update path explicitly.
+                    self.canvas.set_active_case(key)
+                self.chrome.set_description(self._description_for_case(key))
+                return
+
+    def _description_for_case(self, key: str) -> str:
+        """Look up a one-line description for the given case key."""
+        if not key:
+            return ""
+        out = getattr(self, "_last_output", None)
+        if out is not None:
+            descs = getattr(out, "combo_descriptions", None) or {}
+            if key in descs:
+                return descs[key]
+        # Fallback to the combo-item label minus the leading key.
+        for i in range(self.case_selector.count()):
+            if self.case_selector.itemData(i) == key:
+                label = self.case_selector.itemText(i)
+                if " - " in label:
+                    return label.split(" - ", 1)[1]
+                if ": " in label:
+                    return label.split(": ", 1)[1]
+                return label
+        return ""
+
+    def _push_cases_to_chrome(self) -> None:
+        """Mirror the case_selector's items into the chrome FsSelect."""
+        if getattr(self, "chrome", None) is None:
+            return
+        options: list[dict] = []
+        for i in range(self.case_selector.count()):
+            key = self.case_selector.itemData(i)
+            if key is None:
+                # Separator — skip; FsSelect has no separator concept.
+                continue
+            label = self.case_selector.itemText(i)
+            options.append({"value": key, "label": label, "detail": ""})
+        if not options:
+            return
+        self.chrome.set_load_cases(options)
+        current = self.case_selector.currentData()
+        if current:
+            self.chrome.set_load_case(current)
+            self.chrome.set_description(self._description_for_case(current))
+
+    def _on_results_toggle(self) -> None:
+        """Show/hide the right-side results rail.
+
+        Chunk 4: simple width flip (no animation). Chunk 11 polish can add
+        the animated splitter morph once the rail has real content.
+        """
+        if getattr(self, "_right_placeholder", None) is None:
+            return
+        # The placeholder is collapsed (max=0) by default. Flip between 0
+        # and a sensible default width.
+        cur = self._right_placeholder.maximumWidth()
+        new = 380 if cur <= 1 else 0
+        self._right_placeholder.setMaximumWidth(new)
+        self._right_placeholder.setMinimumWidth(new if new > 0 else 0)
 
     def _on_combo_selected_in_tab(self, name: str) -> None:
         idx = self.case_selector.findText(name, Qt.MatchFlag.MatchStartsWith)

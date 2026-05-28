@@ -32,7 +32,7 @@ def test_arrows_render_on_case_g_when_toggle_on(qtbot):
         "live_load_roof": 0.25, "bay_spacing": 6.0,
     })
     canvas.render_topology(_ref_topology())
-    canvas.hud.set_load_arrows_visible(True)
+    canvas.set_load_arrows_visible(True)
     canvas.set_active_case("G")
     assert _count_arrow_actors(canvas) > 0
 
@@ -46,7 +46,7 @@ def test_arrows_hidden_when_toggle_off(qtbot):
         "live_load_roof": 0.25, "bay_spacing": 6.0,
     })
     canvas.render_topology(_ref_topology())
-    canvas.hud.set_load_arrows_visible(False)
+    canvas.set_load_arrows_visible(False)
     canvas.set_active_case("G")
     assert _count_arrow_actors(canvas) == 0
 
@@ -60,7 +60,7 @@ def test_arrows_swap_on_case_change(qtbot):
         "live_load_roof": 0.25, "bay_spacing": 6.0,
     })
     canvas.render_topology(_ref_topology())
-    canvas.hud.set_load_arrows_visible(True)
+    canvas.set_load_arrows_visible(True)
     canvas.set_active_case("G")
     qtbot.wait(50)
     g_count = _count_arrow_actors(canvas)
