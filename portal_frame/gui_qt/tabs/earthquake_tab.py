@@ -5,15 +5,19 @@ from typing import Callable
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QCheckBox,
     QLabel,
     QVBoxLayout,
     QWidget,
 )
 
 from portal_frame.gui_qt.theme import COLORS, FONT_MONO, FONT_SMALL
-from portal_frame.gui_qt.widgets import LabeledCombo, LabeledLineEdit
-from portal_frame.gui_qt.widgets.fs import FsSection
+from portal_frame.gui_qt.widgets.fs import (
+    FsCheck,
+    FsField,
+    FsSection,
+    FsSegmented,
+    FsSelect,
+)
 from portal_frame.models.loads import EarthquakeInputs
 from portal_frame.standards.earthquake_nzs1170_5 import (
     NZ_FAULT_DISTANCES,
@@ -49,9 +53,7 @@ class EarthquakeTab(QWidget):
         site = FsSection("Site & soil", right_text="NZS 1170.5")
         layout.addWidget(site)
 
-        # Kept as QCheckBox to preserve `tab.enabled.setChecked()` API used
-        # by app.py / tests / state persistence.
-        self.enabled = QCheckBox("Include earthquake loading")
+        self.enabled = FsCheck("Include earthquake loading")
         self.enabled.toggled.connect(self._on_enable_toggled)
         site.addWidget(self.enabled)
 
@@ -60,14 +62,15 @@ class EarthquakeTab(QWidget):
         content_layout.setContentsMargins(0, 0, 0, 0)
         content_layout.setSpacing(6)
 
-        self.location = LabeledCombo(
-            "Location", values=sorted(NZ_HAZARD_FACTORS.keys()),
-            default="Wellington",
+        self.location = FsSelect(
+            value="Wellington",
+            options=sorted(NZ_HAZARD_FACTORS.keys()),
         )
         self.location.value_changed.connect(lambda *_: self._on_location_change())
         content_layout.addWidget(self.location)
 
-        self.Z = LabeledLineEdit("Z (hazard factor)", default="0.40")
+        self.Z = FsField("Z (hazard factor)", value=0.40, step=0.01,
+                         minimum=0.0, maximum=1.0)
         content_layout.addWidget(self.Z)
 
         self.fault_dist_label = QLabel("")
@@ -75,8 +78,10 @@ class EarthquakeTab(QWidget):
         self.fault_dist_label.setStyleSheet(f"color: {COLORS['warning']};")
         content_layout.addWidget(self.fault_dist_label)
 
-        self.soil = LabeledCombo(
-            "Soil Class", values=["A", "B", "C", "D", "E"], default="C")
+        self.soil = FsSegmented(
+            value="C",
+            options=["A", "B", "C", "D", "E"],
+        )
         content_layout.addWidget(self.soil)
         site.addWidget(self._content)
 
@@ -84,21 +89,29 @@ class EarthquakeTab(QWidget):
         dp = FsSection("Ductility & spectral")
         layout.addWidget(dp)
 
-        self.ductility = LabeledCombo(
-            "Ductility Preset", values=_DUCTILITY_PRESETS,
-            default=_DUCTILITY_PRESETS[0],
+        self.ductility = FsSelect(
+            value=_DUCTILITY_PRESETS[0],
+            options=_DUCTILITY_PRESETS,
         )
         self.ductility.value_changed.connect(lambda *_: self._on_ductility_change())
         dp.addWidget(self.ductility)
 
-        self.mu = LabeledLineEdit("mu (ductility)", default="1.25")
-        self.Sp = LabeledLineEdit("Sp ULS", default="0.925")
-        self.Sp_sls = LabeledLineEdit("Sp SLS (Cl 4.4.4)", default="0.7")
-        self.R_uls = LabeledLineEdit("R (ULS return period)", default="1.0")
-        self.R_sls = LabeledLineEdit("R (SLS return period)", default="0.25")
-        self.near_fault = LabeledLineEdit("N(T,D) near-fault", default="1.0")
-        self.extra_mass = LabeledLineEdit("Extra seismic mass", default="0.0", unit="kN")
-        self.T1_override = LabeledLineEdit("T1 override (0=auto)", default="0.0", unit="s")
+        self.mu         = FsField("mu (ductility)",        value=1.25, step=0.05,
+                                  minimum=1.0, maximum=10.0)
+        self.Sp         = FsField("Sp ULS",                value=0.925, step=0.01,
+                                  minimum=0.0, maximum=1.0)
+        self.Sp_sls     = FsField("Sp SLS (Cl 4.4.4)",    value=0.7, step=0.01,
+                                  minimum=0.0, maximum=1.0)
+        self.R_uls      = FsField("R (ULS return period)", value=1.0, step=0.05,
+                                  minimum=0.0, maximum=2.0)
+        self.R_sls      = FsField("R (SLS return period)", value=0.25, step=0.05,
+                                  minimum=0.0, maximum=2.0)
+        self.near_fault = FsField("N(T,D) near-fault",     value=1.0, step=0.05,
+                                  minimum=1.0, maximum=3.0)
+        self.extra_mass = FsField("Extra seismic mass",    value=0.0, unit="kN",
+                                  step=1.0, minimum=0.0, maximum=1e6)
+        self.T1_override = FsField("T1 override (0=auto)", value=0.0, unit="s",
+                                   step=0.05, minimum=0.0, maximum=10.0)
         for w in (self.mu, self.Sp, self.Sp_sls, self.R_uls, self.R_sls,
                   self.near_fault, self.extra_mass, self.T1_override):
             dp.addWidget(w)
@@ -118,10 +131,11 @@ class EarthquakeTab(QWidget):
         self._content.setVisible(False)
 
         # Wire input-changed signals after construction
-        for w in (self.Z, self.soil, self.mu, self.Sp, self.Sp_sls,
+        for w in (self.Z, self.mu, self.Sp, self.Sp_sls,
                   self.R_uls, self.R_sls, self.near_fault,
                   self.extra_mass, self.T1_override):
             w.value_changed.connect(lambda *_: self._on_any_value_change())
+        self.soil.value_changed.connect(lambda *_: self._on_any_value_change())
         self._on_location_change()
         self._on_ductility_change()
 
@@ -139,19 +153,19 @@ class EarthquakeTab(QWidget):
     # ---- Public API -------------------------------------------------------
 
     def get_inputs(self) -> EarthquakeInputs | None:
-        if not self.enabled.isChecked():
+        if not self.enabled.is_checked():
             return None
-        t1 = self.T1_override.get()
+        t1 = self.T1_override.value()
         return EarthquakeInputs(
-            Z=self.Z.get(),
-            soil_class=self.soil.get(),
-            R_uls=self.R_uls.get(),
-            R_sls=self.R_sls.get(),
-            mu=self.mu.get(),
-            Sp=self.Sp.get(),
-            Sp_sls=self.Sp_sls.get(),
-            near_fault=self.near_fault.get(),
-            extra_seismic_mass=self.extra_mass.get(),
+            Z=self.Z.value(),
+            soil_class=self.soil.value(),
+            R_uls=self.R_uls.value(),
+            R_sls=self.R_sls.value(),
+            mu=self.mu.value(),
+            Sp=self.Sp.value(),
+            Sp_sls=self.Sp_sls.value(),
+            near_fault=self.near_fault.value(),
+            extra_seismic_mass=self.extra_mass.value(),
             T1_override=t1 if t1 > 0 else 0.0,
         )
 
@@ -160,16 +174,16 @@ class EarthquakeTab(QWidget):
     def get_state(self) -> dict:
         """Return a flat dict of every user-input widget value."""
         return {
-            "enabled": self.enabled.isChecked(),
-            "location": self.location.get(),
-            "Z": self.Z.text(),
-            "soil": self.soil.get(),
-            "ductility": self.ductility.get(),
-            "mu": self.mu.text(),
-            "Sp": self.Sp.text(),
-            "Sp_sls": self.Sp_sls.text(),
-            "R_uls": self.R_uls.text(),
-            "R_sls": self.R_sls.text(),
+            "enabled":    self.enabled.is_checked(),
+            "location":   self.location.value(),
+            "Z":          self.Z.text(),
+            "soil":       self.soil.value(),
+            "ductility":  self.ductility.value(),
+            "mu":         self.mu.text(),
+            "Sp":         self.Sp.text(),
+            "Sp_sls":     self.Sp_sls.text(),
+            "R_uls":      self.R_uls.text(),
+            "R_sls":      self.R_sls.text(),
             "near_fault": self.near_fault.text(),
             "extra_mass": self.extra_mass.text(),
             "T1_override": self.T1_override.text(),
@@ -178,13 +192,13 @@ class EarthquakeTab(QWidget):
     def set_state(self, state: dict) -> None:
         """Apply a state dict. Unknown keys are silently ignored."""
         if "location" in state:
-            self.location.set(state["location"])
+            self.location.set_value(state["location"])
         if "Z" in state:
             self.Z.set(str(state["Z"]))
         if "soil" in state:
-            self.soil.set(state["soil"])
+            self.soil.set_value(state["soil"])
         if "ductility" in state:
-            self.ductility.set(state["ductility"])
+            self.ductility.set_value(state["ductility"])
         if "mu" in state:
             self.mu.set(str(state["mu"]))
         if "Sp" in state:
@@ -202,7 +216,7 @@ class EarthquakeTab(QWidget):
         if "T1_override" in state:
             self.T1_override.set(str(state["T1_override"]))
         if "enabled" in state:
-            self.enabled.setChecked(bool(state["enabled"]))
+            self.enabled.set_checked(bool(state["enabled"]))
 
     # ---- Handlers ---------------------------------------------------------
 
@@ -212,7 +226,7 @@ class EarthquakeTab(QWidget):
         self.inputs_changed.emit()
 
     def _on_location_change(self) -> None:
-        loc = self.location.get()
+        loc = self.location.value()
         if loc in NZ_HAZARD_FACTORS:
             self.Z.set(NZ_HAZARD_FACTORS[loc])
         d_value = NZ_FAULT_DISTANCES.get(loc)
@@ -228,19 +242,19 @@ class EarthquakeTab(QWidget):
         self._on_any_value_change()
 
     def _on_ductility_change(self) -> None:
-        preset = self.ductility.get()
+        preset = self.ductility.value()
         if "Nominally" in preset:
-            self.mu.set(1.25)
-            self.Sp.set(0.925)
+            self.mu.set_value(1.25)
+            self.Sp.set_value(0.925)
         elif "Limited" in preset:
-            self.mu.set(2.0)
-            self.Sp.set(0.7)
+            self.mu.set_value(2.0)
+            self.Sp.set_value(0.7)
         elif preset.startswith("Ductile"):
-            self.mu.set(4.0)
-            self.Sp.set(0.7)
+            self.mu.set_value(4.0)
+            self.Sp.set_value(0.7)
         elif "Elastic" in preset:
-            self.mu.set(1.0)
-            self.Sp.set(1.0)
+            self.mu.set_value(1.0)
+            self.Sp.set_value(1.0)
         self._on_any_value_change()
 
     def _on_any_value_change(self) -> None:
@@ -248,7 +262,7 @@ class EarthquakeTab(QWidget):
         self.inputs_changed.emit()
 
     def refresh_results(self) -> None:
-        if not self.enabled.isChecked():
+        if not self.enabled.is_checked():
             return
         if self._geom_provider is None or self._loads_provider is None:
             self.results_label.setText("(awaiting providers)")
@@ -265,7 +279,7 @@ class EarthquakeTab(QWidget):
                 loads.get("dead_load_wall", 0.0),
                 eq,
             )
-            t1_val = self.T1_override.get()
+            t1_val = self.T1_override.value()
             t1_label = f"T1 = {result['T1']:.3f} s"
             t1_label += " (user override)" if t1_val > 0 else " (auto)"
             text = (
