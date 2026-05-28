@@ -1,0 +1,126 @@
+"""ResultsRail — right column. Header + scrollable body.
+
+Rendered empty until `set_output(...)` is called with envelope + design
++ SLS data dicts. Subscribes to design-check row clicks and re-emits
+`member_highlighted` so the canvas (Chunk 6+) can highlight that
+logical member.
+"""
+from __future__ import annotations
+
+from PySide6.QtCore import Signal
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import (
+    QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget,
+)
+
+from portal_frame.gui_qt.shell.design_check_row import DesignCheckRow
+from portal_frame.gui_qt.shell.envelope_pill import EnvelopePill
+from portal_frame.gui_qt.shell.serviceability_row import ServiceabilityRow
+from portal_frame.gui_qt.theme import font as _font
+from portal_frame.gui_qt.widgets.fs.eyebrow import FsEyebrow
+from portal_frame.gui_qt.widgets.fs.tokens import T, FONTS
+
+
+class ResultsRail(QWidget):
+    member_highlighted = Signal(str)      # role_id or "" to clear
+    close_requested = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setStyleSheet(
+            f"ResultsRail {{"
+            f"  background: {T['rail']};"
+            f"  border-left: 1px solid {T['rule']};"
+            f"}}"
+        )
+        self._highlight_id: str | None = None
+        self._rows: dict[str, DesignCheckRow] = {}
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        # Header
+        hdr = QWidget()
+        hdr.setObjectName("RailHeader")
+        hb = QHBoxLayout(hdr)
+        hb.setContentsMargins(18, 14, 18, 14)
+        hb.setSpacing(8)
+        hdr.setStyleSheet(
+            f"#RailHeader {{ border-bottom: 1px solid {T['rule']}; "
+            f"background: transparent; }}"
+        )
+        self.eyebrow = FsEyebrow("Results")
+        hb.addWidget(self.eyebrow)
+        hb.addStretch(1)
+        self.status_summary = QLabel("")
+        self.status_summary.setStyleSheet(
+            f"color: {T['steel04']}; background: transparent;"
+        )
+        self.status_summary.setFont(_font(12, weight=QFont.Weight.Normal,
+                                          family=FONTS["text"]))
+        hb.addWidget(self.status_summary)
+        outer.addWidget(hdr)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self._body = QWidget()
+        self._body_layout = QVBoxLayout(self._body)
+        self._body_layout.setContentsMargins(18, 4, 18, 18)
+        self._body_layout.setSpacing(0)
+        scroll.setWidget(self._body)
+        outer.addWidget(scroll, 1)
+
+    def set_output(self, summaries: list, envelope_pills_data: list,
+                   serviceability_data: list,
+                   stale: bool = False) -> None:
+        # Clear body
+        while self._body_layout.count():
+            item = self._body_layout.takeAt(0)
+            w = item.widget() if item is not None else None
+            if w is not None:
+                w.deleteLater()
+        self._rows.clear()
+
+        # Status summary
+        passed = sum(1 for s in summaries if s.status == "PASS")
+        total = sum(1 for s in summaries if s.status != "NO_DATA")
+        suffix = " · STALE" if stale else ""
+        self.status_summary.setText(f"{passed} / {total} pass{suffix}")
+
+        # Envelope section
+        if envelope_pills_data:
+            self._body_layout.addWidget(FsEyebrow("Envelope", "ULS"))
+            for d in envelope_pills_data:
+                self._body_layout.addWidget(EnvelopePill(**d))
+
+        # Design check section
+        self._body_layout.addSpacing(14)
+        self._body_layout.addWidget(FsEyebrow("Design check", "AS/NZS 4600"))
+        for s in summaries:
+            if s.status == "NO_DATA":
+                continue
+            row = DesignCheckRow(s)
+            row.clicked.connect(self._on_row_clicked)
+            self._rows[s.role_id] = row
+            self._body_layout.addWidget(row)
+
+        # Serviceability
+        if serviceability_data:
+            self._body_layout.addSpacing(14)
+            self._body_layout.addWidget(FsEyebrow("Serviceability", "SLS"))
+            for d in serviceability_data:
+                self._body_layout.addWidget(ServiceabilityRow(**d))
+
+        self._body_layout.addStretch(1)
+
+    def _on_row_clicked(self, role_id: str) -> None:
+        new = "" if role_id == self._highlight_id else role_id
+        self.highlight(new)
+        self.member_highlighted.emit(new)
+
+    def highlight(self, role_id: str) -> None:
+        for rid, row in self._rows.items():
+            row.set_highlight(rid == role_id)
+        self._highlight_id = role_id or None

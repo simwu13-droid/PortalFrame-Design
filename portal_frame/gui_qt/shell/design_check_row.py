@@ -1,0 +1,157 @@
+"""DesignCheckRow — one row per logical member in the rail.
+
+Driven by a LogicalMemberSummary. Clickable; emits `clicked(role_id)`.
+Highlight state styles the row with a faint surface tint.
+
+QSS does not support `letter-spacing`, so tracking is applied
+programmatically via theme.font(letter_spacing_em=...).
+"""
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import (
+    QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget,
+)
+
+from portal_frame.gui_qt.shell.status_badge import StatusBadge
+from portal_frame.gui_qt.theme import font as _font
+from portal_frame.gui_qt.widgets.fs.pill import FsPill
+from portal_frame.gui_qt.widgets.fs.tokens import T, FONTS
+
+
+class DesignCheckRow(QWidget):
+    clicked = Signal(str)         # emits role_id ("M1".."M4")
+
+    def __init__(self, summary, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.summary = summary
+        self._highlight = False
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setStyleSheet(self._wrap_style(False))
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 10, 0, 10)
+        outer.setSpacing(8)
+
+        # Header row
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        col = self._status_color()
+        self._pill = FsPill(summary.role_id, color=col)
+        head.addWidget(self._pill)
+        self._label = QLabel(summary.role_label)
+        self._label.setStyleSheet(
+            f"color: {T['white']}; background: transparent;"
+        )
+        self._label.setFont(_font(13, weight=QFont.Weight.Normal,
+                                  family=FONTS["text"]))
+        head.addWidget(self._label)
+        sec_name = (summary.worst_check.section_name
+                    if summary.worst_check else "—")
+        self._sec = QLabel(sec_name)
+        self._sec.setStyleSheet(
+            f"color: {T['steel03']}; background: transparent;"
+        )
+        self._sec.setFont(_font(10, weight=QFont.Weight.Normal,
+                                family=FONTS["detail"],
+                                letter_spacing_em=0.04))
+        head.addWidget(self._sec)
+        head.addStretch(1)
+        self._badge = StatusBadge(
+            summary.status if summary.status != "NO_DATA" else "PASS"
+        )
+        head.addWidget(self._badge)
+        outer.addLayout(head)
+
+        # Breakdown row
+        if summary.worst_check:
+            g = QGridLayout()
+            g.setHorizontalSpacing(10)
+            g.setVerticalSpacing(0)
+            wc = summary.worst_check
+            for ix, (key, val) in enumerate([
+                ("N/φN", f"{wc.util_axial:.2f}"),
+                ("M/φMb", f"{wc.util_bending:.2f}"),
+                ("V/φV", f"{wc.util_shear:.2f}"),
+            ]):
+                cell = QLabel(
+                    f"<span style='color:{T['steel03']}'>{key} </span>"
+                    f"<span style='color:{T['white']}'>{val}</span>"
+                )
+                cell.setStyleSheet(f"background: transparent;")
+                cell.setFont(_font(11, weight=QFont.Weight.Normal,
+                                   family=FONTS["text"], tabular=True))
+                g.addWidget(cell, 0, ix)
+            # Σ bar + value
+            bar = QWidget()
+            bar.setFixedHeight(3)
+            pct = min(100, int(summary.worst_util * 100))
+            stop = pct / 100.0
+            # Avoid 0/1 boundary issues with qlineargradient stops by
+            # clamping into (0,1).
+            stop_a = max(0.001, min(0.999, stop))
+            bar.setStyleSheet(
+                f"background: qlineargradient(x1:0,y1:0,x2:1,y2:0,"
+                f"stop:0 {col}, stop:{stop_a:.3f} {col}, "
+                f"stop:{stop_a:.3f} {T['input']}, stop:1 {T['input']});"
+            )
+            g.addWidget(bar, 0, 3)
+            sigma = QLabel(f"Σ {summary.worst_util:.2f}")
+            sigma.setStyleSheet(
+                f"color: {col}; background: transparent;"
+            )
+            sigma.setFont(_font(13, weight=QFont.Weight.Medium,
+                                family=FONTS["display"], tabular=True))
+            g.addWidget(sigma, 0, 4)
+            outer.addLayout(g)
+
+            # Footer
+            foot = QHBoxLayout()
+            foot.setContentsMargins(0, 0, 0, 0)
+            gov_text = QLabel(f"governing {wc.controlling_combo_n}")
+            gov_text.setStyleSheet(
+                f"color: {T['steel03']}; background: transparent;"
+            )
+            gov_text.setFont(_font(10, weight=QFont.Weight.Normal,
+                                   family=FONTS["detail"],
+                                   letter_spacing_em=0.06))
+            foot.addWidget(gov_text)
+            foot.addStretch(1)
+            clause = QLabel("AS/NZS 4600 · Cl 3.5.1")
+            clause.setStyleSheet(
+                f"color: {col}; background: transparent;"
+            )
+            clause.setFont(_font(10, weight=QFont.Weight.Normal,
+                                 family=FONTS["detail"],
+                                 letter_spacing_em=0.06))
+            foot.addWidget(clause)
+            outer.addLayout(foot)
+
+    def _status_color(self) -> str:
+        s = self.summary.status
+        if s == "FAIL":
+            return T["fail"]
+        if s == "WARN":
+            return T["warn"]
+        return T["energy"]
+
+    def _wrap_style(self, highlight: bool) -> str:
+        bg = "rgba(255,255,255,0.03)" if highlight else "transparent"
+        return (
+            f"DesignCheckRow {{"
+            f"  background: {bg};"
+            f"  border-top: 1px solid {T['rule']};"
+            f"}}"
+        )
+
+    def set_highlight(self, on: bool) -> None:
+        if on == self._highlight:
+            return
+        self._highlight = on
+        self.setStyleSheet(self._wrap_style(on))
+
+    def mousePressEvent(self, e):  # noqa: N802
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(self.summary.role_id)
+        super().mousePressEvent(e)

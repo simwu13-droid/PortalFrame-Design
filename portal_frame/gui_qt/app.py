@@ -9,7 +9,7 @@ import json
 import os
 import sys
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QApplication,
@@ -28,6 +28,7 @@ from portal_frame.gui_qt.shell.canvas_chrome import CanvasChrome
 from portal_frame.gui_qt.shell.top_bar import TopBar, TABS
 from portal_frame.gui_qt.shell.splitter import RailSplitter
 from portal_frame.gui_qt.shell.empty_state import EmptyState
+from portal_frame.gui_qt.shell.results_rail import ResultsRail
 from portal_frame.gui_qt.widgets.fs.button import FsBtnPrimary
 from portal_frame.gui_qt.widgets.fs.tokens import T
 
@@ -40,7 +41,11 @@ from portal_frame.gui_qt.persistence import (
     try_restore_qt,
 )
 
-from portal_frame.gui_qt.analysis_runner import build_request, run_pynite_analysis
+from portal_frame.gui_qt.analysis_runner import (
+    build_request,
+    compute_member_aggregations,
+    run_pynite_analysis,
+)
 from portal_frame.io.reactions_csv import write_reactions_csv
 from portal_frame.io.spacegass_writer import SpaceGassWriter
 from portal_frame.gui_qt.canvas.frame_canvas import FrameCanvas
@@ -178,14 +183,20 @@ class PortalFrameQtApp(QMainWindow):
         self._empty_state.setGeometry(self.canvas.rect())
         self._empty_state.raise_()
 
-        # ---- Right: placeholder for results rail (Chunk 5 will fill) -
-        self._right_placeholder = QWidget()
-        self._right_placeholder.setStyleSheet(f"background: {T['rail']};")
-        self._right_placeholder.setMinimumWidth(0)
-        self._right_placeholder.setMaximumWidth(0)  # collapsed by default
+        # ---- Right: real results rail (Chunk 5) ----------------------
+        self.right_rail = ResultsRail()
+        self.right_rail.close_requested.connect(self._on_results_toggle)
+        self.right_rail.member_highlighted.connect(
+            self._on_member_highlighted
+        )
+        self.right_rail.setMinimumWidth(0)
+        self.right_rail.setMaximumWidth(0)   # collapsed by default
+
+        # Back-compat alias: legacy code paths refer to _right_placeholder.
+        self._right_placeholder = self.right_rail
 
         self.splitter = RailSplitter(
-            left_wrap, center_wrap, self._right_placeholder,
+            left_wrap, center_wrap, self.right_rail,
         )
         v.addWidget(self.splitter, 1)
 
@@ -723,6 +734,10 @@ class PortalFrameQtApp(QMainWindow):
             self.canvas.set_crane_inputs(req.load_input.crane)
             self._compute_and_set_eq_force(req)
             self._last_output = output
+            # Populate + animate-open the right results rail.
+            self._populate_results_rail(output, req, inputs)
+            if self.right_rail.maximumWidth() <= 1:
+                self._animate_rail(RESULTS_RAIL_DEFAULT_WIDTH)
             if getattr(self, "_export_spacegass_action", None) is not None:
                 self._export_spacegass_action.setEnabled(True)
             if getattr(self, "_export_csv_action", None) is not None:
@@ -882,19 +897,112 @@ class PortalFrameQtApp(QMainWindow):
             self.chrome.set_description(self._description_for_case(current))
 
     def _on_results_toggle(self) -> None:
-        """Show/hide the right-side results rail.
-
-        Chunk 4: simple width flip (no animation). Chunk 11 polish can add
-        the animated splitter morph once the rail has real content.
-        """
-        if getattr(self, "_right_placeholder", None) is None:
+        """Show/hide the right-side results rail (animated)."""
+        if getattr(self, "right_rail", None) is None:
             return
-        # The placeholder is collapsed (max=0) by default. Flip between 0
-        # and a sensible default width.
-        cur = self._right_placeholder.maximumWidth()
-        new = RESULTS_RAIL_DEFAULT_WIDTH if cur <= 1 else 0
-        self._right_placeholder.setMaximumWidth(new)
-        self._right_placeholder.setMinimumWidth(new if new > 0 else 0)
+        cur = self.right_rail.maximumWidth()
+        target = 0 if cur > 1 else RESULTS_RAIL_DEFAULT_WIDTH
+        self._animate_rail(target)
+
+    def _animate_rail(self, target_w: int) -> None:
+        """Animate the right rail's maximum width to ``target_w``.
+
+        Sets minimumWidth based on direction so the splitter respects the
+        collapsed/expanded sizing once the animation finishes.
+        """
+        if getattr(self, "right_rail", None) is None:
+            return
+        prev = getattr(self, "_rail_anim", None)
+        if prev is not None:
+            prev.stop()
+        a = QPropertyAnimation(self.right_rail, b"maximumWidth", self)
+        a.setDuration(250)
+        a.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        a.setStartValue(self.right_rail.maximumWidth())
+        a.setEndValue(target_w)
+        a.start()
+        self._rail_anim = a
+        if target_w == 0:
+            self.right_rail.setMinimumWidth(0)
+        else:
+            self.right_rail.setMinimumWidth(280)
+
+    def _on_member_highlighted(self, role_id: str) -> None:
+        """Receive highlight selection from the right rail.
+
+        Canvas-side highlighting wiring will land in a later chunk; for
+        now we just remember the selection so subsequent code can read it.
+        """
+        self._highlighted_role_id = role_id or None
+
+    def _populate_results_rail(self, output, req, inputs) -> None:
+        """Build aggregations + envelope + SLS data and push to the rail.
+
+        Extracted from `_on_analyse` so the wiring stays readable. Never
+        raises — populates an empty rail on failure so the user still sees
+        the panel.
+        """
+        try:
+            x_mid_by_member = {
+                m_id: 0.5 * (
+                    req.topology.nodes[m.node_start].x
+                    + req.topology.nodes[m.node_end].x
+                )
+                for m_id, m in req.topology.members.items()
+            }
+            apex_nid = max(
+                req.topology.nodes,
+                key=lambda nid: req.topology.nodes[nid].y,
+            )
+            apex_x = req.topology.nodes[apex_nid].x
+            aggs = compute_member_aggregations(
+                output, x_mid_by_member, apex_x,
+                roof_type=inputs.get("roof_type", "gable"),
+            )
+
+            env = output.uls_envelope or {}
+            envelope_pills: list[dict] = []
+            for key, label in [
+                ("M_max", "Max M+"),
+                ("M_min", "Max M−"),
+                ("V_max", "Max V"),
+                ("N_min", "Max N(c)"),
+            ]:
+                e = env.get(key)
+                if e is None:
+                    continue
+                envelope_pills.append({
+                    "label": label,
+                    "value": f"{e.value:+.1f}",
+                    "unit": "kN" if key.startswith(("V", "N")) else "kNm",
+                    "combo": (f"{e.combo_name} · M{e.member_id} "
+                              f"@ {e.position_pct:.0f}%"),
+                })
+
+            sls: list[dict] = []
+            for c in output.sls_checks or []:
+                if c.metric == "apex_dy":
+                    label = "Apex δy"
+                elif c.metric == "drift":
+                    label = "Eave drift"
+                else:
+                    label = "Canopy tip"
+                sls.append({
+                    "label": label,
+                    "case": (c.category or "wind").upper(),
+                    "value_mm": c.deflection_mm,
+                    "limit_text": f"{c.reference_symbol}/{c.ratio}",
+                    "ratio": c.util,
+                })
+
+            self.right_rail.set_output(aggs, envelope_pills, sls,
+                                       stale=False)
+        except Exception:
+            # Don't let a rail-population error abort the analysis flow.
+            try:
+                self.right_rail.set_output([], [], [], stale=False)
+            except Exception:
+                pass
 
     def _on_combo_selected_in_tab(self, name: str) -> None:
         idx = self.case_selector.findText(name, Qt.MatchFlag.MatchStartsWith)
