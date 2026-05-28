@@ -13,8 +13,8 @@ import time
 
 from PySide6.QtCore import Qt, QThread, QTimer
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QGridLayout, QGroupBox, QHBoxLayout,
-    QLabel, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget,
+    QDialog, QGridLayout, QHBoxLayout, QLabel,
+    QProgressBar, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from portal_frame.gui_qt.dialogs.optimiser_helpers import (
@@ -22,6 +22,10 @@ from portal_frame.gui_qt.dialogs.optimiser_helpers import (
     _related_to_base,
 )
 from portal_frame.gui_qt.dialogs.optimiser_worker import OptimiserWorker
+from portal_frame.gui_qt.widgets.fs import (
+    FsBtnGhost, FsBtnPrimary, FsCheck, FsSection, FsSelect,
+    FONTS, T,
+)
 from portal_frame.models.stiffeners import StiffenerLayout
 from portal_frame.standards.stiffener_optimiser import OptimiserInputs
 
@@ -49,7 +53,7 @@ class OptimiserDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Member Optimization")
         self.setModal(True)
-        self.resize(540, 620)
+        self.resize(540, 640)
 
         self._inputs = inputs
         self._available_sections = list(available_sections)
@@ -81,54 +85,77 @@ class OptimiserDialog(QDialog):
 
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(10, 10, 10, 10)
-        outer.setSpacing(8)
+        outer.setContentsMargins(14, 14, 14, 14)
+        outer.setSpacing(0)
 
-        outer.addWidget(self._build_members_group())
-        outer.addWidget(self._build_family_group())
-        outer.addWidget(self._build_solver_group())
+        outer.addWidget(self._build_members_section())
+        outer.addWidget(self._build_family_section())
+        outer.addWidget(self._build_solver_section())
 
+        # Progress bar — QProgressBar kept, styled with FS QSS
         self._progress = QProgressBar()
         self._progress.setRange(0, 1)
         self._progress.setValue(0)
+        self._progress.setStyleSheet(
+            f"QProgressBar {{ background: {T['input']}; border: 1px solid {T['rule']};"
+            f" border-radius: 2px; height: 4px; text-align: center; color: {T['steel03']};"
+            f" font-family: '{FONTS['detail']}'; font-size: 10px; }}"
+            f"QProgressBar::chunk {{ background: {T['energy']}; border-radius: 2px; }}"
+        )
+        outer.addSpacing(10)
         outer.addWidget(self._progress)
 
         status_row = QHBoxLayout()
+        status_row.setContentsMargins(0, 4, 0, 0)
         self._status = QLabel("Idle")
+        self._status.setStyleSheet(
+            f"color: {T['steel04']}; font-family: '{FONTS['detail']}'; font-size: 11px;"
+        )
         self._elapsed = QLabel("")
+        self._elapsed.setStyleSheet(
+            f"color: {T['steel03']}; font-family: '{FONTS['detail']}'; font-size: 11px;"
+        )
         status_row.addWidget(self._status, stretch=1)
         status_row.addWidget(self._elapsed, stretch=0)
         outer.addLayout(status_row)
 
         self._preview = QLabel("")
         self._preview.setWordWrap(True)
+        self._preview.setStyleSheet(
+            f"color: {T['white']}; font-family: '{FONTS['detail']}'; font-size: 11px;"
+            f" background: transparent; padding-top: 4px;"
+        )
         outer.addWidget(self._preview)
 
+        outer.addStretch(1)
+
         btn_row = QHBoxLayout()
+        btn_row.setContentsMargins(0, 10, 0, 0)
         btn_row.addStretch(1)
-        self._cancel_btn = QPushButton("Cancel")
+        self._cancel_btn = FsBtnGhost("Cancel", dense=True)
         self._cancel_btn.clicked.connect(self.reject)
         btn_row.addWidget(self._cancel_btn)
-        self._action_btn = QPushButton("Run")
+        btn_row.addSpacing(6)
+        self._action_btn = FsBtnPrimary("Run", dense=True)
         self._action_btn.clicked.connect(self._on_run)
         btn_row.addWidget(self._action_btn)
         outer.addLayout(btn_row)
 
-    def _build_members_group(self) -> QGroupBox:
-        gb = QGroupBox("Members to optimise")
-        h = QHBoxLayout(gb)
-        self._opt_column = QCheckBox("Column")
-        self._opt_column.setChecked(True)
-        self._opt_rafter = QCheckBox("Rafter")
-        self._opt_rafter.setChecked(True)
+    def _build_members_section(self) -> FsSection:
+        sec = FsSection("Members to optimise", dense=True)
+        h = QHBoxLayout()
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(16)
+        self._opt_column = FsCheck("Column", checked=True)
+        self._opt_rafter = FsCheck("Rafter", checked=True)
         h.addWidget(self._opt_column)
         h.addWidget(self._opt_rafter)
         h.addStretch(1)
-        return gb
+        sec.addLayout(h)
+        return sec
 
-    def _build_family_group(self) -> QGroupBox:
-        gb = QGroupBox("Section family")
-        v = QVBoxLayout(gb)
+    def _build_family_section(self) -> FsSection:
+        sec = FsSection("Section family", dense=True)
         defaults = (
             _related_to_base(self._column_base_name, self._available_sections)
             | _related_to_base(self._rafter_base_name, self._available_sections)
@@ -136,78 +163,104 @@ class OptimiserDialog(QDialog):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setMaximumHeight(160)
+        scroll.setStyleSheet(
+            f"QScrollArea {{ background: transparent; border: none; }}"
+            f"QScrollArea > QWidget > QWidget {{ background: transparent; }}"
+        )
         inner = QWidget()
+        inner.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         grid = QGridLayout(inner)
-        grid.setContentsMargins(4, 4, 4, 4)
-        grid.setVerticalSpacing(2)
-        self._section_checks: dict[str, QCheckBox] = {}
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setVerticalSpacing(0)
+        grid.setHorizontalSpacing(4)
+        self._section_checks: dict[str, FsCheck] = {}
         for i, name in enumerate(self._available_sections):
-            cb = QCheckBox(name)
-            cb.setChecked(name in defaults)
+            cb = FsCheck(name, checked=(name in defaults))
             self._section_checks[name] = cb
             grid.addWidget(cb, i // 3, i % 3)
         scroll.setWidget(inner)
-        v.addWidget(scroll)
-        return gb
+        sec.addWidget(scroll)
+        return sec
 
-    def _build_solver_group(self) -> QGroupBox:
-        gb = QGroupBox("Solver settings")
-        g = QGridLayout(gb)
-        g.setHorizontalSpacing(8)
-        g.setVerticalSpacing(6)
+    def _build_solver_section(self) -> FsSection:
+        sec = FsSection("Solver settings", dense=True)
 
         default_seg = 2 if self._allow_splits else 1
         seg_enabled = self._allow_splits
 
-        g.addWidget(QLabel("Max segments — Column"), 0, 0)
-        self._col_max_seg = QComboBox()
-        self._col_max_seg.addItems(["1", "2", "3"])
-        self._col_max_seg.setCurrentText(str(default_seg))
+        g = QGridLayout()
+        g.setContentsMargins(0, 0, 0, 0)
+        g.setHorizontalSpacing(8)
+        g.setVerticalSpacing(6)
+
+        lbl_style = (
+            f"color: {T['steel04']}; font-family: '{FONTS['text']}'; font-size: 12.5px;"
+            f" background: transparent;"
+        )
+
+        col_lbl = QLabel("Max segments — Column")
+        col_lbl.setStyleSheet(lbl_style)
+        g.addWidget(col_lbl, 0, 0)
+        self._col_max_seg = FsSelect(
+            str(default_seg), ["1", "2", "3"],
+        )
         self._col_max_seg.setEnabled(seg_enabled)
         g.addWidget(self._col_max_seg, 0, 1)
 
-        g.addWidget(QLabel("Rafter"), 0, 2)
-        self._raf_max_seg = QComboBox()
-        self._raf_max_seg.addItems(["1", "2", "3"])
-        self._raf_max_seg.setCurrentText(str(default_seg))
+        raf_lbl = QLabel("Rafter")
+        raf_lbl.setStyleSheet(lbl_style)
+        g.addWidget(raf_lbl, 0, 2)
+        self._raf_max_seg = FsSelect(
+            str(default_seg), ["1", "2", "3"],
+        )
         self._raf_max_seg.setEnabled(seg_enabled)
         g.addWidget(self._raf_max_seg, 0, 3)
 
         if not self._allow_splits:
             hint = QLabel("(splits disabled — toggle 'Member varies along beam' to enable)")
-            hint.setStyleSheet("color: #888;")
+            hint.setStyleSheet(f"color: {T['steel03']}; font-size: 10.5px; background: transparent;")
             g.addWidget(hint, 1, 0, 1, 4)
 
-        g.addWidget(QLabel("Break-point snap (m)"), 2, 0)
-        self._snap = QComboBox()
-        self._snap.addItems(["0.25", "0.5", "1.0"])
-        self._snap.setCurrentText("0.5")
+        snap_lbl = QLabel("Break-point snap (m)")
+        snap_lbl.setStyleSheet(lbl_style)
+        g.addWidget(snap_lbl, 2, 0)
+        self._snap = FsSelect("0.5", ["0.25", "0.5", "1.0"])
         g.addWidget(self._snap, 2, 1)
 
         cpu_max = os.cpu_count() or 1
-        g.addWidget(QLabel("CPU cores"), 3, 0)
-        self._workers = QComboBox()
-        self._workers.addItems([str(i) for i in range(1, cpu_max + 1)])
-        self._workers.setCurrentText(str(cpu_max))
+        cpu_lbl = QLabel("CPU cores")
+        cpu_lbl.setStyleSheet(lbl_style)
+        g.addWidget(cpu_lbl, 3, 0)
+        self._workers = FsSelect(
+            str(cpu_max),
+            [str(i) for i in range(1, cpu_max + 1)],
+        )
         g.addWidget(self._workers, 3, 1)
-        g.addWidget(QLabel(f"(machine has {cpu_max})"), 3, 2, 1, 2)
+        cpu_hint = QLabel(f"(machine has {cpu_max})")
+        cpu_hint.setStyleSheet(f"color: {T['steel03']}; font-size: 11px; background: transparent;")
+        g.addWidget(cpu_hint, 3, 2, 1, 2)
 
-        g.addWidget(QLabel("Solver mode"), 4, 0)
-        self._mode = QComboBox()
-        self._mode.addItems(list(_MODE_LABELS.keys()))
-        self._mode.setCurrentText("Optimal (provably optimal)")
+        mode_lbl = QLabel("Solver mode")
+        mode_lbl.setStyleSheet(lbl_style)
+        g.addWidget(mode_lbl, 4, 0)
+        self._mode = FsSelect(
+            "Optimal (provably optimal)",
+            list(_MODE_LABELS.keys()),
+        )
         g.addWidget(self._mode, 4, 1, 1, 3)
-        return gb
+
+        sec.addLayout(g)
+        return sec
 
     # ── Run / progress / finish ─────────────────────────────────────────
 
     def _on_run(self) -> None:
-        opt_col = self._opt_column.isChecked()
-        opt_raf = self._opt_rafter.isChecked()
+        opt_col = self._opt_column.is_checked()
+        opt_raf = self._opt_rafter.is_checked()
         if not (opt_col or opt_raf):
             self._status.setText("Select at least one member to optimise.")
             return
-        family = [n for n, cb in self._section_checks.items() if cb.isChecked()]
+        family = [n for n, cb in self._section_checks.items() if cb.is_checked()]
         if not family:
             self._status.setText("Select at least one section.")
             return
@@ -215,11 +268,11 @@ class OptimiserDialog(QDialog):
         self._apply_column_at_run = opt_col
         self._apply_rafter_at_run = opt_raf
 
-        col_max_seg = int(self._col_max_seg.currentText())
-        raf_max_seg = int(self._raf_max_seg.currentText())
-        snap = float(self._snap.currentText())
-        workers = int(self._workers.currentText())
-        mode = _MODE_LABELS[self._mode.currentText()]
+        col_max_seg = int(self._col_max_seg.value())
+        raf_max_seg = int(self._raf_max_seg.value())
+        snap = float(self._snap.value())
+        workers = int(self._workers.value())
+        mode = _MODE_LABELS[self._mode.value()]
         column_family = family if opt_col else []
         rafter_family = family if opt_raf else []
 
@@ -351,11 +404,11 @@ class OptimiserDialog(QDialog):
         self._elapsed.setText(f"Elapsed: {time.perf_counter() - self._start_time:.1f}s")
 
     def _set_inputs_enabled(self, enabled: bool) -> None:
-        for w in (self._opt_column, self._opt_rafter,
-                  self._col_max_seg, self._raf_max_seg,
-                  self._snap, self._workers, self._mode):
-            w.setEnabled(enabled and (
-                w not in (self._col_max_seg, self._raf_max_seg)
-                or self._allow_splits))
+        for w in (self._opt_column, self._opt_rafter):
+            w.setEnabled(enabled)
+        for w in (self._col_max_seg, self._raf_max_seg):
+            w.setEnabled(enabled and self._allow_splits)
+        for w in (self._snap, self._workers, self._mode):
+            w.setEnabled(enabled)
         for cb in self._section_checks.values():
             cb.setEnabled(enabled)
