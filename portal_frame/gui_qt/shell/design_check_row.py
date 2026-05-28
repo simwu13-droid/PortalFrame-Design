@@ -3,6 +3,10 @@
 Driven by a LogicalMemberSummary. Clickable; emits `clicked(role_id)`.
 Highlight state styles the row with a faint surface tint.
 
+Two render modes:
+  - Normal (is_sub=False): full N/M/V breakdown + bar + Σ + governing info.
+  - Compact (is_sub=True): pill + section name + bar + Σ only (no N/M/V).
+
 QSS does not support `letter-spacing`, so tracking is applied
 programmatically via theme.font(letter_spacing_em=...).
 """
@@ -98,7 +102,7 @@ def _dominant_combo(wc) -> str:
 
 
 class DesignCheckRow(QWidget):
-    clicked = Signal(str)         # emits role_id ("M1".."M4")
+    clicked = Signal(str)         # emits role_id ("M1".."M4" or "M5"+)
 
     def __init__(self, summary, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -108,6 +112,53 @@ class DesignCheckRow(QWidget):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setStyleSheet(self._wrap_style(False))
 
+        if summary.is_sub:
+            self._build_compact()
+        else:
+            self._build_full()
+
+    # ------------------------------------------------------------------
+    # Build helpers
+    # ------------------------------------------------------------------
+
+    def _build_compact(self) -> None:
+        """Compact sub-row for M5+ segment entries."""
+        h = QHBoxLayout(self)
+        h.setContentsMargins(20, 5, 0, 5)  # indent to distinguish from parent
+        h.setSpacing(8)
+
+        col = self._status_col
+        pill = FsPill(self.summary.role_id, color=col)
+        pill.setFixedWidth(30)
+        h.addWidget(pill)
+
+        wc = self.summary.worst_check
+        sec_name = wc.section_name if wc else "—"
+        sec_lbl = QLabel(sec_name)
+        sec_lbl.setStyleSheet(f"color: {T['white']}; background: transparent;")
+        sec_lbl.setFont(_font(11, weight=QFont.Weight.Normal, family=FONTS["text"]))
+        h.addWidget(sec_lbl)
+
+        h.addStretch(1)
+
+        # Bar stretches to fill space
+        bar = UtilBar(self.summary.worst_util, col)
+        bar.setFixedWidth(60)
+        h.addWidget(bar)
+
+        sigma = QLabel(f"Σ {self.summary.worst_util:.2f}")
+        sigma.setStyleSheet(f"color: {col}; background: transparent;")
+        sigma.setFont(_font(11, weight=QFont.Weight.Medium,
+                            family=FONTS["display"], tabular=True))
+        sigma.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        sigma.setFixedWidth(52)
+        h.addWidget(sigma)
+
+    def _build_full(self) -> None:
+        """Full row for M1–M4 parent entries."""
+        summary = self.summary
+        col = self._status_col
+
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 10, 0, 10)
         outer.setSpacing(8)
@@ -115,7 +166,6 @@ class DesignCheckRow(QWidget):
         # Header row
         head = QHBoxLayout()
         head.setSpacing(8)
-        col = self._status_color()
         self._pill = FsPill(summary.role_id, color=col)
         head.addWidget(self._pill)
         self._label = QLabel(summary.role_label)
@@ -155,19 +205,24 @@ class DesignCheckRow(QWidget):
                     f"<span style='color:{T['steel03']}'>{key} </span>"
                     f"<span style='color:{T['white']}'>{val}</span>"
                 )
-                cell.setStyleSheet(f"background: transparent;")
+                cell.setStyleSheet("background: transparent;")
                 cell.setFont(_font(11, weight=QFont.Weight.Normal,
                                    family=FONTS["text"], tabular=True))
                 g.addWidget(cell, 0, ix)
-            # Σ bar + value — solid fill, ratio-based colour.
+            # Bar stretches to fill remaining space.
             bar = UtilBar(summary.worst_util, col)
             g.addWidget(bar, 0, 3)
+            g.setColumnStretch(3, 1)   # bar takes all remaining width
             sigma = QLabel(f"Σ {summary.worst_util:.2f}")
             sigma.setStyleSheet(
                 f"color: {col}; background: transparent;"
             )
             sigma.setFont(_font(13, weight=QFont.Weight.Medium,
                                 family=FONTS["display"], tabular=True))
+            sigma.setAlignment(
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+            )
+            sigma.setFixedWidth(58)
             g.addWidget(sigma, 0, 4)
             outer.addLayout(g)
 
@@ -194,36 +249,6 @@ class DesignCheckRow(QWidget):
             foot.addWidget(clause)
             outer.addLayout(foot)
 
-        # Sub-segment rows — only shown when member varies along beam
-        # and segments use different sections.
-        sub_sections = [sc.section_name for sc in summary.sub_checks]
-        if len(summary.sub_checks) > 1 and len(set(sub_sections)) > 1:
-            sep = QLabel("sub-segments")
-            sep.setStyleSheet(f"color: {T['steel03']}; background: transparent;")
-            sep.setFont(_font(9, weight=QFont.Weight.Normal, family=FONTS["detail"],
-                              letter_spacing_em=0.08))
-            outer.addWidget(sep)
-            for i, sc in enumerate(summary.sub_checks):
-                sc_util = max(sc.util_combined or 0, sc.util_mv or 0, sc.util_shear or 0)
-                sc_col = bar_color(sc_util)
-                sc_row = QHBoxLayout()
-                sc_row.setSpacing(8)
-                idx_lbl = QLabel(f"{i+1}")
-                idx_lbl.setStyleSheet(f"color: {T['steel03']}; background: transparent;")
-                idx_lbl.setFont(_font(10, weight=QFont.Weight.Normal, family=FONTS["detail"]))
-                sc_row.addWidget(idx_lbl)
-                sec_lbl = QLabel(sc.section_name or "—")
-                sec_lbl.setStyleSheet(f"color: {T['white']}; background: transparent;")
-                sec_lbl.setFont(_font(10, weight=QFont.Weight.Normal, family=FONTS["text"]))
-                sc_row.addWidget(sec_lbl)
-                sc_row.addStretch(1)
-                util_lbl = QLabel(f"Σ {sc_util:.2f}")
-                util_lbl.setStyleSheet(f"color: {sc_col}; background: transparent;")
-                util_lbl.setFont(_font(10, weight=QFont.Weight.Medium, family=FONTS["display"],
-                                       tabular=True))
-                sc_row.addWidget(util_lbl)
-                outer.addLayout(sc_row)
-
     def _status_color(self) -> str:
         # Drive colour from the actual worst_util so the bar, Σ text, and
         # clause label stay in lock-step with the ratio thresholds
@@ -241,10 +266,12 @@ class DesignCheckRow(QWidget):
             if highlight
             else "border-left: 2px solid transparent;"
         )
+        # Use rule_strong (0.18 opacity) for member dividers — more visible
+        # white line than the default rule (0.10).
         return (
             f"DesignCheckRow {{"
             f"  background: {bg};"
-            f"  border-top: 1px solid {T['rule']};"
+            f"  border-top: 1px solid rgba(255,255,255,0.20);"
             f"  {left}"
             f"  padding-left: 2px;"
             f"}}"

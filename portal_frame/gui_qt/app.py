@@ -156,6 +156,11 @@ class PortalFrameQtApp(QMainWindow):
         self.stack.addWidget(self.combos_tab)       # 6 Combos
 
         left_wrap = QWidget()
+        left_wrap.setObjectName("LeftRail")
+        left_wrap.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        left_wrap.setStyleSheet(
+            f"QWidget#LeftRail {{ background: {T['rail']}; }}"
+        )
         lw = QVBoxLayout(left_wrap)
         lw.setContentsMargins(0, 0, 0, 0)
         lw.setSpacing(0)
@@ -896,6 +901,8 @@ class PortalFrameQtApp(QMainWindow):
             self._populate_results_rail(output, req, inputs)
             if self.right_rail.maximumWidth() <= 1:
                 self._animate_rail(RESULTS_RAIL_DEFAULT_WIDTH)
+                if getattr(self, "chrome", None) is not None:
+                    self.chrome.set_results_open(True)
             if getattr(self, "_export_spacegass_action", None) is not None:
                 self._export_spacegass_action.setEnabled(True)
             if getattr(self, "_export_csv_action", None) is not None:
@@ -1060,6 +1067,8 @@ class PortalFrameQtApp(QMainWindow):
         cur = self.right_rail.maximumWidth()
         target = 0 if cur > 1 else RESULTS_RAIL_DEFAULT_WIDTH
         self._animate_rail(target)
+        if getattr(self, "chrome", None) is not None:
+            self.chrome.set_results_open(target > 0)
 
     def _animate_rail(self, target_w: int) -> None:
         """Animate the right rail's maximum width to ``target_w``.
@@ -1201,13 +1210,13 @@ class PortalFrameQtApp(QMainWindow):
                                        stale=False)
 
             # --- Chunk 8: populate canvas badges -------------------------
-            # Build midpoints for each logical member from topology geometry.
-            # When "member varies along beam" is ON, a role may have multiple
-            # sub-members (segments). Average their midpoints so the badge
-            # sits at the visual centre of the FULL logical member, not just
-            # at the worst sub-member's midpoint.
+            # Badges go on M1-M4 (parent roles) only — not M5+ sub-entries,
+            # which would clutter the canvas.  Average midpoints across all
+            # sub-checks so the badge sits at the visual centre of the full
+            # logical member when varies-along-beam is ON.
+            parent_aggs = [s for s in aggs if not s.is_sub]
             midpoints: dict[str, tuple[float, float]] = {}
-            for s in aggs:
+            for s in parent_aggs:
                 if not s.sub_checks:
                     continue
                 pts: list[tuple[float, float]] = []
@@ -1227,7 +1236,7 @@ class PortalFrameQtApp(QMainWindow):
                         sum(p[1] for p in pts) / len(pts),
                     )
             if getattr(self, "member_badges", None) is not None:
-                self.member_badges.set_summaries(aggs, midpoints)
+                self.member_badges.set_summaries(parent_aggs, midpoints)
             self._summary_by_role = {s.role_id: s for s in aggs}
 
         except (KeyError, AttributeError, ValueError, TypeError) as exc:

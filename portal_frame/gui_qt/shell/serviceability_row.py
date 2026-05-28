@@ -18,7 +18,7 @@ class ServiceabilityRow(QWidget):
         super().__init__(parent)
         col = bar_color(abs(ratio))
         self.setStyleSheet(
-            f"ServiceabilityRow {{ border-top: 1px solid {T['rule']}; "
+            f"ServiceabilityRow {{ border-top: 1px solid rgba(255,255,255,0.20); "
             f"background: transparent; }}"
         )
         g = QGridLayout(self)

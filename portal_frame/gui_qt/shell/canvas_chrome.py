@@ -137,6 +137,7 @@ class CanvasChrome(QWidget):
         h.addWidget(_VRule())
 
         # --- Results toggle button
+        self._results_open = False
         self.results_btn = QPushButton("‹ Results")
         self.results_btn.setStyleSheet(
             f"QPushButton {{"
@@ -151,6 +152,11 @@ class CanvasChrome(QWidget):
         h.addWidget(self.results_btn)
 
     # --- Public API -----------------------------------------------------
+
+    def set_results_open(self, open: bool) -> None:
+        """Update the results toggle button label to match rail visibility."""
+        self._results_open = open
+        self.results_btn.setText("Hide results ›" if open else "‹ Results")
 
     def set_description(self, text: str) -> None:
         """Set the small description label next to the load-case selector."""

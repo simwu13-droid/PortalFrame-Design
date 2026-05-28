@@ -104,7 +104,9 @@ class FrameCanvas(QWidget):
         self.plotter.enable_parallel_projection()
         self.plotter.view_xy()
         self.plotter.set_background(COLORS["canvas_bg"])
-        self.plotter.hide_axes()
+        # Show X/Y orientation axes widget in the bottom-left corner.
+        # In view_xy mode: X = right (red), Y = up (green).
+        self.plotter.show_axes()
         layout.addWidget(self.plotter)
 
         # --- Canvas display state (migrated from the deleted HUD widget) ----

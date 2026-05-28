@@ -243,13 +243,17 @@ class LogicalMemberSummary:
     Raf L / Raf R / Col R) aggregated from one-or-more sub-member checks.
 
     Drives the right-rail card and the M1..M4 badge on the canvas.
+    M5+ sub-entries (is_sub=True) are compact child rows shown after
+    their parent, one per physical sub-member when varies-along-beam is ON.
     """
-    role_id: str                     # "M1" .. "M4"
-    role_label: str                  # "Col L", "Raf L", "Raf R", "Col R"
+    role_id: str                     # "M1" .. "M4" (parent) or "M5"+ (sub)
+    role_label: str                  # "Col L", "Raf L", "Raf R", "Col R" / "seg N"
     worst_check: MemberDesignCheck | None
     sub_checks: list = field(default_factory=list)
     worst_util: float = 0.0
     status: str = "NO_DATA"          # "PASS" | "WARN" | "FAIL" | "NO_DATA"
+    parent_role_id: str | None = None  # set on M5+ sub-entries
+    is_sub: bool = False               # True for M5+ compact sub-rows
 
 
 def _classify_util(util_combined: float, util_mv: float,
@@ -303,6 +307,8 @@ def compute_member_aggregations(
     roles_def.append(("M4", "Col R", _is_col, "R"))
 
     summaries: list[LogicalMemberSummary] = []
+    next_sub_id = 5  # M5, M6, M7, M8 … for individual segments
+
     for role_id, role_label, pred, side in roles_def:
         subs = [c for c in checks if pred(c) and _side(c) == side]
         if not subs:
@@ -330,4 +336,25 @@ def compute_member_aggregations(
             worst_check=worst, sub_checks=subs,
             worst_util=util, status=status,
         ))
+
+        # When multiple physical sub-members exist (varies-along-beam),
+        # emit one compact M5+/M6+/… row per sub-member, ordered the same
+        # way the segments were defined (ascending by member_id).
+        if len(subs) > 1:
+            ordered_subs = sorted(subs, key=lambda c: c.member_id)
+            for i, sc in enumerate(ordered_subs):
+                sc_util, sc_status = _classify_util(
+                    sc.util_combined, sc.util_mv, sc.util_shear)
+                summaries.append(LogicalMemberSummary(
+                    role_id=f"M{next_sub_id}",
+                    role_label=f"seg {i + 1}",
+                    worst_check=sc,
+                    sub_checks=[sc],
+                    worst_util=sc_util,
+                    status=sc_status,
+                    parent_role_id=role_id,
+                    is_sub=True,
+                ))
+                next_sub_id += 1
+
     return summaries

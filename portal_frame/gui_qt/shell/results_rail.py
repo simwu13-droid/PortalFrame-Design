@@ -4,20 +4,26 @@ Rendered empty until `set_output(...)` is called with envelope + design
 + SLS data dicts. Subscribes to design-check row clicks and re-emits
 `member_highlighted` so the canvas (Chunk 6+) can highlight that
 logical member.
+
+Header layout (matches prototype):
+  RESULTS                                (FsEyebrow)
+  ● PASS  4 / 4 pass  [STALE]    ›      (status badge + count + close btn)
 """
 from __future__ import annotations
 
 from PySide6.QtCore import Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
-    QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget,
+    QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from portal_frame.gui_qt.shell.design_check_row import DesignCheckRow
 from portal_frame.gui_qt.shell.envelope_pill import EnvelopePill
 from portal_frame.gui_qt.shell.serviceability_row import ServiceabilityRow
+from portal_frame.gui_qt.shell.status_badge import StatusBadge
 from portal_frame.gui_qt.theme import font as _font
 from portal_frame.gui_qt.widgets.fs.eyebrow import FsEyebrow
+from portal_frame.gui_qt.widgets.fs.pill import FsPill
 from portal_frame.gui_qt.widgets.fs.tokens import T, FONTS
 
 
@@ -40,28 +46,55 @@ class ResultsRail(QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        # Header
+        # --- Header -------------------------------------------------------
         hdr = QWidget()
         hdr.setObjectName("RailHeader")
-        hb = QHBoxLayout(hdr)
-        hb.setContentsMargins(18, 14, 18, 14)
-        hb.setSpacing(8)
         hdr.setStyleSheet(
-            f"#RailHeader {{ border-bottom: 1px solid {T['rule']}; "
-            f"background: transparent; }}"
+            f"#RailHeader {{ border-bottom: 1px solid rgba(255,255,255,0.20);"
+            f" background: transparent; }}"
         )
-        self.eyebrow = FsEyebrow("Results")
-        hb.addWidget(self.eyebrow)
-        hb.addStretch(1)
-        self.status_summary = QLabel("")
-        self.status_summary.setStyleSheet(
+        hv = QVBoxLayout(hdr)
+        hv.setContentsMargins(18, 12, 18, 12)
+        hv.setSpacing(6)
+
+        # Row 1: "RESULTS" eyebrow
+        hv.addWidget(FsEyebrow("Results"))
+
+        # Row 2: status badge + "X / Y pass" + [STALE pill] + ›
+        self._status_row = QHBoxLayout()
+        self._status_row.setSpacing(8)
+
+        self._status_badge = StatusBadge("PASS")
+        self._status_row.addWidget(self._status_badge)
+
+        self._count_label = QLabel("")
+        self._count_label.setStyleSheet(
             f"color: {T['steel04']}; background: transparent;"
         )
-        self.status_summary.setFont(_font(12, weight=QFont.Weight.Normal,
-                                          family=FONTS["text"]))
-        hb.addWidget(self.status_summary)
+        self._count_label.setFont(_font(12, weight=QFont.Weight.Normal,
+                                        family=FONTS["text"], tabular=True))
+        self._status_row.addWidget(self._count_label)
+
+        self._stale_pill: FsPill | None = None  # created lazily when stale
+
+        self._status_row.addStretch(1)
+
+        close_btn = QPushButton("›")
+        close_btn.setToolTip("Hide results rail")
+        close_btn.setStyleSheet(
+            f"QPushButton {{"
+            f"  background: transparent; color: {T['steel03']};"
+            f"  border: none; font-size: 18px; padding: 2px 6px;"
+            f"}}"
+            f"QPushButton:hover {{ color: {T['white']}; }}"
+        )
+        close_btn.clicked.connect(self.close_requested.emit)
+        self._status_row.addWidget(close_btn)
+
+        hv.addLayout(self._status_row)
         outer.addWidget(hdr)
 
+        # --- Scrollable body ---------------------------------------------
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
@@ -80,7 +113,7 @@ class ResultsRail(QWidget):
         """Hairline rule + eyebrow. Matches prototype section separator."""
         rule = QWidget()
         rule.setFixedHeight(1)
-        rule.setStyleSheet(f"background: {T['rule_strong']};")
+        rule.setStyleSheet(f"background: rgba(255,255,255,0.20);")
         self._body_layout.addSpacing(16)
         self._body_layout.addWidget(rule)
         self._body_layout.addSpacing(10)
@@ -102,22 +135,23 @@ class ResultsRail(QWidget):
                 w.deleteLater()
         self._rows.clear()
 
-        # --- Status summary (3b) — colour reflects overall pass/fail/warn ---
-        passed = sum(1 for s in summaries if s.status == "PASS")
-        total = sum(1 for s in summaries if s.status != "NO_DATA")
-        suffix = " · STALE" if stale else ""
-        failed = sum(1 for s in summaries if s.status == "FAIL")
-        warned = sum(1 for s in summaries if s.status == "WARN")
-        if failed:
-            summary_color = T["fail"]
-        elif warned:
-            summary_color = T["warn"]
-        else:
-            summary_color = T["energy"]
-        self.status_summary.setText(f"{passed} / {total} pass{suffix}")
-        self.status_summary.setStyleSheet(
-            f"color: {summary_color}; background: transparent;"
-        )
+        # --- Update header status row ---
+        # Count only non-sub, non-NO_DATA summaries for the pass tally
+        parent_summaries = [s for s in summaries if not s.is_sub]
+        passed = sum(1 for s in parent_summaries if s.status == "PASS")
+        total = sum(1 for s in parent_summaries if s.status != "NO_DATA")
+        failed = sum(1 for s in parent_summaries if s.status == "FAIL")
+        warned = sum(1 for s in parent_summaries if s.status == "WARN")
+
+        overall = "FAIL" if failed else ("WARN" if warned else "PASS")
+        if not total:
+            overall = "PASS"
+
+        self._status_badge.set_status(overall)
+        count_text = f"{passed} / {total} pass"
+        if stale:
+            count_text += "  ·  stale"
+        self._count_label.setText(count_text)
 
         # Envelope section
         if envelope_pills_data:
@@ -125,17 +159,19 @@ class ResultsRail(QWidget):
             for d in envelope_pills_data:
                 self._body_layout.addWidget(EnvelopePill(**d))
 
-        # Design check section (3a) — hairline rule above
+        # Design check section — hairline rule above
         self._add_section_header("Design check", "AS/NZS 4600")
         for s in summaries:
-            if s.status == "NO_DATA":
+            if s.status == "NO_DATA" and not s.is_sub:
+                continue
+            if s.status == "NO_DATA" and s.is_sub:
                 continue
             row = DesignCheckRow(s)
             row.clicked.connect(self._on_row_clicked)
             self._rows[s.role_id] = row
             self._body_layout.addWidget(row)
 
-        # Serviceability (3a) — hairline rule above
+        # Serviceability — hairline rule above
         if serviceability_data:
             self._add_section_header("Serviceability", "SLS")
             for d in serviceability_data:
