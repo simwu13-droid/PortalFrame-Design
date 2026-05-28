@@ -20,7 +20,7 @@ signals back — chrome holds the authoritative widget state.
 """
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt, QTimer, Property, Signal
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 from pyvistaqt import QtInteractor
 
@@ -90,6 +90,10 @@ class FrameCanvas(QWidget):
 
     # Emitted when the user double-clicks a member line on the canvas.
     member_double_clicked = Signal(int)
+
+    # --- Morph animation signals -----------------------------------------
+    morphT_changed = Signal(float)
+    morph_finished = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -744,3 +748,66 @@ class FrameCanvas(QWidget):
             if nodes_on:
                 lbl.raise_()
             self._node_labels.append(lbl)
+
+    # --- Morph animation (Chunk 9) ---------------------------------------
+
+    def get_morphT(self) -> float:
+        """Return current morph parameter (0.0 = gable, 1.0 = mono)."""
+        return getattr(self, "_morphT", 0.0)
+
+    def set_morphT(self, v: float) -> None:
+        """Advance the morph to parameter v and render the interpolated frame."""
+        self._morphT = float(v)
+        self.morphT_changed.emit(self._morphT)
+        self._render_morph_frame()
+
+    # Qt property — QPropertyAnimation drives it via bytecode b"morphT".
+    morphT = Property(float, get_morphT, set_morphT)
+
+    def start_morph(self, to_mono: bool) -> None:
+        """Start a 500 ms cubic ease-in-out morph toward gable (t=0) or mono (t=1).
+
+        Idempotent: if already at the target value, does nothing.
+        Any in-flight animation is stopped before the new one starts.
+        """
+        target = 1.0 if to_mono else 0.0
+        cur = self.get_morphT()
+        if cur == target:
+            # Already there — fire finished immediately so caller's _on_morph_finished
+            # still runs _on_render and the display refreshes.
+            self.morph_finished.emit()
+            return
+        # Stop any in-flight morph.
+        anim = getattr(self, "_morph_anim", None)
+        if anim is not None:
+            anim.stop()
+        a = QPropertyAnimation(self, b"morphT", self)
+        a.setDuration(500)
+        a.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        a.setStartValue(cur)
+        a.setEndValue(target)
+        a.finished.connect(self.morph_finished.emit)
+        a.start()
+        self._morph_anim = a
+
+    def _render_morph_frame(self) -> None:
+        """Render one frame of the morph at the current _morphT.
+
+        Geometry-only: only updates the frame mesh and node labels.
+        Overlays and force diagrams are NOT redrawn here (they were cleared
+        at morph-start by app._on_roof_type_changed).
+        """
+        morph_geom = getattr(self, "_morph_geom", None)
+        if morph_geom is None:
+            return
+        t = self._morphT
+        topo = morph_geom["interp_fn"](
+            morph_geom["gable"], morph_geom["mono"], t
+        )
+        # Lightweight render: only update the frame mesh + node labels.
+        # We skip reset_camera during the animation so the view stays stable.
+        self._clear_node_labels()
+        _supports = getattr(self._last_request, "supports", None) if self._last_request is not None else None
+        render_frame(self.plotter, topo, supports=_supports)
+        self._place_node_labels(topo)
+        self.plotter.render()
