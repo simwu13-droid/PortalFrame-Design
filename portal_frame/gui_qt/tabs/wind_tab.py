@@ -6,16 +6,14 @@ from typing import Callable
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QGridLayout,
-    QLabel,
-    QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
 from portal_frame.gui_qt.dialogs.wind_surface_panel import WindSurfacePanel
-from portal_frame.gui_qt.theme import COLORS, FONT_HEADER
+from portal_frame.gui_qt.theme import COLORS
 from portal_frame.gui_qt.widgets import LabeledLineEdit
+from portal_frame.gui_qt.widgets.fs import FsBtnGhost, FsSection
 from portal_frame.models.geometry import PortalFrameGeometry
 from portal_frame.standards.wind_nzs1170_2 import get_surface_coefficients
 from portal_frame.standards.wind_synthesis import synthesise_wind_cases
@@ -36,13 +34,9 @@ class WindTab(QWidget):
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(8)
 
-        header = QLabel("WIND PARAMETERS  (NZS 1170.2:2021)")
-        header.setFont(FONT_HEADER)
-        layout.addWidget(header)
-
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(6)
+        # ── Wind params ──────────────────────────────────────────────────────
+        params_sec = FsSection("Wind params", right_text="NZS 1170.2")
+        layout.addWidget(params_sec)
 
         self.qu = LabeledLineEdit("qu (ULS pressure)", default="1.2", unit="kPa")
         self.qs = LabeledLineEdit("qs (SLS pressure)", default="0.9", unit="kPa")
@@ -52,28 +46,18 @@ class WindTab(QWidget):
         self.cpi_downward = LabeledLineEdit("Cp,i (max downward)", default="-0.3")
         self.windward_cpe = LabeledLineEdit("Windward Cp,e", default="0.7")
 
-        for row, w in enumerate([
-            self.qu, self.qs, self.kc_e, self.kc_i,
-            self.cpi_uplift, self.cpi_downward, self.windward_cpe,
-        ]):
-            grid.addWidget(w, row, 0)
+        for w in (self.qu, self.qs, self.kc_e, self.kc_i,
+                  self.cpi_uplift, self.cpi_downward, self.windward_cpe):
+            params_sec.addWidget(w)
             w.value_changed.connect(lambda *_: self._on_params_changed())
-        layout.addLayout(grid)
 
-        btn_bg = COLORS.get("analyse_btn", COLORS.get("accent", "#569cd6"))
-        btn_hover = COLORS.get("analyse_btn_hover", COLORS.get("accent", "#4080b0"))
-        self.auto_button = QPushButton("  AUTO GENERATE 8 CASES  ")
-        self.auto_button.setStyleSheet(
-            f"QPushButton {{ background: {btn_bg};"
-            f" color: {COLORS['fg_bright']}; font-weight: bold; padding: 6px 12px; }}"
-            f"QPushButton:hover {{ background: {btn_hover}; }}"
-        )
+        self.auto_button = FsBtnGhost("Auto-generate W1–W8")
         self.auto_button.clicked.connect(self.auto_generate)
-        layout.addWidget(self.auto_button)
+        params_sec.addWidget(self.auto_button)
 
-        panel_header = QLabel("WIND COEFFICIENTS  (Cp,e per surface)")
-        panel_header.setFont(FONT_HEADER)
-        layout.addWidget(panel_header)
+        # ── Wind cases (surface coefficient panel) ───────────────────────────
+        cases_sec = FsSection("Wind cases")
+        layout.addWidget(cases_sec, stretch=1)
 
         self.panel = WindSurfacePanel(
             get_geometry_fn=self._panel_geometry,
@@ -81,7 +65,7 @@ class WindTab(QWidget):
         )
         self.panel.surface_changed.connect(self.cases_changed.emit)
         self.panel.case_selected.connect(self.case_selected.emit)
-        layout.addWidget(self.panel, stretch=1)
+        cases_sec.addWidget(self.panel)
 
         # Build sub-tab page content
         from portal_frame.gui_qt.dialogs.wall_builders import build_walls_page
