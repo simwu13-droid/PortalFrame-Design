@@ -6,14 +6,14 @@ from typing import Callable
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QCheckBox,
-    QGridLayout,
     QLabel,
     QVBoxLayout,
     QWidget,
 )
 
-from portal_frame.gui_qt.theme import COLORS, FONT_HEADER, FONT_MONO, FONT_SMALL
+from portal_frame.gui_qt.theme import COLORS, FONT_MONO, FONT_SMALL
 from portal_frame.gui_qt.widgets import LabeledCombo, LabeledLineEdit
+from portal_frame.gui_qt.widgets.fs import FsSection
 from portal_frame.models.loads import EarthquakeInputs
 from portal_frame.standards.earthquake_nzs1170_5 import (
     NZ_FAULT_DISTANCES,
@@ -45,22 +45,20 @@ class EarthquakeTab(QWidget):
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(8)
 
-        header = QLabel("EARTHQUAKE  (NZS 1170.5:2004)")
-        header.setFont(FONT_HEADER)
-        layout.addWidget(header)
+        # ── Site & soil ──────────────────────────────────────────────────────
+        site = FsSection("Site & soil", right_text="NZS 1170.5")
+        layout.addWidget(site)
 
+        # Kept as QCheckBox to preserve `tab.enabled.setChecked()` API used
+        # by app.py / tests / state persistence.
         self.enabled = QCheckBox("Include earthquake loading")
         self.enabled.toggled.connect(self._on_enable_toggled)
-        layout.addWidget(self.enabled)
+        site.addWidget(self.enabled)
 
         self._content = QWidget()
         content_layout = QVBoxLayout(self._content)
         content_layout.setContentsMargins(0, 0, 0, 0)
         content_layout.setSpacing(6)
-
-        hz_header = QLabel("SEISMIC HAZARD")
-        hz_header.setFont(FONT_HEADER)
-        content_layout.addWidget(hz_header)
 
         self.location = LabeledCombo(
             "Location", values=sorted(NZ_HAZARD_FACTORS.keys()),
@@ -80,21 +78,19 @@ class EarthquakeTab(QWidget):
         self.soil = LabeledCombo(
             "Soil Class", values=["A", "B", "C", "D", "E"], default="C")
         content_layout.addWidget(self.soil)
+        site.addWidget(self._content)
 
-        dp_header = QLabel("DUCTILITY & IMPORTANCE")
-        dp_header.setFont(FONT_HEADER)
-        content_layout.addWidget(dp_header)
+        # ── Ductility & spectral ─────────────────────────────────────────────
+        dp = FsSection("Ductility & spectral")
+        layout.addWidget(dp)
 
         self.ductility = LabeledCombo(
             "Ductility Preset", values=_DUCTILITY_PRESETS,
             default=_DUCTILITY_PRESETS[0],
         )
         self.ductility.value_changed.connect(lambda *_: self._on_ductility_change())
-        content_layout.addWidget(self.ductility)
+        dp.addWidget(self.ductility)
 
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(6)
         self.mu = LabeledLineEdit("mu (ductility)", default="1.25")
         self.Sp = LabeledLineEdit("Sp ULS", default="0.925")
         self.Sp_sls = LabeledLineEdit("Sp SLS (Cl 4.4.4)", default="0.7")
@@ -103,24 +99,20 @@ class EarthquakeTab(QWidget):
         self.near_fault = LabeledLineEdit("N(T,D) near-fault", default="1.0")
         self.extra_mass = LabeledLineEdit("Extra seismic mass", default="0.0", unit="kN")
         self.T1_override = LabeledLineEdit("T1 override (0=auto)", default="0.0", unit="s")
-        for row, w in enumerate([
-            self.mu, self.Sp, self.Sp_sls, self.R_uls, self.R_sls,
-            self.near_fault, self.extra_mass, self.T1_override,
-        ]):
-            grid.addWidget(w, row, 0)
-        content_layout.addLayout(grid)
+        for w in (self.mu, self.Sp, self.Sp_sls, self.R_uls, self.R_sls,
+                  self.near_fault, self.extra_mass, self.T1_override):
+            dp.addWidget(w)
 
-        calc_header = QLabel("CALCULATED VALUES")
-        calc_header.setFont(FONT_HEADER)
-        content_layout.addWidget(calc_header)
+        # ── Computed (live) ──────────────────────────────────────────────────
+        computed = FsSection("Computed", right_text="live")
+        layout.addWidget(computed)
 
         self.results_label = QLabel("(enable earthquake loading to see results)")
         self.results_label.setFont(FONT_MONO)
         self.results_label.setStyleSheet(f"color: {COLORS['fg_dim']};")
         self.results_label.setWordWrap(True)
-        content_layout.addWidget(self.results_label)
+        computed.addWidget(self.results_label)
 
-        layout.addWidget(self._content)
         layout.addStretch(1)
 
         self._content.setVisible(False)
@@ -185,14 +177,12 @@ class EarthquakeTab(QWidget):
 
     def set_state(self, state: dict) -> None:
         """Apply a state dict. Unknown keys are silently ignored."""
-        # Set location first so Z auto-fill doesn't overwrite a saved Z
         if "location" in state:
             self.location.set(state["location"])
         if "Z" in state:
             self.Z.set(str(state["Z"]))
         if "soil" in state:
             self.soil.set(state["soil"])
-        # Set ductility preset before mu/Sp so preset doesn't overwrite saved values
         if "ductility" in state:
             self.ductility.set(state["ductility"])
         if "mu" in state:
@@ -211,7 +201,6 @@ class EarthquakeTab(QWidget):
             self.extra_mass.set(str(state["extra_mass"]))
         if "T1_override" in state:
             self.T1_override.set(str(state["T1_override"]))
-        # enabled last so _on_enable_toggled sees all values already set
         if "enabled" in state:
             self.enabled.setChecked(bool(state["enabled"]))
 
