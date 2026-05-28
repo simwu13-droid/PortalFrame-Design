@@ -12,8 +12,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from portal_frame.gui_qt.theme import COLORS, FONT_HEADER, FONT_MONO, FONT_SMALL
+from portal_frame.gui_qt.theme import COLORS, FONT_MONO, FONT_SMALL
 from portal_frame.gui_qt.widgets import LabeledLineEdit
+from portal_frame.gui_qt.widgets.fs import FsBtnGhost, FsSection
 from portal_frame.models.crane import CraneInputs, CraneTransverseCombo
 
 
@@ -29,79 +30,72 @@ class CraneTab(QWidget):
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(8)
 
-        header = QLabel("GANTRY CRANE LOADING")
-        header.setFont(FONT_HEADER)
-        layout.addWidget(header)
+        # ── Crane (enable + bracket data) ────────────────────────────────────
+        crane_sec = FsSection("Crane")
+        layout.addWidget(crane_sec)
 
+        # Kept as QCheckBox so app.py / tests can call .setChecked().
         self.enabled = QCheckBox("Enable Gantry Crane Loading")
         self.enabled.toggled.connect(self._on_enable_toggled)
-        layout.addWidget(self.enabled)
+        crane_sec.addWidget(self.enabled)
 
         self._content = QWidget()
         c_layout = QVBoxLayout(self._content)
         c_layout.setContentsMargins(0, 0, 0, 0)
         c_layout.setSpacing(6)
 
-        params_h = QLabel("CRANE PARAMETERS")
-        params_h.setFont(FONT_HEADER)
-        c_layout.addWidget(params_h)
-
         self.rail_height = LabeledLineEdit("Rail Height", default="3.0", unit="m")
         c_layout.addWidget(self.rail_height)
 
-        gc_h = QLabel("CRANE DEAD LOAD (Gc) -- unfactored")
-        gc_h.setFont(FONT_HEADER)
-        c_layout.addWidget(gc_h)
         self.gc_left = LabeledLineEdit("Gc Left Bracket", default="0.0", unit="kN")
         self.gc_right = LabeledLineEdit("Gc Right Bracket", default="0.0", unit="kN")
         c_layout.addWidget(self.gc_left)
         c_layout.addWidget(self.gc_right)
 
-        qc_h = QLabel("CRANE LIVE LOAD (Qc) -- unfactored")
-        qc_h.setFont(FONT_HEADER)
-        c_layout.addWidget(qc_h)
         self.qc_left = LabeledLineEdit("Qc Left Bracket", default="0.0", unit="kN")
         self.qc_right = LabeledLineEdit("Qc Right Bracket", default="0.0", unit="kN")
         c_layout.addWidget(self.qc_left)
         c_layout.addWidget(self.qc_right)
+        crane_sec.addWidget(self._content)
 
-        # ULS transverse rows
-        uls_h = QLabel("TRANSVERSE ULS (Hc) -- pre-factored from manufacturer")
-        uls_h.setFont(FONT_HEADER)
-        c_layout.addWidget(uls_h)
+        # ── Hc — transverse ULS ──────────────────────────────────────────────
+        uls_sec = FsSection("Hc — transverse ULS")
+        layout.addWidget(uls_sec)
+
         self._uls_container = QVBoxLayout()
         self._uls_container.setSpacing(2)
-        c_layout.addLayout(self._uls_container)
+        uls_sec.addLayout(self._uls_container)
         self._uls_rows: list[tuple[QWidget, QLineEdit, QLineEdit, QLineEdit]] = []
+
         uls_btns = QHBoxLayout()
-        b_add_uls = QPushButton("+ Add ULS Row")
+        b_add_uls = FsBtnGhost("+ Add ULS Row", dense=True)
         b_add_uls.clicked.connect(self.add_uls_row)
-        b_rem_uls = QPushButton("- Remove Last")
+        b_rem_uls = FsBtnGhost("− Remove Last", dense=True)
         b_rem_uls.clicked.connect(self.remove_last_uls_row)
         uls_btns.addWidget(b_add_uls)
         uls_btns.addWidget(b_rem_uls)
         uls_btns.addStretch(1)
-        c_layout.addLayout(uls_btns)
+        uls_sec.addLayout(uls_btns)
 
-        # SLS transverse rows
-        sls_h = QLabel("TRANSVERSE SLS (Hc) -- pre-factored from manufacturer")
-        sls_h.setFont(FONT_HEADER)
-        c_layout.addWidget(sls_h)
+        # ── Hc — transverse SLS ──────────────────────────────────────────────
+        sls_sec = FsSection("Hc — transverse SLS")
+        layout.addWidget(sls_sec)
+
         self._sls_container = QVBoxLayout()
         self._sls_container.setSpacing(2)
-        c_layout.addLayout(self._sls_container)
+        sls_sec.addLayout(self._sls_container)
         self._sls_rows: list[tuple[QWidget, QLineEdit, QLineEdit, QLineEdit]] = []
+
         sls_btns = QHBoxLayout()
-        b_add_sls = QPushButton("+ Add SLS Row")
+        b_add_sls = FsBtnGhost("+ Add SLS Row", dense=True)
         b_add_sls.clicked.connect(self.add_sls_row)
-        b_rem_sls = QPushButton("- Remove Last")
+        b_rem_sls = FsBtnGhost("− Remove Last", dense=True)
         b_rem_sls.clicked.connect(self.remove_last_sls_row)
         sls_btns.addWidget(b_add_sls)
         sls_btns.addWidget(b_rem_sls)
         sls_btns.addStretch(1)
-        c_layout.addLayout(sls_btns)
+        sls_sec.addLayout(sls_btns)
 
-        layout.addWidget(self._content)
         layout.addStretch(1)
         self._content.setVisible(False)
 
@@ -129,7 +123,6 @@ class CraneTab(QWidget):
     # ---- State persistence -------------------------------------------------
 
     def get_state(self) -> dict:
-        """Return a flat dict of every user-input widget value."""
         return {
             "enabled": self.enabled.isChecked(),
             "rail_height": self.rail_height.text(),
@@ -148,7 +141,6 @@ class CraneTab(QWidget):
         }
 
     def set_state(self, state: dict) -> None:
-        """Apply a state dict. Unknown keys are silently ignored."""
         if "rail_height" in state:
             self.rail_height.set(str(state["rail_height"]))
         if "gc_left" in state:
@@ -159,7 +151,6 @@ class CraneTab(QWidget):
             self.qc_left.set(str(state["qc_left"]))
         if "qc_right" in state:
             self.qc_right.set(str(state["qc_right"]))
-        # Rebuild ULS rows
         if "uls_rows" in state:
             while self._uls_rows:
                 self._remove_last(self._uls_rows)
@@ -169,7 +160,6 @@ class CraneTab(QWidget):
                 name_edit.setText(row_data.get("name", ""))
                 left_edit.setText(row_data.get("left", "0.0"))
                 right_edit.setText(row_data.get("right", "0.0"))
-        # Rebuild SLS rows
         if "sls_rows" in state:
             while self._sls_rows:
                 self._remove_last(self._sls_rows)
@@ -179,24 +169,19 @@ class CraneTab(QWidget):
                 name_edit.setText(row_data.get("name", ""))
                 left_edit.setText(row_data.get("left", "0.0"))
                 right_edit.setText(row_data.get("right", "0.0"))
-        # enabled last so content panel visibility is set correctly
         if "enabled" in state:
             self.enabled.setChecked(bool(state["enabled"]))
 
     def add_uls_row(self) -> None:
-        """Append a new ULS transverse (Hc) row."""
         self._add_row(self._uls_container, self._uls_rows, "Hc")
 
     def add_sls_row(self) -> None:
-        """Append a new SLS transverse (Hc) row."""
         self._add_row(self._sls_container, self._sls_rows, "Hcs")
 
     def remove_last_uls_row(self) -> None:
-        """Remove the most-recently-added ULS row."""
         self._remove_last(self._uls_rows)
 
     def remove_last_sls_row(self) -> None:
-        """Remove the most-recently-added SLS row."""
         self._remove_last(self._sls_rows)
 
     # ---- Internal ----------------------------------------------------------
@@ -205,13 +190,7 @@ class CraneTab(QWidget):
         self._content.setVisible(checked)
         self.inputs_changed.emit()
 
-    def _add_row(
-        self,
-        container: QVBoxLayout,
-        rows_list: list,
-        prefix: str,
-    ) -> None:
-        """Build one name/left/right row and append it to rows_list."""
+    def _add_row(self, container, rows_list, prefix: str) -> None:
         row_widget = QWidget()
         row_layout = QHBoxLayout(row_widget)
         row_layout.setContentsMargins(0, 0, 0, 0)
@@ -250,7 +229,6 @@ class CraneTab(QWidget):
         self.inputs_changed.emit()
 
     def _remove_last(self, rows_list: list) -> None:
-        """Remove the last row widget from the list."""
         if not rows_list:
             return
         row_widget, *_ = rows_list.pop()
@@ -259,7 +237,6 @@ class CraneTab(QWidget):
         self.inputs_changed.emit()
 
     def _collect_rows(self, rows_list: list) -> list[CraneTransverseCombo]:
-        """Parse all rows into CraneTransverseCombo instances, skipping bad floats."""
         combos: list[CraneTransverseCombo] = []
         for _, name_edit, left_edit, right_edit in rows_list:
             try:
