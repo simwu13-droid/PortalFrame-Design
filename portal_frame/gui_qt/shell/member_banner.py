@@ -4,15 +4,15 @@ Pinned to canvas top-left. Status-coloured border. Has × close.
 
 z-order: child of the canvas widget. Hooks the VTK render_window
 EndEvent observer (raise_() + repaint()) so it stays above the VTK
-OpenGL surface after every pan / rotate — same pattern used by the HUD.
+OpenGL surface — same pattern used by the HUD.
 """
 from __future__ import annotations
 
 import vtk
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QPalette
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
-    QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
+    QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
 )
 
 from portal_frame.gui_qt.theme import font as _font
@@ -20,7 +20,7 @@ from portal_frame.gui_qt.widgets.fs.pill import FsPill
 from portal_frame.gui_qt.widgets.fs.tokens import T, FONTS
 
 
-class MemberBanner(QWidget):
+class MemberBanner(QFrame):
     """Floating overlay shown when hovering a member badge on the canvas."""
 
     closed = Signal()
@@ -28,13 +28,19 @@ class MemberBanner(QWidget):
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self.setVisible(False)
-        # Bug D: force opaque painting so children inherit a solid background
-        # under the VTK OpenGL surface (Windows paint corruption fix).
-        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, False)
-        self.setAutoFillBackground(True)
-        _pal = self.palette()
-        _pal.setColor(QPalette.ColorRole.Window, QColor(T["card"]))
-        self.setPalette(_pal)
+        # Use #objectName selector — most specific QSS form, honoured by
+        # QFrame without needing WA_StyledBackground. The autoFillBackground
+        # + palette dance conflicts with stylesheet painting, so we rely
+        # solely on QSS for the opaque background here.
+        self.setObjectName("MemberBanner")
+        self.setStyleSheet(
+            f"#MemberBanner {{"
+            f"  background: {T['card']};"
+            f"  border: 1px solid {T['rule']};"
+            f"  border-radius: 2px;"
+            f"}}"
+        )
+
         self._hide_timer = QTimer(self)
         self._hide_timer.setSingleShot(True)
         self._hide_timer.timeout.connect(self.hide)
@@ -95,7 +101,7 @@ class MemberBanner(QWidget):
             letter_spacing_em=0.04,
         ))
         self._meta.setStyleSheet(
-            f"color: {T['steel04']};"
+            f"color: {T['steel04']}; background: transparent;"
         )
         outer.addWidget(self._meta)
 
@@ -104,7 +110,7 @@ class MemberBanner(QWidget):
             11, weight=QFont.Weight.Normal, family=FONTS["detail"],
             letter_spacing_em=0.04,
         ))
-        self._status.setStyleSheet("")
+        self._status.setStyleSheet("background: transparent;")
         outer.addWidget(self._status)
 
     # --- Public API -------------------------------------------------------
@@ -118,6 +124,10 @@ class MemberBanner(QWidget):
         y: int,
     ) -> None:
         """Populate and show the banner at canvas-local position (x, y)."""
+        # Force a clean slate — fully reset widget state before re-showing
+        # so Qt cannot composite ghost content from the previous show.
+        self.hide()
+
         wc = summary.worst_check
         if summary.status == "FAIL":
             col = T["fail"]
@@ -126,12 +136,10 @@ class MemberBanner(QWidget):
         else:
             col = T["energy"]
 
-        # Use a solid background colour — rgba on a Qt widget overlaid on a
-        # VTK OpenGL surface requires WA_TranslucentBackground which causes
-        # paint corruption on Windows.  The card token (#262626) is opaque
-        # and visually equivalent to the old near-black translucent colour.
+        # Update border colour by re-applying the (small, stable) base
+        # stylesheet via the #MemberBanner ID selector.
         self.setStyleSheet(
-            f"MemberBanner {{"
+            f"#MemberBanner {{"
             f"  background: {T['card']};"
             f"  border: 1px solid {col};"
             f"  border-radius: 2px;"
@@ -146,16 +154,19 @@ class MemberBanner(QWidget):
                 f"Σ {summary.worst_util:.2f}  ·  {wc.controlling_combo_n}"
             )
             self._status.setText(f"{summary.status}  ·  AS/NZS 4600 Cl 3.5.1")
-            self._status.setStyleSheet(f"color: {col};")
+            self._status.setStyleSheet(
+                f"color: {col}; background: transparent;"
+            )
         else:
             self._meta.setText("No data")
             self._status.setText("")
-            self._status.setStyleSheet("")
+            self._status.setStyleSheet("background: transparent;")
 
         self.move(x, y)
         self.adjustSize()
-        self.setVisible(True)
+        self.show()
         self.raise_()
+        self.update()
         self._hide_timer.stop()
 
     def hide_soon(self) -> None:
