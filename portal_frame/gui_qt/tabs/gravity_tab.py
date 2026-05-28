@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QGridLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from portal_frame.gui_qt.theme import FONT_HEADER
 from portal_frame.gui_qt.widgets import LabeledLineEdit
+from portal_frame.gui_qt.widgets.fs import FsSection
 
 
 class GravityTab(QWidget):
@@ -19,21 +19,15 @@ class GravityTab(QWidget):
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(8)
 
-        header = QLabel("GRAVITY LOADS")
-        header.setFont(FONT_HEADER)
-        layout.addWidget(header)
-
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(6)
+        section = FsSection("Gravity loads", right_text="AS/NZS 1170.1")
+        layout.addWidget(section)
 
         self.dead_roof = LabeledLineEdit("Dead — roof (SDL)", default="0.20", unit="kPa")
         self.dead_wall = LabeledLineEdit("Dead — wall", default="0.10", unit="kPa")
         self.live_roof = LabeledLineEdit("Live — roof (Q)", default="0.25", unit="kPa")
-        for row, w in enumerate([self.dead_roof, self.dead_wall, self.live_roof]):
-            grid.addWidget(w, row, 0)
+        for w in (self.dead_roof, self.dead_wall, self.live_roof):
+            section.addWidget(w)
             w.value_changed.connect(lambda *_: self.inputs_changed.emit())
-        layout.addLayout(grid)
         layout.addStretch(1)
 
     def get_inputs(self) -> dict:
