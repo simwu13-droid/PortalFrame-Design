@@ -12,7 +12,9 @@ directly into the backend with the smallest possible surface.
 """
 from __future__ import annotations
 
-from portal_frame.analysis.results import AnalysisOutput
+from dataclasses import dataclass, field
+
+from portal_frame.analysis.results import AnalysisOutput, MemberDesignCheck
 from portal_frame.models.crane import CraneInputs
 from portal_frame.models.geometry import CanopyConfig, PortalFrameGeometry
 from portal_frame.models.loads import EarthquakeInputs, LoadInput
@@ -232,3 +234,98 @@ def run_pynite_analysis(request: AnalysisRequest) -> AnalysisOutput:
     if solver.output is None:
         raise RuntimeError("PyNiteSolver produced no output after solve()")
     return solver.output
+
+
+@dataclass
+class LogicalMemberSummary:
+    """One row in the right-rail design check: a logical role (Col L /
+    Raf L / Raf R / Col R) aggregated from one-or-more sub-member checks.
+
+    Drives the right-rail card and the M1..M4 badge on the canvas.
+    """
+    role_id: str                     # "M1" .. "M4"
+    role_label: str                  # "Col L", "Raf L", "Raf R", "Col R"
+    worst_check: MemberDesignCheck | None
+    sub_checks: list = field(default_factory=list)
+    worst_util: float = 0.0
+    status: str = "NO_DATA"          # "PASS" | "WARN" | "FAIL" | "NO_DATA"
+
+
+def _classify_util(util_combined: float, util_mv: float,
+                   util_shear: float) -> tuple[float, str]:
+    """Worst util across the three checks + status string."""
+    worst = max(util_combined or 0.0, util_mv or 0.0, util_shear or 0.0)
+    if worst > 1.0:
+        return worst, "FAIL"
+    if worst > 0.95:
+        return worst, "WARN"
+    return worst, "PASS"
+
+
+def compute_member_aggregations(
+    output: AnalysisOutput,
+    x_mid_by_member: dict[int, float],
+    apex_x: float,
+    roof_type: str = "gable",
+) -> list[LogicalMemberSummary]:
+    """Collapse `output.design_checks` into 4 (or 3) logical roles.
+
+    Args:
+        output: AnalysisOutput from PyNite + cfs_check pipeline.
+        x_mid_by_member: caller pre-computes member midpoint x for each
+            member_id (the topology is available to the caller, not us).
+        apex_x: the apex x-coordinate (used to split left/right).
+        roof_type: "gable" or "mono". Mono hides M3 (Raf R has no
+            independent right rafter).
+
+    Returns 3 or 4 LogicalMemberSummary records. NEVER raises — a role
+    with no matching sub-members returns status="NO_DATA".
+    """
+    checks = list(output.design_checks or [])
+
+    def _is_col(c: MemberDesignCheck) -> bool:
+        return (c.member_role or "").startswith("col")
+
+    def _is_raf(c: MemberDesignCheck) -> bool:
+        return (c.member_role or "").startswith("raf")
+
+    def _side(c: MemberDesignCheck) -> str:
+        return "L" if x_mid_by_member.get(c.member_id, 0.0) < apex_x else "R"
+
+    roles_def: list[tuple[str, str, callable, str]] = [
+        ("M1", "Col L", _is_col, "L"),
+        ("M2", "Raf L", _is_raf, "L"),
+    ]
+    if roof_type != "mono":
+        roles_def.append(("M3", "Raf R", _is_raf, "R"))
+    roles_def.append(("M4", "Col R", _is_col, "R"))
+
+    summaries: list[LogicalMemberSummary] = []
+    for role_id, role_label, pred, side in roles_def:
+        subs = [c for c in checks if pred(c) and _side(c) == side]
+        if not subs:
+            summaries.append(LogicalMemberSummary(
+                role_id=role_id, role_label=role_label,
+                worst_check=None, sub_checks=[],
+                worst_util=0.0, status="NO_DATA",
+            ))
+            continue
+        ranked = sorted(
+            subs,
+            key=lambda c: max(
+                c.util_combined or 0.0,
+                c.util_mv or 0.0,
+                c.util_shear or 0.0,
+            ),
+            reverse=True,
+        )
+        worst = ranked[0]
+        util, status = _classify_util(
+            worst.util_combined, worst.util_mv, worst.util_shear,
+        )
+        summaries.append(LogicalMemberSummary(
+            role_id=role_id, role_label=role_label,
+            worst_check=worst, sub_checks=subs,
+            worst_util=util, status=status,
+        ))
+    return summaries
