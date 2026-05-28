@@ -198,6 +198,13 @@ class PortalFrameQtApp(QMainWindow):
         self.chrome.layers_changed.connect(self.canvas.set_layers)
         self.chrome.util_changed.connect(self.canvas.set_util_mode)
         self.chrome.results_toggled.connect(self._on_results_toggle)
+        # Bug #2: wire new chrome toolbar signals
+        self.chrome.fit_requested.connect(self.canvas.fit_to_extents)
+        self.chrome.scale_up_requested.connect(self.canvas.scale_up)
+        self.chrome.scale_down_requested.connect(self.canvas.scale_down)
+        self.chrome.normalize_requested.connect(self.canvas.normalize)
+        self.chrome.nodes_toggled.connect(self.canvas.set_nodes_visible)
+        self.chrome.reactions_toggled.connect(self.canvas.set_reactions_visible)
         cw.addWidget(self.canvas, 1)
 
         # Empty-state overlay — child of the canvas, follows its geometry.
@@ -254,6 +261,10 @@ class PortalFrameQtApp(QMainWindow):
         self.deflection_tab.inputs_changed.connect(self._clear_stale_results)
         self.combos_tab.combo_selected.connect(self._on_combo_selected_in_tab)
         self.wind_tab.cases_changed.connect(self._clear_stale_results)
+        # Bug #7: eq changes must also clear stale results explicitly — _on_render
+        # does call _clear_stale_results internally, but making it explicit ensures
+        # the stale state is set even if _on_render is interrupted by an exception.
+        self.eq_tab.inputs_changed.connect(self._clear_stale_results)
         # Fix 3: crane changes rebuild topology (bracket nodes) → re-render immediately.
         self.crane_tab.inputs_changed.connect(self._clear_stale_results)
         self.crane_tab.inputs_changed.connect(self._on_render)
@@ -1012,23 +1023,24 @@ class PortalFrameQtApp(QMainWindow):
                 return
 
     def _description_for_case(self, key: str) -> str:
-        """Look up a one-line description for the given case key."""
+        """Look up a description to show in the chrome description label.
+
+        Bug #8: only show the description when it carries genuinely different
+        information from the selector label (i.e. combo formula text from
+        combo_descriptions).  For unfactored cases (G, Q, W1-W8, E+/E-, …)
+        return "" so the chrome label stays empty and doesn't duplicate the
+        selector text.
+        """
         if not key:
             return ""
         out = getattr(self, "_last_output", None)
         if out is not None:
             descs = getattr(out, "combo_descriptions", None) or {}
             if key in descs:
+                # e.g. "ULS-1" → "1.35G" — this is distinct from the key.
                 return descs[key]
-        # Fallback to the combo-item label minus the leading key.
-        for i in range(self.case_selector.count()):
-            if self.case_selector.itemData(i) == key:
-                label = self.case_selector.itemText(i)
-                if " - " in label:
-                    return label.split(" - ", 1)[1]
-                if ": " in label:
-                    return label.split(": ", 1)[1]
-                return label
+        # No analysis output or key is an unfactored case — return empty so
+        # the description label doesn't echo the load-case selector.
         return ""
 
     def _push_cases_to_chrome(self) -> None:

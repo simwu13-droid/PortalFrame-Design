@@ -157,6 +157,10 @@ class FrameTab(QWidget):
         self.stiffeners_enabled.toggled.connect(self._on_stiffeners_toggle)
         self.column_editor.value_changed.connect(self._schedule_render)
         self.rafter_editor.value_changed.connect(self._schedule_render)
+        # Bug #5: also wire segments_changed so drag-handle boundary moves
+        # (which emit segments_changed directly) also schedule a re-render.
+        self.column_editor.segments_changed.connect(self._schedule_render)
+        self.rafter_editor.segments_changed.connect(self._schedule_render)
         # Add/remove segment buttons trigger an immediate render so the canvas
         # updates right away without waiting for the 350 ms debounce.
         self.column_editor.add_btn.clicked.connect(

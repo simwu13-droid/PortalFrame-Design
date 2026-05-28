@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from portal_frame.gui_qt.widgets.fs.button import FsBtnGhost
 from portal_frame.gui_qt.widgets.fs.segmented import FsSegmented
 from portal_frame.gui_qt.widgets.fs.select import FsSelect
 from portal_frame.gui_qt.widgets.fs.tokens import FONTS, T
@@ -57,6 +58,14 @@ class CanvasChrome(QWidget):
     layers_changed = Signal(dict)
     util_changed = Signal(str)
     results_toggled = Signal()
+
+    # --- New signals added for missing toolbar controls (Bug #2) ----------
+    fit_requested      = Signal()
+    scale_up_requested = Signal()
+    scale_down_requested = Signal()
+    normalize_requested  = Signal()
+    nodes_toggled      = Signal(bool)
+    reactions_toggled  = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -101,6 +110,48 @@ class CanvasChrome(QWidget):
         self.util_seg.value_changed.connect(self.util_changed.emit)
         h.addWidget(_LabelledSeg("UTIL", self.util_seg))
 
+        h.addWidget(_VRule())
+
+        # --- Fit (zoom-extents) button ----------------------------------
+        self.fit_btn = FsBtnGhost("⊡", dense=True)
+        self.fit_btn.setToolTip("Fit view (zoom extents)")
+        self.fit_btn.clicked.connect(self.fit_requested.emit)
+        h.addWidget(self.fit_btn)
+
+        # --- Nodes toggle -----------------------------------------------
+        self.nodes_btn = FsBtnGhost("Nod", dense=True)
+        self.nodes_btn.setToolTip("Toggle node labels")
+        self._nodes_on = True
+        self.nodes_btn.clicked.connect(self._on_nodes_toggle)
+        h.addWidget(self.nodes_btn)
+
+        # --- Reactions toggle -------------------------------------------
+        self.react_btn = FsBtnGhost("Rxn", dense=True)
+        self.react_btn.setToolTip("Toggle reaction arrows")
+        self._react_on = False
+        self.react_btn.clicked.connect(self._on_react_toggle)
+        h.addWidget(self.react_btn)
+
+        h.addWidget(_VRule())
+
+        # --- Scale controls: [−] [Norm] [+] ----------------------------
+        self._scale_minus = FsBtnGhost("−", dense=True)
+        self._scale_minus.setToolTip("Scale diagram down")
+        self._scale_minus.clicked.connect(self.scale_down_requested.emit)
+        h.addWidget(self._scale_minus)
+
+        self._norm_btn = FsBtnGhost("Norm", dense=True)
+        self._norm_btn.setToolTip("Reset diagram scale")
+        self._norm_btn.clicked.connect(self.normalize_requested.emit)
+        h.addWidget(self._norm_btn)
+
+        self._scale_plus = FsBtnGhost("+", dense=True)
+        self._scale_plus.setToolTip("Scale diagram up")
+        self._scale_plus.clicked.connect(self.scale_up_requested.emit)
+        h.addWidget(self._scale_plus)
+
+        h.addWidget(_VRule())
+
         # --- Results toggle button
         self.results_btn = QPushButton("‹ Results")
         self.results_btn.setStyleSheet(
@@ -138,6 +189,20 @@ class CanvasChrome(QWidget):
 
     def util_mode(self) -> str:
         return self.util_seg.value()
+
+    # --- Toggle helpers (Bug #2) ----------------------------------------
+
+    def _on_nodes_toggle(self) -> None:
+        self._nodes_on = not self._nodes_on
+        if hasattr(self.nodes_btn, "set_active"):
+            self.nodes_btn.set_active(self._nodes_on)
+        self.nodes_toggled.emit(self._nodes_on)
+
+    def _on_react_toggle(self) -> None:
+        self._react_on = not self._react_on
+        if hasattr(self.react_btn, "set_active"):
+            self.react_btn.set_active(self._react_on)
+        self.reactions_toggled.emit(self._react_on)
 
 
 class _VRule(QFrame):

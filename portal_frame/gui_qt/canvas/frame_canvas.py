@@ -796,6 +796,11 @@ class FrameCanvas(QWidget):
         Geometry-only: only updates the frame mesh and node labels.
         Overlays and force diagrams are NOT redrawn here (they were cleared
         at morph-start by app._on_roof_type_changed).
+
+        Uses plotter.update() (queued paint) rather than plotter.render()
+        (synchronous VTK render) so the Qt event loop processes pending
+        events between morph frames — this prevents the choppy/jerky
+        animation caused by blocking synchronous renders during the animation.
         """
         morph_geom = getattr(self, "_morph_geom", None)
         if morph_geom is None:
@@ -810,4 +815,10 @@ class FrameCanvas(QWidget):
         _supports = getattr(self._last_request, "supports", None) if self._last_request is not None else None
         render_frame(self.plotter, topo, supports=_supports)
         self._place_node_labels(topo)
-        self.plotter.render()
+        # Bug #6: use update() (queued paint event) instead of render()
+        # (blocking synchronous VTK render) to keep the animation smooth.
+        # Fall back to render() if update() is not available (older pyvistaqt).
+        if hasattr(self.plotter, "update"):
+            self.plotter.update()
+        else:
+            self.plotter.render()

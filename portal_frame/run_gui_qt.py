@@ -29,6 +29,18 @@ def _register_bundled_fonts() -> None:
     if failed:
         print(f"[fonts] warning: {failed}/{attempted} bundled fonts failed to register",
               file=sys.stderr)
+    # Diagnostic: show which brand families actually registered so low-contrast
+    # fallback fonts are immediately obvious in the run log.
+    registered = [
+        f for f in QFontDatabase.families()
+        if "Haas" in f or "Supply" in f or "Neue" in f
+    ]
+    if registered:
+        print(f"[fonts] registered: {registered}", file=sys.stderr)
+    else:
+        print("[fonts] warning: no Neue Haas / PP Supply Sans families found — "
+              "UI will use system fallback fonts (may look low-contrast)",
+              file=sys.stderr)
 
 
 def main() -> int:

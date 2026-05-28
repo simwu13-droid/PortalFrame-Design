@@ -119,10 +119,13 @@ class MemberBanner(QWidget):
         else:
             col = T["energy"]
 
-        bg = "rgba(20, 20, 20, 230)"
+        # Use a solid background colour — rgba on a Qt widget overlaid on a
+        # VTK OpenGL surface requires WA_TranslucentBackground which causes
+        # paint corruption on Windows.  The card token (#262626) is opaque
+        # and visually equivalent to the old near-black translucent colour.
         self.setStyleSheet(
             f"MemberBanner {{"
-            f"  background: {bg};"
+            f"  background: {T['card']};"
             f"  border: 1px solid {col};"
             f"  border-radius: 2px;"
             f"}}"

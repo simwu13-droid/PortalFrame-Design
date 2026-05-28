@@ -8,7 +8,7 @@ dependency.  The pure ``tidy_segments`` function is importable without Qt.
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter
+from PySide6.QtGui import QColor, QCursor, QFont, QPainter
 from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QHBoxLayout,
@@ -104,20 +104,81 @@ def default_segs(total_length: float, base_id: str) -> list[dict]:
 # ── Preview bar ───────────────────────────────────────────────────────────────
 
 class _PreviewBar(QWidget):
-    """Proportional coloured segment bar — read-only, driven by segment list."""
+    """Proportional coloured segment bar with draggable boundary handles.
+
+    Segment boundaries (except the first start and last end) can be dragged
+    left/right to resize adjacent segments.  ``boundary_moved`` is emitted
+    during the drag so SegmentEditor can update its model and table live.
+    """
 
     H = 24
+    # Half-width (px) of the invisible grab zone around each boundary line.
+    _GRAB_PX = 5
+
+    boundary_moved = Signal(int, float)  # (seg_index_after_boundary, new_from_value)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setFixedHeight(self.H)
         self._segs: list[dict] = []
         self._total: float = 1.0
+        self._drag_idx: int | None = None   # index of seg whose 'from' is dragged
+        self._drag_x0: int = 0
+        self._drag_val0: float = 0.0
+        self.setMouseTracking(True)
 
     def update_segs(self, segs: list[dict], total_length: float) -> None:
         self._segs = list(segs)
         self._total = max(total_length, 1e-6)
         self.update()
+
+    # ── Drag helpers ──────────────────────────────────────────────────────
+
+    def _boundary_at_x(self, x: int) -> int | None:
+        """Return the index (1..N-1) of the segment whose 'from' is near x."""
+        if not self._segs or self._total <= 0 or self.width() <= 0:
+            return None
+        w = self.width()
+        for i in range(1, len(self._segs)):
+            bx = int(self._segs[i]["from"] / self._total * w)
+            if abs(x - bx) <= self._GRAB_PX:
+                return i
+        return None
+
+    def mousePressEvent(self, e) -> None:  # noqa: N802
+        idx = self._boundary_at_x(e.pos().x())
+        if idx is not None:
+            self._drag_idx = idx
+            self._drag_x0 = e.pos().x()
+            self._drag_val0 = self._segs[idx]["from"]
+            self.setCursor(Qt.CursorShape.SizeHorCursor)
+            e.accept()
+        else:
+            super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e) -> None:  # noqa: N802
+        if self._drag_idx is None:
+            # Cursor shape feedback near boundaries
+            if self._boundary_at_x(e.pos().x()) is not None:
+                self.setCursor(Qt.CursorShape.SizeHorCursor)
+            else:
+                self.setCursor(Qt.CursorShape.ArrowCursor)
+            return
+        dx = e.pos().x() - self._drag_x0
+        new_val = self._drag_val0 + dx / max(self.width(), 1) * self._total
+        # Clamp between the previous boundary's 'from' and the current seg's 'to'.
+        lo = self._segs[self._drag_idx - 1]["from"] + 0.01
+        hi = self._segs[self._drag_idx]["to"] - 0.01
+        new_val = max(lo, min(hi, round(new_val, 2)))
+        self.boundary_moved.emit(self._drag_idx, new_val)
+        e.accept()
+
+    def mouseReleaseEvent(self, e) -> None:  # noqa: N802
+        self._drag_idx = None
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+        super().mouseReleaseEvent(e)
+
+    # ── Painting ──────────────────────────────────────────────────────────
 
     def paintEvent(self, _event) -> None:  # noqa: N802
         painter = QPainter(self)
@@ -258,6 +319,7 @@ class SegmentEditor(QWidget):
 
         # ── Preview bar ───────────────────────────────────────────────────
         self._bar = _PreviewBar()
+        self._bar.boundary_moved.connect(self._on_boundary_drag)
         vlay.addWidget(self._bar)
 
         # ── Table header ──────────────────────────────────────────────────
@@ -509,5 +571,17 @@ class SegmentEditor(QWidget):
             return
         segs = [dict(s) for j, s in enumerate(self._segs) if j != i]
         self._segs = tidy_segments(segs, self._total)
+        self._rebuild_table()
+        self._emit()
+
+    def _on_boundary_drag(self, idx: int, new_from: float) -> None:
+        """Handle a segment-boundary drag from _PreviewBar (Bug #4)."""
+        if self._building:
+            return
+        segs = [dict(s) for s in self._segs]
+        segs[idx]["from"] = new_from
+        segs[idx - 1]["to"] = new_from
+        self._segs = tidy_segments(segs, self._total)
+        self._bar.update_segs(self._segs, self._total)
         self._rebuild_table()
         self._emit()
