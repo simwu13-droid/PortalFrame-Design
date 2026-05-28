@@ -58,7 +58,7 @@ class RailSplitter(QSplitter):
         except (TypeError, ValueError):
             w = _DEFAULT
         w = max(_MIN, min(_MAX, w))
-        sizes = [w, 1] if self.count() == 2 else [w, 1, 380]
+        sizes = [w, 1] if self.count() == 2 else [w, 1, _DEFAULT]
         self.setSizes(sizes)
 
     def _persist(self) -> None:
