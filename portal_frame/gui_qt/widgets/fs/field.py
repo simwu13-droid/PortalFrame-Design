@@ -126,6 +126,10 @@ class FsField(QWidget):
             return self._committed
 
     def set_value(self, v: float) -> None:
+        # Emits value_changed only when the value differs from the last
+        # committed value. Callers that set multiple fields programmatically
+        # (e.g. _auto_restore) should wrap in blockSignals() if they want
+        # to suppress cascading renders until all fields are applied.
         v = max(self._min, min(self._max, v))
         changed = (v != self._committed)
         self._committed = v
