@@ -28,7 +28,7 @@ from portal_frame.gui_qt.widgets.fs import (
     FsSection,
     FsSelect,
 )
-from portal_frame.gui_qt.widgets.stiffener_editor import StiffenerEditor
+from portal_frame.gui_qt.widgets.stiffener_editor import SegmentEditor, default_segs
 
 
 class FrameTab(QWidget):
@@ -130,26 +130,35 @@ class FrameTab(QWidget):
         member_section.addWidget(self.stiffeners_enabled)
 
         section_list_for_editors = list(section_list) or [""]
-        self.column_editor = StiffenerEditor(
-            section_names=section_list_for_editors,
-            base_section=first,
-            total_length_m=6.0,   # updated on render via _seed_editors_from_combos
+        col_total = 6.0   # updated on toggle via _seed_editors_from_combos
+        raf_total = 10.0
+
+        self.rafter_editor = SegmentEditor(
+            title="Rafter",
+            subtitle="left + right rafters · symmetric",
+            base=first,
+            total_length=raf_total,
+            segments=default_segs(raf_total, first),
+            sections_list=section_list_for_editors,
         )
-        self.rafter_editor = StiffenerEditor(
-            section_names=section_list_for_editors,
-            base_section=first,
-            total_length_m=10.0,
+        self.column_editor = SegmentEditor(
+            title="Column",
+            subtitle="left + right columns · symmetric",
+            base=first,
+            total_length=col_total,
+            segments=default_segs(col_total, first),
+            sections_list=section_list_for_editors,
         )
-        self.column_editor.setVisible(False)
         self.rafter_editor.setVisible(False)
-        member_section.addWidget(self.rafter_editor)  # rafter first (matching Tk order)
+        self.column_editor.setVisible(False)
+        member_section.addWidget(self.rafter_editor)  # rafter first (matching prototype)
         member_section.addWidget(self.column_editor)
 
         self.stiffeners_enabled.toggled.connect(self._on_stiffeners_toggle)
         self.column_editor.value_changed.connect(self._schedule_render)
         self.rafter_editor.value_changed.connect(self._schedule_render)
-        # Fix 12: Add/remove segment buttons trigger an immediate render (timer=0)
-        # so the canvas updates right away without waiting for the 350ms debounce.
+        # Add/remove segment buttons trigger an immediate render so the canvas
+        # updates right away without waiting for the 350 ms debounce.
         self.column_editor.add_btn.clicked.connect(
             lambda: QTimer.singleShot(0, self.render_requested.emit)
         )
@@ -269,20 +278,22 @@ class FrameTab(QWidget):
         self._schedule_render()
 
     def _seed_editors_from_combos(self) -> None:
-        """Seed editors from current section combos (least surprise)."""
-        from portal_frame.models.stiffeners import StiffenerLayout, StiffenerSegment
+        """Seed editors from current section combos (least surprise).
+
+        Called the first time 'varies' is toggled on, and any time the toggle
+        switches from OFF to ON (so the editors always reflect the latest
+        base-section choice and geometry-derived member lengths).
+        """
         col = self.column_section.value()
         raf = self.rafter_section.value()
         col_total = self._estimate_col_length()
         raf_total = self._estimate_raf_length()
         self.column_editor.set_total_length(col_total)
         self.rafter_editor.set_total_length(raf_total)
-        self.column_editor.set_layout(StiffenerLayout(
-            base_section=col,
-            segments=[StiffenerSegment(length_m=col_total, section_name=col)]))
-        self.rafter_editor.set_layout(StiffenerLayout(
-            base_section=raf,
-            segments=[StiffenerSegment(length_m=raf_total, section_name=raf)]))
+        self.column_editor.set_base(col)
+        self.rafter_editor.set_base(raf)
+        self.column_editor.set_segments(default_segs(col_total, col))
+        self.rafter_editor.set_segments(default_segs(raf_total, raf))
 
     def _estimate_col_length(self) -> float:
         return max(self.eave.value(), 0.5)
