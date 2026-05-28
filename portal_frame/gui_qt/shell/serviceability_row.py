@@ -5,6 +5,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QWidget
 
+from portal_frame.gui_qt.shell.design_check_row import UtilBar, bar_color
 from portal_frame.gui_qt.theme import font as _font
 from portal_frame.gui_qt.widgets.fs.pill import FsPill
 from portal_frame.gui_qt.widgets.fs.tokens import T, FONTS
@@ -15,12 +16,7 @@ class ServiceabilityRow(QWidget):
                  limit_text: str, ratio: float,
                  parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        if ratio > 1.0:
-            col = T["fail"]
-        elif ratio > 0.95:
-            col = T["warn"]
-        else:
-            col = T["energy"]
+        col = bar_color(abs(ratio))
         self.setStyleSheet(
             f"ServiceabilityRow {{ border-top: 1px solid {T['rule']}; "
             f"background: transparent; }}"
@@ -57,15 +53,7 @@ class ServiceabilityRow(QWidget):
                           family=FONTS["detail"]))
         g.addWidget(lim, 0, 2)
 
-        bar = QWidget()
-        bar.setFixedHeight(3)
-        pct = min(100, int(abs(ratio) * 100))
-        stop = max(0.001, min(0.999, pct / 100.0))
-        bar.setStyleSheet(
-            f"background: qlineargradient(x1:0,y1:0,x2:1,y2:0,"
-            f"stop:0 {col}, stop:{stop:.3f} {col}, "
-            f"stop:{stop:.3f} {T['input']}, stop:1 {T['input']});"
-        )
+        bar = UtilBar(abs(ratio), col)
         g.addWidget(bar, 0, 3)
         g.setColumnStretch(3, 10)
 

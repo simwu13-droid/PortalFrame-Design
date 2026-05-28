@@ -9,7 +9,7 @@ programmatically via theme.font(letter_spacing_em=...).
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import (
     QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget,
 )
@@ -18,6 +18,57 @@ from portal_frame.gui_qt.shell.status_badge import StatusBadge
 from portal_frame.gui_qt.theme import font as _font
 from portal_frame.gui_qt.widgets.fs.pill import FsPill
 from portal_frame.gui_qt.widgets.fs.tokens import T, FONTS
+
+
+def bar_color(util: float) -> str:
+    """Solid-bar / Σ / clause colour for a utilisation ratio.
+
+    >1.0 → fail (red); >0.9 → warn (yellow); else pass (green).
+    """
+    if util is None:
+        return T["energy"]
+    if util > 1.0:
+        return T["fail"]
+    if util > 0.9:
+        return T["warn"]
+    return T["energy"]
+
+
+class UtilBar(QWidget):
+    """Solid utilisation bar.
+
+    Two side-by-side filled rects: filled portion (fill_color) for
+    ``min(util, 1.0)`` of the width, remainder painted in track_color.
+    Full width when util ≥ 1.0.
+    """
+    def __init__(self, util: float, fill_color: str,
+                 track_color: str | None = None,
+                 parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._util = max(0.0, util or 0.0)
+        self._fill = QColor(fill_color)
+        self._track = QColor(track_color or T["input"])
+        self.setFixedHeight(3)
+
+    def set_util(self, util: float, fill_color: str) -> None:
+        self._util = max(0.0, util or 0.0)
+        self._fill = QColor(fill_color)
+        self.update()
+
+    def paintEvent(self, ev):  # noqa: N802
+        w = self.width()
+        h = self.height()
+        if w <= 0 or h <= 0:
+            return
+        frac = min(1.0, self._util)
+        fill_w = int(round(frac * w))
+        p = QPainter(self)
+        p.setPen(Qt.PenStyle.NoPen)
+        if fill_w > 0:
+            p.fillRect(0, 0, fill_w, h, self._fill)
+        if fill_w < w:
+            p.fillRect(fill_w, 0, w - fill_w, h, self._track)
+        p.end()
 
 
 def _dominant_clause(util_combined, util_mv, util_shear) -> str:
@@ -107,19 +158,8 @@ class DesignCheckRow(QWidget):
                 cell.setFont(_font(11, weight=QFont.Weight.Normal,
                                    family=FONTS["text"], tabular=True))
                 g.addWidget(cell, 0, ix)
-            # Σ bar + value
-            bar = QWidget()
-            bar.setFixedHeight(3)
-            pct = min(100, int(summary.worst_util * 100))
-            stop = pct / 100.0
-            # Avoid 0/1 boundary issues with qlineargradient stops by
-            # clamping into (0,1).
-            stop_a = max(0.001, min(0.999, stop))
-            bar.setStyleSheet(
-                f"background: qlineargradient(x1:0,y1:0,x2:1,y2:0,"
-                f"stop:0 {col}, stop:{stop_a:.3f} {col}, "
-                f"stop:{stop_a:.3f} {T['input']}, stop:1 {T['input']});"
-            )
+            # Σ bar + value — solid fill, ratio-based colour.
+            bar = UtilBar(summary.worst_util, col)
             g.addWidget(bar, 0, 3)
             sigma = QLabel(f"Σ {summary.worst_util:.2f}")
             sigma.setStyleSheet(
@@ -154,12 +194,13 @@ class DesignCheckRow(QWidget):
             outer.addLayout(foot)
 
     def _status_color(self) -> str:
-        s = self.summary.status
-        if s == "FAIL":
-            return T["fail"]
-        if s == "WARN":
-            return T["warn"]
-        return T["energy"]
+        # Drive colour from the actual worst_util so the bar, Σ text, and
+        # clause label stay in lock-step with the ratio thresholds
+        # (>1.0 fail, >0.9 warn, else pass). NO_DATA falls through to
+        # the pass colour since worst_util is 0.0 in that case.
+        if self.summary.status == "NO_DATA":
+            return T["steel03"]
+        return bar_color(self.summary.worst_util)
 
     def _wrap_style(self, highlight: bool) -> str:
         bg = "rgba(255,255,255,0.03)" if highlight else "transparent"

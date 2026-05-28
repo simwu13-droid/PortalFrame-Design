@@ -24,37 +24,13 @@ from portal_frame.gui_qt.widgets.fs.tokens import FONTS, T
 from portal_frame.gui_qt.theme import font as _font
 
 # ── Palette ──────────────────────────────────────────────────────────────────
-# Mirror of pf-tabs.jsx lines 21–29.  Hash-based fallback for any section
-# not in this map (same palette logic as section_colors.py for canvas).
-SEG_PALETTE: dict[str, str] = {
-    "50015N":  "#818181",
-    "63015N":  "#CDCDCD",
-    "63020N":  "#3A8ECF",   # steel-blue
-    "63020S1": "#E07A3C",   # warm copper
-    "75020N":  "#9B7BD1",   # muted violet
-    "75020S1": "#E0A93C",   # amber-copper
-    # Span-table names (optimiser uses these)
-    "G550 63020N":              "#3A8ECF",
-    "G550 63020NS1":            "#E07A3C",
-    "G550 63020NS2":            "#C0392B",
-    "G550 50020":               "#818181",
-    "G550 270115":              "#27AE60",
-    "Superspan 650x180x2.95 2S": "#8E44AD",
-}
-
-_PALETTE_CYCLE = [
-    "#3A8ECF", "#E07A3C", "#9B7BD1", "#E0A93C",
-    "#27AE60", "#C0392B", "#8E44AD", "#CDCDCD",
-]
-
-
-def _color_for_seg(section_id: str) -> str:
-    if section_id in SEG_PALETTE:
-        return SEG_PALETTE[section_id]
-    # Deterministic hash-based fallback (no import of section_colors to keep
-    # this module importable without Qt installed for pure-logic tests).
-    idx = hash(section_id) % len(_PALETTE_CYCLE)
-    return _PALETTE_CYCLE[idx]
+# Single source of truth lives in portal_frame.gui_qt.section_colors so the
+# editor preview bar, the table section chips, and the canvas frame all use
+# identical colours for the same section name.
+from portal_frame.gui_qt.section_colors import (
+    SEG_PALETTE,
+    color_for_section as _color_for_seg,
+)
 
 
 # ── Pure logic ────────────────────────────────────────────────────────────────

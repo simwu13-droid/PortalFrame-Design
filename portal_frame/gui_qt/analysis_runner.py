@@ -258,7 +258,7 @@ def _classify_util(util_combined: float, util_mv: float,
     worst = max(util_combined or 0.0, util_mv or 0.0, util_shear or 0.0)
     if worst > 1.0:
         return worst, "FAIL"
-    if worst > 0.95:
+    if worst > 0.9:
         return worst, "WARN"
     return worst, "PASS"
 
