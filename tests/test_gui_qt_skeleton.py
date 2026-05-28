@@ -13,12 +13,11 @@ def test_window_constructs_and_has_expected_tabs(qtbot):
     window = PortalFrameQtApp()
     qtbot.addWidget(window)
 
-    assert window.tabs.count() == len(TAB_NAMES)
-    for i, expected in enumerate(TAB_NAMES):
-        assert window.tabs.tabText(i) == expected
-
-    # Frame tab is now the M2 FrameTab widget; others are still placeholders.
-    assert isinstance(window.tabs.widget(0), FrameTab)
+    # Chunk 3: QTabWidget replaced by TopBar + QStackedWidget. There are
+    # still len(TAB_NAMES) pages in the stack, exposed via top_bar.
+    assert window.stack.count() == len(TAB_NAMES)
+    # Frame tab is page 0.
+    assert isinstance(window.stack.widget(0), FrameTab)
     assert window.statusBar().currentMessage() == "Ready"
 
 

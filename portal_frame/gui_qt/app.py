@@ -18,13 +18,17 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
-    QPushButton,
-    QSplitter,
+    QStackedWidget,
     QStatusBar,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
+
+from portal_frame.gui_qt.shell.top_bar import TopBar, TABS
+from portal_frame.gui_qt.shell.splitter import RailSplitter
+from portal_frame.gui_qt.shell.empty_state import EmptyState
+from portal_frame.gui_qt.widgets.fs.button import FsBtnPrimary
+from portal_frame.gui_qt.widgets.fs.tokens import T
 
 from portal_frame.gui_qt.persistence import (
     collect_config_qt,
@@ -81,54 +85,66 @@ class PortalFrameQtApp(QMainWindow):
         build_menu(self)
 
     def _build_central(self) -> None:
-        splitter = QSplitter(Qt.Orientation.Horizontal, self)
-
-        # Left panel: tabs + Analyse button
-        left = QWidget(splitter)
-        left_layout = QVBoxLayout(left)
-        left_layout.setContentsMargins(0, 0, 0, 0)
-        left_layout.setSpacing(4)
-
-        self.tabs = QTabWidget(left)
+        # Construct all the tab widgets (unchanged — they just move into a
+        # QStackedWidget instead of QTabWidget pages).
         self.frame_tab = FrameTab(sections=sorted(self._sections.keys()))
         self.gravity_tab = GravityTab()
         self.deflection_tab = DeflectionLimitsTab()
         self.wind_tab = WindTab()
         self.wind_tab.set_geometry_provider(self._geometry_for_wind)
         self.wind_tab.set_canopy_provider(self._canopy_configs)
-
         self.eq_tab = EarthquakeTab()
         self.crane_tab = CraneTab()
-
-        self.tabs.addTab(self.frame_tab, TAB_NAMES[0])
-        self.tabs.addTab(self.gravity_tab, TAB_NAMES[1])
-        self.tabs.addTab(self.wind_tab, TAB_NAMES[2])
-        self.tabs.addTab(self.eq_tab, TAB_NAMES[3])
-        self.tabs.addTab(self.crane_tab, TAB_NAMES[4])
-        self.tabs.addTab(self.deflection_tab, TAB_NAMES[5])
         self.combos_tab = CombosTab()
-        self.tabs.addTab(self.combos_tab, TAB_NAMES[6])
-        left_layout.addWidget(self.tabs, stretch=1)
 
-        self.analyse_button = QPushButton("Analyse")
-        self.analyse_button.setMinimumHeight(32)
-        self.analyse_button.setStyleSheet(
-            f"QPushButton {{ background: #007acc; color: #ffffff;"
-            f" font-weight: bold; padding: 6px; border: none; }}"
-            f"QPushButton:hover {{ background: #1a8ad4; }}"
-            f"QPushButton:pressed {{ background: #005f9e; }}"
-        )
-        left_layout.addWidget(self.analyse_button)
+        # ---- Central widget: vertical (TopBar over Splitter) ----------
+        central = QWidget(self)
+        v = QVBoxLayout(central)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
 
-        splitter.addWidget(left)
+        self.top_bar = TopBar(self)
+        self.top_bar.tab_changed.connect(self._on_top_bar_tab_changed)
+        self.top_bar.export_clicked.connect(self._on_export_spacegass)
+        v.addWidget(self.top_bar)
 
-        # Right panel: case selector toolbar + canvas
-        right = QWidget(splitter)
-        right_layout = QVBoxLayout(right)
-        right_layout.setContentsMargins(0, 0, 0, 0)
-        right_layout.setSpacing(0)
+        # ---- Left rail: QStackedWidget over Analyse button -----------
+        self.stack = QStackedWidget()
+        # IMPORTANT: order must match TABS = ("Frame","Gravity","Wind",
+        # "Earthquake","Crane","Deflection","Combos").
+        self.stack.addWidget(self.frame_tab)        # 0 Frame
+        self.stack.addWidget(self.gravity_tab)      # 1 Gravity
+        self.stack.addWidget(self.wind_tab)         # 2 Wind
+        self.stack.addWidget(self.eq_tab)           # 3 Earthquake
+        self.stack.addWidget(self.crane_tab)        # 4 Crane
+        self.stack.addWidget(self.deflection_tab)   # 5 Deflection
+        self.stack.addWidget(self.combos_tab)       # 6 Combos
 
-        case_bar = QWidget(right)
+        left_wrap = QWidget()
+        lw = QVBoxLayout(left_wrap)
+        lw.setContentsMargins(0, 0, 0, 0)
+        lw.setSpacing(0)
+        lw.addWidget(self.stack, 1)
+
+        bottom = QWidget()
+        bottom.setStyleSheet(f"border-top: 1px solid {T['rule']};")
+        bw = QHBoxLayout(bottom)
+        bw.setContentsMargins(14, 14, 14, 14)
+        self.analyse_btn = FsBtnPrimary("Analyse")
+        self.analyse_btn.clicked.connect(self._on_analyse)
+        bw.addWidget(self.analyse_btn, 1)
+        lw.addWidget(bottom)
+
+        # Legacy alias — older code paths reference `analyse_button`.
+        self.analyse_button = self.analyse_btn
+
+        # ---- Centre: case bar (interim — Chunk 4 will replace) + canvas
+        center_wrap = QWidget()
+        cw = QVBoxLayout(center_wrap)
+        cw.setContentsMargins(14, 14, 14, 14)
+        cw.setSpacing(10)
+
+        case_bar = QWidget(center_wrap)
         case_bar.setFixedHeight(30)
         case_bar_layout = QHBoxLayout(case_bar)
         case_bar_layout.setContentsMargins(6, 2, 6, 2)
@@ -140,18 +156,28 @@ class PortalFrameQtApp(QMainWindow):
         self.case_selector.setToolTip("Switch the displayed load case")
         case_bar_layout.addWidget(case_lbl)
         case_bar_layout.addWidget(self.case_selector, stretch=1)
-        right_layout.addWidget(case_bar)
+        cw.addWidget(case_bar)
 
-        self.canvas = FrameCanvas(right)
-        right_layout.addWidget(self.canvas, stretch=1)
+        self.canvas = FrameCanvas(center_wrap)
+        cw.addWidget(self.canvas, 1)
 
-        splitter.addWidget(right)
+        # Empty-state overlay — child of the canvas, follows its geometry.
+        self._empty_state = EmptyState(self.canvas)
+        self._empty_state.setGeometry(self.canvas.rect())
+        self._empty_state.raise_()
 
-        splitter.setStretchFactor(0, 0)
-        splitter.setStretchFactor(1, 1)
-        splitter.setSizes([420, 980])
+        # ---- Right: placeholder for results rail (Chunk 5 will fill) -
+        self._right_placeholder = QWidget()
+        self._right_placeholder.setStyleSheet(f"background: {T['rail']};")
+        self._right_placeholder.setMinimumWidth(0)
+        self._right_placeholder.setMaximumWidth(0)  # collapsed by default
 
-        self.setCentralWidget(splitter)
+        self.splitter = RailSplitter(
+            left_wrap, center_wrap, self._right_placeholder,
+        )
+        v.addWidget(self.splitter, 1)
+
+        self.setCentralWidget(central)
 
     def _build_status_bar(self) -> None:
         bar = QStatusBar(self)
@@ -163,7 +189,9 @@ class PortalFrameQtApp(QMainWindow):
         self.frame_tab.canopy_toggled.connect(self._on_canopy_toggled)
         self.frame_tab.optimise_requested.connect(self._open_optimiser)
         self.canvas.member_double_clicked.connect(self._open_member_popout)
-        self.analyse_button.clicked.connect(self._on_analyse)
+        # analyse_btn.clicked already wired in _build_central — kept the
+        # alias `analyse_button` for legacy refs, but DO NOT re-wire it
+        # here or _on_analyse fires twice.
         self.case_selector.currentIndexChanged.connect(self._on_case_index_changed)
         self.eq_tab.set_geometry_provider(self._eq_geometry)
         self.eq_tab.set_crane_provider(self.crane_tab.get_inputs)
@@ -190,6 +218,13 @@ class PortalFrameQtApp(QMainWindow):
         # scale_up / scale_down / normalize remain available as public Hud API.
         # Auto-render default geometry once the event loop is running.
         QTimer.singleShot(0, self._on_render)
+
+    def _on_top_bar_tab_changed(self, name: str) -> None:
+        """Switch the left-rail QStackedWidget page when TopBar tab clicked."""
+        try:
+            self.stack.setCurrentIndex(TABS.index(name))
+        except ValueError:
+            pass
 
     def _eq_geometry(self) -> PortalFrameGeometry:
         i = self.frame_tab.get_inputs()
@@ -267,7 +302,16 @@ class PortalFrameQtApp(QMainWindow):
                 break
             i += 1
         self.case_selector.blockSignals(False)
+        had_output = getattr(self, "_last_output", None) is not None
         self._last_output = None
+        # State-machine: if there was an analysis output, mark RESULTS STALE
+        # and re-enable the Analyse button labelled "Re-analyse"; otherwise
+        # leave it at the idle "Analyse" baseline.
+        if getattr(self, "analyse_btn", None) is not None:
+            self.analyse_btn.setEnabled(True)
+            self.analyse_btn.setText("Re-analyse" if had_output else "Analyse")
+        if getattr(self, "top_bar", None) is not None:
+            self.top_bar.set_status("stale" if had_output else "idle")
         # Fix 11: SpaceGass export stays available — it only needs _last_request
         # (set on every render), not a FEM solve. Only CSV needs analysis output.
         if getattr(self, "_export_csv_action", None) is not None:
@@ -545,6 +589,12 @@ class PortalFrameQtApp(QMainWindow):
 
     def _on_analyse(self) -> None:
         self._clear_stale_results()
+        # State: analysing — disable button, show pill in steel-04.
+        if getattr(self, "analyse_btn", None) is not None:
+            self.analyse_btn.setEnabled(False)
+            self.analyse_btn.setText("Analysing…")
+        if getattr(self, "top_bar", None) is not None:
+            self.top_bar.set_status("analysing")
         try:
             inputs = {
                 **self.frame_tab.get_inputs(),
@@ -675,8 +725,23 @@ class PortalFrameQtApp(QMainWindow):
             self.statusBar().showMessage(
                 f"Analysed ({first_case}): " + "  ".join(parts)
             )
+            # Success: pin button to "Analysed ✓" disabled; pill = complete;
+            # hide the empty-state overlay.
+            if getattr(self, "analyse_btn", None) is not None:
+                self.analyse_btn.setEnabled(False)
+                self.analyse_btn.setText("Analysed ✓")
+            if getattr(self, "top_bar", None) is not None:
+                self.top_bar.set_status("complete")
+            if getattr(self, "_empty_state", None) is not None:
+                self._empty_state.setVisible(False)
         except Exception as e:  # noqa: BLE001
             self.statusBar().showMessage(f"Analyse failed: {e}")
+            # Failure: re-enable so the user can retry; pill back to idle.
+            if getattr(self, "analyse_btn", None) is not None:
+                self.analyse_btn.setEnabled(True)
+                self.analyse_btn.setText("Analyse")
+            if getattr(self, "top_bar", None) is not None:
+                self.top_bar.set_status("idle")
 
     def _populate_case_selector(self, output) -> None:
         """Add combo cases to the case selector after a successful analysis.
