@@ -16,16 +16,15 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
-    QPushButton,
     QRadioButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
-from portal_frame.gui_qt.theme import FONT_HEADER
 from portal_frame.gui_qt.widgets import LabeledCombo, LabeledLineEdit
 from portal_frame.gui_qt.widgets.canopy_inputs import CanopyInputs
+from portal_frame.gui_qt.widgets.fs import FsBtnGhost, FsSection
 from portal_frame.gui_qt.widgets.stiffener_editor import StiffenerEditor
 
 
@@ -35,6 +34,9 @@ class FrameTab(QWidget):
     render_requested = Signal()
     canopy_toggled = Signal(str, bool)   # (side, enabled)
     optimise_requested = Signal()
+    # Promoted from implicit (was carried via value_changed) to its own signal
+    # so Chunk 9 can wire the morph between mono and gable.
+    roof_type_changed = Signal(str)
 
     def __init__(
         self,
@@ -64,37 +66,30 @@ class FrameTab(QWidget):
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(8)
 
-        geom_header = QLabel("GEOMETRY")
-        geom_header.setFont(FONT_HEADER)
-        layout.addWidget(geom_header)
+        # ── GEOMETRY ─────────────────────────────────────────────────────────
+        self._geom_section = FsSection("Geometry", right_text="Gable / dual pitch")
+        layout.addWidget(self._geom_section)
 
-        geom_grid = QGridLayout()
-        geom_grid.setHorizontalSpacing(8)
-        geom_grid.setVerticalSpacing(6)
-
+        self.roof_type = LabeledCombo(
+            "Roof type", values=["gable", "mono"], default="gable")
         self.span = LabeledLineEdit("Span", default="20.0", unit="m")
         self.eave = LabeledLineEdit("Eave height", default="6.0", unit="m")
         self.pitch_l = LabeledLineEdit("Pitch (L)", default="10.0", unit="deg")
         self.pitch_r = LabeledLineEdit("Pitch (R)", default="10.0", unit="deg")
         self.bay_spacing = LabeledLineEdit("Bay spacing", default="6.0", unit="m")
         self.building_depth = LabeledLineEdit("Building depth", default="30.0", unit="m")
-        self.roof_type = LabeledCombo(
-            "Roof type", values=["gable", "mono"], default="gable")
 
-        for row, w in enumerate(
-            [self.span, self.eave, self.pitch_l, self.pitch_r, self.bay_spacing,
-             self.building_depth, self.roof_type]
-        ):
-            geom_grid.addWidget(w, row, 0)
-        layout.addLayout(geom_grid)
+        for w in (self.roof_type, self.span, self.eave, self.pitch_l, self.pitch_r,
+                  self.bay_spacing, self.building_depth):
+            self._geom_section.addWidget(w)
 
         self.roof_type.value_changed.connect(self._on_roof_type_changed)
 
         # --- Canopy inputs (inside GEOMETRY) --------------------------------
         self.canopy_left = CanopyInputs("left", section_list)
         self.canopy_right = CanopyInputs("right", section_list)
-        layout.addWidget(self.canopy_left)
-        layout.addWidget(self.canopy_right)
+        self._geom_section.addWidget(self.canopy_left)
+        self._geom_section.addWidget(self.canopy_right)
         for cw in (self.canopy_left, self.canopy_right):
             cw.toggled.connect(
                 lambda on, s=cw.side: self.canopy_toggled.emit(s, on))
@@ -111,9 +106,9 @@ class FrameTab(QWidget):
             w.value_changed.connect(self._schedule_render)
         self.eave.value_changed.connect(self._update_canopy_eave_height)
 
-        sec_header = QLabel("MEMBER SECTIONS")
-        sec_header.setFont(FONT_HEADER)
-        layout.addWidget(sec_header)
+        # ── MEMBER SECTIONS ─────────────────────────────────────────────────
+        member_section = FsSection("Member sections", right_text="AS/NZS 4600")
+        layout.addWidget(member_section)
 
         self.column_section = LabeledCombo(
             "Column", values=section_list, default=first
@@ -121,14 +116,14 @@ class FrameTab(QWidget):
         self.rafter_section = LabeledCombo(
             "Rafter", values=section_list, default=first
         )
-        layout.addWidget(self.column_section)
-        layout.addWidget(self.rafter_section)
+        member_section.addWidget(self.column_section)
+        member_section.addWidget(self.rafter_section)
         self.column_section.value_changed.connect(self._schedule_render)
         self.rafter_section.value_changed.connect(self._schedule_render)
 
         # --- Stiffener toggle -----------------------------------------------
         self.stiffeners_enabled = QCheckBox("Member varies along beam")
-        layout.addWidget(self.stiffeners_enabled)
+        member_section.addWidget(self.stiffeners_enabled)
 
         section_list_for_editors = list(section_list) or [""]
         self.column_editor = StiffenerEditor(
@@ -143,8 +138,8 @@ class FrameTab(QWidget):
         )
         self.column_editor.setVisible(False)
         self.rafter_editor.setVisible(False)
-        layout.addWidget(self.rafter_editor)  # rafter first (matching Tk order)
-        layout.addWidget(self.column_editor)
+        member_section.addWidget(self.rafter_editor)  # rafter first (matching Tk order)
+        member_section.addWidget(self.column_editor)
 
         self.stiffeners_enabled.toggled.connect(self._on_stiffeners_toggle)
         self.column_editor.value_changed.connect(self._schedule_render)
@@ -164,14 +159,13 @@ class FrameTab(QWidget):
             lambda: QTimer.singleShot(0, self.render_requested.emit)
         )
 
-        self.optimise_btn = QPushButton("Member Optimization")
+        self.optimise_btn = FsBtnGhost("Member Optimization")
         self.optimise_btn.clicked.connect(self.optimise_requested.emit)
-        layout.addWidget(self.optimise_btn)
+        member_section.addWidget(self.optimise_btn)
 
-        # --- Supports group -------------------------------------------------
-        sup_header = QLabel("SUPPORTS")
-        sup_header.setFont(FONT_HEADER)
-        layout.addWidget(sup_header)
+        # ── SUPPORTS ────────────────────────────────────────────────────────
+        sup_section = FsSection("Supports")
+        layout.addWidget(sup_section)
 
         sup_grid = QGridLayout()
         sup_grid.setHorizontalSpacing(8)
@@ -239,7 +233,7 @@ class FrameTab(QWidget):
 
         sup_grid.addWidget(self.fixity_pct, 2, 0, 1, 2)
         sup_grid.addWidget(self.sls_partial_only, 2, 2, 1, 2)
-        layout.addLayout(sup_grid)
+        sup_section.addLayout(sup_grid)
 
         def _update_fixity_enabled() -> None:
             either_partial = (
@@ -331,6 +325,11 @@ class FrameTab(QWidget):
         is_mono = value == "mono"
         self.pitch_l._label.setText("Roof pitch" if is_mono else "Pitch (L)")
         self.pitch_r.setVisible(not is_mono)
+        # Update the geometry section right-meta to reflect the current mode.
+        self._geom_section.eyebrow.set_right(
+            "Mono pitch" if is_mono else "Gable / dual pitch"
+        )
+        self.roof_type_changed.emit(value)
         self._render_timer.stop()
         self.render_requested.emit()  # Immediate — discrete selection change.
 
