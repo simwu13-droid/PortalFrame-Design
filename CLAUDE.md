@@ -153,6 +153,38 @@ docs/
 | New span table section | Add entry to `LIBRARY_TO_SPANTABLE` dict in `cfs_span_table.py` |
 | New optimiser scoring criterion | Extend `score_layout()` checks in `standards/stiffener_optimiser.py` (currently ULS + SLS apex + SLS drift) |
 
+## Qt Design System (FS primitives)
+
+The Qt UI is built from a tokenised primitive library at
+`portal_frame/gui_qt/widgets/fs/`. Every feature widget composes from
+these — do NOT style fields/buttons inline. If a variant is missing,
+extend the primitive, don't fork inline.
+
+Primitives:
+- `FsField` — labelled numeric input (label · QLineEdit · unit)
+- `FsSelect` — custom dropdown (not QComboBox)
+- `FsSegmented` — contiguous button group; active = white bg
+- `FsCheck`, `FsRadio` — custom 14px boxes; energy only if critical
+- `FsPill`, `FsNum` — display
+- `FsBtnPrimary` (energy bg, RATIONED) / `FsBtnGhost`
+- `FsEyebrow`, `FsSection` — uppercase label + hairline-separated body
+
+Tokens are in `gui_qt/widgets/fs/tokens.py` (re-exports from theme.py).
+
+App shell at `portal_frame/gui_qt/shell/`:
+- `TopBar` — logo + horizontal tabs + status pill (no QTabWidget)
+- `RailSplitter` — resizable left rail (280–560px), persisted in QSettings
+- `CanvasChrome` — load case + layers + util seg + results toggle (no HUD)
+- `ResultsRail` — post-analysis envelope pills + design check rows + SLS rows
+- `MemberBanner`, `EmptyState`, `StatusBadge` — overlays
+
+The floating HUD (`canvas/hud.py`) is GONE. All chrome is now in
+`shell/canvas_chrome.py`. The VTK `render_window.EndEvent` repaint
+defence is no longer needed.
+
+Energy `#00F093` is RATIONED — primary CTA, PASS state, focus halo only.
+Never use it as a generic active colour.
+
 ## Critical Domain Knowledge
 
 ### SpaceGass Text File Format

@@ -320,6 +320,15 @@ The product is mid-migration from the Tkinter UI (`gui/`) to a PySide6 + PyVista
   - Wiring: `frame_tab.optimise_requested` signal → `app._open_optimiser` / `_apply_optimiser_result`
   - Effective-length fallback: `L_col = eave_height`, `L_raf = 1.5` (mirrors the Qt design-check path; no separate Le inputs in the Qt UI).
 - **M8 closes the last feature-parity gap.** The Qt UI is now the full replacement for the Tk reference implementation.
+- **M9 — UI redesign (Formsteel design system).** Re-skin and re-shell.
+  New tokens (Steel-01..04 + White + Energy), brand fonts (Neue Haas
+  Display Pro + PP Supply Sans bundled). New FS primitives library at
+  `gui_qt/widgets/fs/`. New app shell at `gui_qt/shell/`: TopBar + Rail
+  splitter + QStackedWidget (replaces QTabWidget) + post-analysis right
+  rail + Analyse pinned to rail bottom. Floating HUD deleted; all chrome
+  in `CanvasChrome` above the viewport. Member Mn badges with click +
+  hover banner. Gable↔mono morph animation. Optimiser dialog re-skinned.
+  No backend changes.
 - **M8 polish pass (2026-05-25).** Post-M8 fixes hardening the Qt canvas and optimiser:
   - **Optimiser asymmetric-side fix.** `score_layout` / `_predict_mass` now share `_apply_layouts_to_geometry()` which builds a scaled `column_stiffeners_right` for mono-pitch and a scaled `rafter_stiffeners_right` for asymmetric gable. Without this, the un-laid-out side kept the user's base section, causing `NO_DATA` capacity checks when the base had no span-table entry (e.g. "50x1") and producing misleading "No passing layout" results.
   - **Envelope dual curves.** `draw_force_diagram` / `draw_deflection` accept a `series_tag` so envelope max + min curves get distinct actor names and don't overwrite each other in pyvista's named-actor cache. Both curves labelled.
