@@ -449,8 +449,14 @@ HUD buttons support optional tooltips (hover text drawn as canvas items, chained
 ### Envelope force diagrams — actor name collision
 `draw_force_diagram` / `draw_deflection` build actor names from `member_id` + diagram type. When the canvas draws an envelope (ULS Envelope / SLS Envelope), the renderer calls these functions TWICE per member — once for the max curve, once for the min. Pyvista's `add_mesh(name=...)` is **replace-in-place**, so the second call overwrites the first and only one envelope curve is visible. Both `draw_force_diagram` and `draw_deflection` accept a `series_tag` param (`"max"` / `"min"`) which is suffixed onto the actor name to keep both curves alive. The caller in `frame_canvas._redraw_force_diagram` passes distinct tags when `len(draw_cases) > 1`.
 
-### Section colour palette — hash-based, not suffix-based
-`gui_qt/section_colors.py::color_for_section(name)` uses an MD5 hash over a 10-colour palette so the same name always maps to the same colour and different names rarely collide. The earlier suffix-based mapping (`name.endswith("S1")` → green, `"S2"` → amber) mistakenly assigned the same colour to e.g. `63020S1` and `650180295S1`. Both the editor's `SegmentBar` and the canvas's `frame_render._color_for_section` import this single helper so the editor bar, table chips, and canvas members tell the same visual story.
+### Section colour palette — model-scoped, collision-free, section-driven
+Colour is keyed **entirely on section name** — same section ⇒ same colour, different section ⇒ different colour — applied uniformly to columns, rafters, canopy, varying-section sub-members, and any future element type (purlins, bracing). There is no role-based colour and no special canopy tint; `frame_render._member_color(section_name)` resolves every member through `gui_qt/section_colors.py`.
+
+Two layers in `section_colors.py`:
+- **Model-scoped active map (intelligent layer).** `render_frame` calls `set_active_sections(topology.section_assignments.values())` once per render, which runs `build_section_color_map`: curated `SEG_PALETTE` colours win for known sections, then each remaining distinct section gets a *distinct* fallback-palette colour (no two different sections collide until the 10-colour palette is exhausted, then it cycles deterministically). Sorted-name order → deterministic + stable within a model. `color_for_section` consults this map first, so the canvas, editor `SegmentBar`, and table chips all agree.
+- **Stateless fallback.** For names not in the active map (unit tests, or a section painted before the next render rebuilds the map): curated `SEG_PALETTE` first, else a deterministic MD5-hash pick (the old behaviour — collisions possible only here).
+
+The earlier suffix-based mapping (`name.endswith("S1")` → green, `"S2"` → amber) mistakenly shared a colour between e.g. `63020S1` and `650180295S1`; keying on the full name fixed that.
 
 ### HUD overlay artifacts after pan/rotate
 `QtInteractor` paints to a **native OpenGL surface** that bypasses Qt's normal Z-compositor. Qt overlay widgets (the HUD) can be visually clobbered as the camera moves. Two fixes are layered:

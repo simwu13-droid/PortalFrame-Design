@@ -1,17 +1,27 @@
 """CanvasChrome — persistent toolbar above the viewport.
 
-Replaces the floating HUD wholesale. Layout:
-  [LoadCaseSelect] [case description] ─── [Dims|Loads|Moment|delta] [UTIL Off|SLS|ULS] [< Results]
+Replaces the floating HUD wholesale. Layout (left → right):
+  [LoadCaseSelect] [case desc] ───
+      [Dims Node Mem] | [L M V N R D SLS ULS] | [Fit] | [− Norm +] | [Hide results ›]
 
-Emits granular signals for every control so the app can wire each one
-to the relevant slot:
+Two grouped toggle strips drive the canvas:
+  - Annotations group: Dims · Node · Mem  → layers_changed(dict)
+  - Diagram/overlay group: L(oads) · M(oment) · V(shear) · N(axial) ·
+    R(eactions) · D(eflection) · SLS · ULS
+      · the diagram/overlay keys feed layers_changed(dict)
+      · SLS / ULS are mutually exclusive and feed util_changed(str)
+
+Emitted signals:
   - load_case_changed(str)
-  - layers_changed(dict)   — {"dims": bool, "loads": bool, "moment": bool, "defl": bool}
+  - layers_changed(dict)   — {"dims","loads","moment","defl","nodes",
+                              "members","reactions","shear","axial"} → bool
   - util_changed(str)      — "off" | "sls" | "uls"
   - results_toggled()      — show/hide right results rail
+  - fit_requested(), scale_up_requested(), scale_down_requested(),
+    normalize_requested()
 
-Note: Qt QSS does NOT support ``letter-spacing`` or ``font-variant-numeric``
-(silently ignored). Letter spacing is applied programmatically via QFont
+Note: Qt QSS does NOT support ``letter-spacing`` (silently ignored). Letter
+spacing is applied programmatically via QFont
 ``setLetterSpacing(QFont.SpacingType.PercentageSpacing, ...)``.
 """
 from __future__ import annotations
@@ -27,9 +37,34 @@ from PySide6.QtWidgets import (
 )
 
 from portal_frame.gui_qt.widgets.fs.button import FsBtnGhost
-from portal_frame.gui_qt.widgets.fs.segmented import FsSegmented
 from portal_frame.gui_qt.widgets.fs.select import FsSelect
 from portal_frame.gui_qt.widgets.fs.tokens import FONTS, T
+
+
+# Annotation toggles: layer-state keys → button labels.
+_ANNOT_ITEMS = (
+    ("dims", "Dims"), ("nodes", "Node"), ("members", "Mem"),
+)
+# Diagram / overlay toggles. "sls"/"uls" are util-mode keys (mutually
+# exclusive); the rest are layer-state keys.
+_DIAG_ITEMS = (
+    ("loads", "L"), ("moment", "M"), ("shear", "V"), ("axial", "N"),
+    ("reactions", "R"), ("defl", "D"), ("sls", "SLS"), ("uls", "ULS"),
+)
+# Layer-state keys carried in the layers_changed(dict) payload.
+_LAYER_KEYS = (
+    "dims", "nodes", "members",
+    "loads", "moment", "shear", "axial", "reactions", "defl",
+)
+# Util keys live in the diagram group but route to util_changed instead.
+_UTIL_KEYS = ("sls", "uls")
+
+_DEFAULTS = {
+    "dims": True, "nodes": True, "members": True,
+    "loads": False, "moment": False, "shear": False, "axial": False,
+    "reactions": False, "defl": False,
+    "sls": False, "uls": False,
+}
 
 
 def _font(family: str, size_px: float, *,
@@ -59,7 +94,6 @@ class CanvasChrome(QWidget):
     util_changed = Signal(str)
     results_toggled = Signal()
 
-    # --- New signals added for missing toolbar controls (Bug #2) ----------
     fit_requested      = Signal()
     scale_up_requested = Signal()
     scale_down_requested = Signal()
@@ -92,21 +126,17 @@ class CanvasChrome(QWidget):
 
         h.addStretch(1)
 
-        # --- Layer toggle group (multi-select segmented)
-        self.layer_group = _LayerGroup(self)
-        self.layer_group.layers_changed.connect(self.layers_changed.emit)
-        h.addWidget(self.layer_group)
+        # --- Annotation toggle group: Dims · Node · Mem
+        self.annot_group = _ToggleGroup(_ANNOT_ITEMS, _DEFAULTS, self)
+        self.annot_group.toggled.connect(self._on_annot_toggled)
+        h.addWidget(self.annot_group)
 
         h.addWidget(_VRule())
 
-        # --- Util segmented (Off / SLS / ULS)
-        self.util_seg = FsSegmented(value="off", options=[
-            {"value": "off", "label": "Off"},
-            {"value": "sls", "label": "SLS"},
-            {"value": "uls", "label": "ULS"},
-        ])
-        self.util_seg.value_changed.connect(self.util_changed.emit)
-        h.addWidget(_LabelledSeg("UTIL", self.util_seg))
+        # --- Diagram / overlay group: L M V N R D SLS ULS
+        self.diag_group = _ToggleGroup(_DIAG_ITEMS, _DEFAULTS, self)
+        self.diag_group.toggled.connect(self._on_diag_toggled)
+        h.addWidget(self.diag_group)
 
         h.addWidget(_VRule())
 
@@ -151,6 +181,24 @@ class CanvasChrome(QWidget):
         self.results_btn.clicked.connect(self.results_toggled.emit)
         h.addWidget(self.results_btn)
 
+    # --- Toggle handlers ------------------------------------------------
+
+    def _on_annot_toggled(self, key: str, active: bool) -> None:
+        self.layers_changed.emit(self.layer_state())
+
+    def _on_diag_toggled(self, key: str, active: bool) -> None:
+        if key in _UTIL_KEYS:
+            # SLS and ULS are mutually exclusive — turning one on clears the
+            # other (silently, without re-emitting). util_mode() resolves the
+            # net state, so toggling either off lands on "off".
+            if active:
+                other = "uls" if key == "sls" else "sls"
+                if self.diag_group.is_active(other):
+                    self.diag_group.set_active(other, False)
+            self.util_changed.emit(self.util_mode())
+        else:
+            self.layers_changed.emit(self.layer_state())
+
     # --- Public API -----------------------------------------------------
 
     def set_results_open(self, open: bool) -> None:
@@ -174,12 +222,21 @@ class CanvasChrome(QWidget):
         return self.load_case_sel.value()
 
     def layer_state(self) -> dict:
-        """Current dict of layer visibility flags."""
-        return dict(self.layer_group._state)  # noqa: SLF001
+        """Current dict of layer visibility flags (excludes util sls/uls)."""
+        out: dict[str, bool] = {}
+        for k in _LAYER_KEYS:
+            if self.annot_group.has(k):
+                out[k] = self.annot_group.is_active(k)
+            elif self.diag_group.has(k):
+                out[k] = self.diag_group.is_active(k)
+        return out
 
     def util_mode(self) -> str:
-        return self.util_seg.value()
-
+        if self.diag_group.is_active("uls"):
+            return "uls"
+        if self.diag_group.is_active("sls"):
+            return "sls"
+        return "off"
 
 
 class _VRule(QFrame):
@@ -192,72 +249,53 @@ class _VRule(QFrame):
         self.setStyleSheet(f"background: {T['rule']};")
 
 
-class _LabelledSeg(QWidget):
-    """A small uppercase label paired with a segmented control."""
+class _ToggleGroup(QWidget):
+    """Connected strip of independent toggle buttons.
 
-    def __init__(self, label: str, seg: FsSegmented) -> None:
-        super().__init__()
-        h = QHBoxLayout(self)
-        h.setContentsMargins(0, 0, 0, 0)
-        h.setSpacing(6)
-        lbl = QLabel(label)
-        # Letter spacing must be programmatic — Qt QSS ignores it.
-        lbl.setFont(_font(
-            FONTS["detail"], 9.5,
-            letter_spacing_percent=10.0,  # ~0.1em
-        ))
-        lbl.setStyleSheet(f"color: {T['steel03']};")
-        h.addWidget(lbl)
-        h.addWidget(seg)
+    Active button = lighter-grey fill + whiter, slightly heavier text;
+    inactive = transparent + steel-04 text. Emits ``toggled(key, active)``
+    on every user click. Mutual-exclusion / signal routing is the owner's
+    job — this widget only tracks per-key on/off and repaints.
+    """
 
+    toggled = Signal(str, bool)
 
-class _LayerGroup(QWidget):
-    """Four-button multi-select segmented for Dims/Loads/Moment/delta."""
-
-    layers_changed = Signal(dict)
-
-    _ITEMS = (
-        ("dims", "Dims"), ("loads", "Loads"),
-        ("moment", "Moment"), ("defl", "δ"),
-        ("nodes", "Nod"), ("reactions", "Rxn"),
-    )
-    # Defaults: dims and nodes on; loads/moment/defl/reactions off.
-    _DEFAULTS = {
-        "dims": True, "loads": False, "moment": False, "defl": False,
-        "nodes": True, "reactions": False,
-    }
-
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, items, defaults: dict,
+                 parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setObjectName("_LayerGroup")
-        self._state: dict[str, bool] = dict(self._DEFAULTS)
+        self.setObjectName("_ToggleGroup")
+        self._items = list(items)
+        self._state: dict[str, bool] = {
+            k: bool(defaults.get(k, False)) for k, _ in self._items
+        }
 
         h = QHBoxLayout(self)
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(0)
         self.setStyleSheet(
-            f"QWidget#_LayerGroup {{"
+            f"QWidget#_ToggleGroup {{"
             f"  border: 1px solid {T['rule']}; border-radius: 2px;"
             f"}}"
         )
 
         self._buttons: dict[str, QPushButton] = {}
-        for i, (key, label) in enumerate(self._ITEMS):
+        for i, (key, label) in enumerate(self._items):
             b = QPushButton(label)
-            b.setProperty("layer", key)
-            b.clicked.connect(lambda *_a, k=key: self._toggle(k))
-            border_left = (
-                f"border-left: 1px solid {T['rule']};" if i else "border-left: none;"
-            )
-            b.setStyleSheet(self._style(active=self._state[key], border_left=border_left))
+            b.setProperty("toggleKey", key)
+            b.clicked.connect(lambda *_a, k=key: self._on_click(k))
+            b.setStyleSheet(self._style(active=self._state[key], first=(i == 0)))
             self._buttons[key] = b
             h.addWidget(b)
 
     @staticmethod
-    def _style(*, active: bool, border_left: str) -> str:
+    def _style(*, active: bool, first: bool) -> str:
         bg = "rgba(255,255,255,0.08)" if active else "transparent"
         fg = T["white"] if active else T["steel04"]
         weight = 500 if active else 400
+        border_left = (
+            "border-left: none;" if first
+            else f"border-left: 1px solid {T['rule']};"
+        )
         return (
             f"QPushButton {{"
             f"  background: {bg}; color: {fg}; border: none;"
@@ -269,26 +307,35 @@ class _LayerGroup(QWidget):
             f"QPushButton:hover {{ background: rgba(255,255,255,0.06); }}"
         )
 
-    def _toggle(self, key: str) -> None:
+    def _restyle(self) -> None:
+        for i, (key, _) in enumerate(self._items):
+            self._buttons[key].setStyleSheet(
+                self._style(active=self._state[key], first=(i == 0))
+            )
+
+    def _on_click(self, key: str) -> None:
         self._state[key] = not self._state[key]
-        for i, (k, _) in enumerate(self._ITEMS):
-            border_left = (
-                f"border-left: 1px solid {T['rule']};" if i else "border-left: none;"
-            )
-            self._buttons[k].setStyleSheet(
-                self._style(active=self._state[k], border_left=border_left)
-            )
-        self.layers_changed.emit(dict(self._state))
+        self._restyle()
+        self.toggled.emit(key, self._state[key])
+
+    # --- Public API -----------------------------------------------------
+
+    def has(self, key: str) -> bool:
+        return key in self._state
+
+    def is_active(self, key: str) -> bool:
+        return self._state.get(key, False)
+
+    def set_active(self, key: str, active: bool) -> None:
+        """Set a button's state without emitting ``toggled``."""
+        if key not in self._state:
+            return
+        self._state[key] = bool(active)
+        self._restyle()
 
     def set_state(self, state: dict) -> None:
-        """Bulk update — only known keys are applied, others left alone."""
+        """Bulk update — only known keys are applied; no signal emitted."""
         for k in self._state:
             if k in state:
                 self._state[k] = bool(state[k])
-        for i, (k, _) in enumerate(self._ITEMS):
-            border_left = (
-                f"border-left: 1px solid {T['rule']};" if i else "border-left: none;"
-            )
-            self._buttons[k].setStyleSheet(
-                self._style(active=self._state[k], border_left=border_left)
-            )
+        self._restyle()

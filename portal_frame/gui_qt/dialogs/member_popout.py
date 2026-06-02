@@ -340,11 +340,16 @@ class MemberPopout(QDialog):
                      f"x = {x:.3f} m")
         else:
             label = f"{dtype} = {vals[0]:.2f} {unit}\nx = {x:.3f} m"
+        # Flip label to the left when cursor is near the right edge so the
+        # annotation stays within the axes bounds.
+        near_right = (x / max(L, 1e-6)) > 0.65
+        x_offset = -8 if near_right else 8
+        h_align = "right" if near_right else "left"
         ann = self._ax.annotate(
             label,
             xy=(x, vals[0]), xycoords="data",
-            xytext=(8, 12), textcoords="offset points",
-            color=_FG, fontsize=9,
+            xytext=(x_offset, 12), textcoords="offset points",
+            ha=h_align, color=_FG, fontsize=9,
             bbox=dict(boxstyle="round,pad=0.3", facecolor=_BG,
                       edgecolor=_FG_DIM, alpha=0.85),
         )

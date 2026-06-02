@@ -304,10 +304,17 @@ class FrameTab(QWidget):
 
     def _estimate_raf_length(self) -> float:
         span = max(self.span.value(), 0.5)
-        pitch = math.radians(max(self.pitch_l.value(), 0.1))
+        pitch_l = math.radians(max(self.pitch_l.value(), 0.1))
         if self.roof_type.value() == "mono":
-            return span / max(math.cos(pitch), 0.01)
-        return (span / 2.0) / max(math.cos(pitch), 0.01)
+            return span / max(math.cos(pitch_l), 0.01)
+        # Asymmetric-safe: compute exact left-rafter length from actual apex_x.
+        # span/2 is only correct when pitch_l == pitch_r; using it for asymmetric
+        # gables causes validate_layout_length to throw inside _apply_stiffener_segments.
+        pitch_r = math.radians(max(self.pitch_r.value(), 0.1))
+        tan_l = math.tan(pitch_l)
+        tan_r = math.tan(pitch_r)
+        apex_x = (span * tan_r / (tan_l + tan_r)) if (tan_l + tan_r) > 1e-9 else span / 2.0
+        return apex_x / max(math.cos(pitch_l), 0.01)
 
     def _radio_value(self) -> tuple[str, str]:
         """Return (left_base, right_base) as strings: 'pinned', 'fixed', or 'partial'."""

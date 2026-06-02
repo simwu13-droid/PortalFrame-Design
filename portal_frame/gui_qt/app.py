@@ -5,16 +5,12 @@ FrameCanvas on the right shows live geometry + force diagrams.
 """
 from __future__ import annotations
 
-import json
-import os
 import sys
 
 from PySide6.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve
-from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
-    QFileDialog,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -34,21 +30,18 @@ from portal_frame.gui_qt.widgets.fs.button import FsBtnPrimary
 from portal_frame.gui_qt.widgets.fs.tokens import T
 
 from portal_frame.gui_qt.persistence import (
-    collect_config_qt,
-    apply_config_qt,
-    add_recent_qt,
-    load_recent_qt,
     write_last_session_qt,
     try_restore_qt,
 )
 
+from portal_frame.gui_qt import file_io as _file_io
 from portal_frame.gui_qt.analysis_runner import (
+    build_rail_data,
     build_request,
-    compute_member_aggregations,
+    run_design_checks,
     run_pynite_analysis,
 )
-from portal_frame.io.reactions_csv import write_reactions_csv
-from portal_frame.io.spacegass_writer import SpaceGassWriter
+from portal_frame.gui_qt.shell import morph_controller as _morph
 from portal_frame.gui_qt.canvas.frame_canvas import FrameCanvas
 from portal_frame.gui_qt.tabs.combos_tab import CombosTab
 from portal_frame.gui_qt.tabs.crane_tab import CraneTab
@@ -73,11 +66,11 @@ RESULTS_RAIL_MIN_WIDTH = 280
 
 
 class PortalFrameQtApp(QMainWindow):
-    """Top-level window for the Qt port. M2 vertical slice."""
+    """Top-level Qt window for the Portal Frame Generator."""
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("Portal Frame Generator — Qt (M2)")
+        self.setWindowTitle("Portal Frame Generator")
         self.resize(1400, 900)
 
         self._sections = load_all_sections()
@@ -86,6 +79,13 @@ class PortalFrameQtApp(QMainWindow):
         # FsSelect already drops no-op setCurrentIndex calls, but this is
         # defense-in-depth so a future FsSelect change can't trigger a loop.
         self._syncing_case = False
+
+        # Sentinel state — initialized before _build_menu so that signal
+        # handlers wired during construction never hit AttributeError.
+        self._last_output = None
+        self._last_request = None
+        self._summary_by_role: dict = {}
+        self._highlight_role: str | None = None
 
         self._build_menu()
         self._build_central()
@@ -103,11 +103,6 @@ class PortalFrameQtApp(QMainWindow):
         self.member_banner.closed.connect(
             lambda: self._set_highlight("")
         )
-        # Stores the role_id currently highlighted (or None).
-        self._highlight_role: str | None = None
-        # Lookup table populated after each successful analysis.
-        self._summary_by_role: dict = {}
-
         # Deferred auto-restore so all tab signals are wired before widgets change.
         # Suppressed if an explicit config is loaded before the event loop fires.
         self._should_auto_restore = True
@@ -199,7 +194,7 @@ class PortalFrameQtApp(QMainWindow):
         cw.addWidget(self.chrome)
 
         self.canvas = FrameCanvas(center_wrap)
-        self.chrome.layers_changed.connect(self.canvas.set_layers)
+        self.chrome.layers_changed.connect(self._on_layers_changed)
         self.chrome.util_changed.connect(self.canvas.set_util_mode)
         self.chrome.results_toggled.connect(self._on_results_toggle)
         # Bug #2: wire new chrome toolbar signals
@@ -359,25 +354,19 @@ class PortalFrameQtApp(QMainWindow):
                 break
             i += 1
         self.case_selector.blockSignals(False)
-        had_output = getattr(self, "_last_output", None) is not None
+        had_output = self._last_output is not None
         self._last_output = None
         # State-machine: if there was an analysis output, mark RESULTS STALE
         # and re-enable the Analyse button labelled "Re-analyse"; otherwise
         # leave it at the idle "Analyse" baseline.
-        if getattr(self, "analyse_btn", None) is not None:
-            self.analyse_btn.setEnabled(True)
-            self.analyse_btn.setText("Re-analyse" if had_output else "Analyse")
-        if getattr(self, "top_bar", None) is not None:
-            self.top_bar.set_status("stale" if had_output else "idle")
-        # Fix 11: SpaceGass export stays available — it only needs _last_request
-        # (set on every render), not a FEM solve. Only CSV needs analysis output.
-        if getattr(self, "_export_csv_action", None) is not None:
-            self._export_csv_action.setEnabled(False)
-        if getattr(self, "combos_tab", None) is not None:
-            self.combos_tab.clear_combos()
-        # Chunk 8: clear member badges and reset highlight when results go stale.
-        if getattr(self, "member_badges", None) is not None:
-            self.member_badges.clear()
+        self.analyse_btn.setEnabled(True)
+        self.analyse_btn.setText("Re-analyse" if had_output else "Analyse")
+        self.top_bar.set_status("stale" if had_output else "idle")
+        # SpaceGass export stays available — it only needs _last_request.
+        # Only CSV export needs analysis output.
+        self._export_csv_action.setEnabled(False)
+        self.combos_tab.clear_combos()
+        self.member_badges.clear()
         self._summary_by_role = {}
         self._highlight_role = None
 
@@ -487,12 +476,6 @@ class PortalFrameQtApp(QMainWindow):
                 **self.gravity_tab.get_inputs(),
                 **self.deflection_tab.get_inputs(),
             }
-            supports = SupportCondition(
-                left_base=inputs["left_base"],
-                right_base=inputs["right_base"],
-                fixity_percent=inputs["fixity_percent"],
-                sls_partial_only=inputs["sls_partial_only"],
-            )
             opt_inputs = build_optimiser_inputs(
                 span=inputs["span"],
                 eave_height=inputs["eave_height"],
@@ -513,7 +496,7 @@ class PortalFrameQtApp(QMainWindow):
                 canopy_right=inputs.get("canopy_right"),
                 column_layout=inputs.get("column_layout"),
                 rafter_layout=inputs.get("rafter_layout"),
-                supports=supports,
+                supports=self._build_supports(inputs),
                 sls_apex_ratio_wind=inputs.get("apex_limit_wind", 180),
                 sls_apex_ratio_eq=inputs.get("apex_limit_eq", 360),
                 sls_drift_ratio_wind=inputs.get("drift_limit_wind", 150),
@@ -601,164 +584,57 @@ class PortalFrameQtApp(QMainWindow):
                            initial_case=initial_case)
         dlg.show()
 
-    # --- Chunk 9: gable ↔ mono morph helpers ----------------------------
-
-    def _build_topology_for(self, roof_type: str) -> "FrameTopology":
-        """Build a 5-node FrameTopology for the given roof_type using current inputs.
-
-        For "mono", a synthetic 5-node topology is returned where node 3
-        (the apex) is placed at the same position as node 4 (right eave top),
-        i.e. (span, ridge_height). This makes the gable→mono morph a clean
-        n-to-n node interpolation: as t → 1.0 the apex slides right and down
-        to meet the right column top.
-        """
-        from portal_frame.models.geometry import Node, Member, FrameTopology
-
-        inputs = self.frame_tab.get_inputs()
-        import math
-        span = float(inputs.get("span", 20.0))
-        eave = float(inputs.get("eave_height", 6.0))
-        pitch_deg = float(inputs.get("roof_pitch", 10.0))
-        pitch2_deg = inputs.get("roof_pitch_2")
-        col_sec = inputs.get("column_section", "")
-        raf_sec = inputs.get("rafter_section", "")
-
-        if roof_type == "gable":
-            p1 = math.radians(pitch_deg)
-            p2 = math.radians(float(pitch2_deg) if pitch2_deg is not None else pitch_deg)
-            t1, t2 = math.tan(p1), math.tan(p2)
-            apex_x = span * t2 / (t1 + t2) if (t1 + t2) > 1e-9 else span / 2.0
-            ridge = eave + apex_x * t1
-            nodes = {
-                1: Node(1, 0.0, 0.0),
-                2: Node(2, 0.0, eave),
-                3: Node(3, apex_x, ridge),
-                4: Node(4, span, eave),
-                5: Node(5, span, 0.0),
-            }
-        else:  # mono — degenerate 5-node: apex = right-eave-top so morph is clean
-            p1 = math.radians(pitch_deg)
-            ridge = eave + span * math.tan(p1)
-            nodes = {
-                1: Node(1, 0.0, 0.0),
-                2: Node(2, 0.0, eave),
-                3: Node(3, span, ridge),   # apex coincides with right column top
-                4: Node(4, span, ridge),   # right eave top (same as apex)
-                5: Node(5, span, 0.0),
-            }
-        members = {
-            1: Member(1, 1, 2, 1, role="column"),
-            2: Member(2, 2, 3, 2, role="rafter"),
-            3: Member(3, 3, 4, 2, role="rafter"),
-            4: Member(4, 4, 5, 1, role="column"),
-        }
-        topo = FrameTopology(nodes=nodes, members=members)
-        topo.section_assignments = {1: col_sec, 2: raf_sec}
-        return topo
-
-    def _interp_topology(self, g_gable: "FrameTopology", g_mono: "FrameTopology", t: float) -> "FrameTopology":
-        """Return a FrameTopology whose node positions are linearly blended.
-
-        Both topologies must have the same node IDs (5-node canonical form).
-        t=0.0 → gable geometry, t=1.0 → mono geometry.
-        """
-        from portal_frame.models.geometry import Node, Member, FrameTopology
-
-        def lerp(a: float, b: float) -> float:
-            return a + (b - a) * t
-
-        blended_nodes = {}
-        for nid, gn in g_gable.nodes.items():
-            mn = g_mono.nodes[nid]
-            blended_nodes[nid] = Node(nid, lerp(gn.x, mn.x), lerp(gn.y, mn.y), lerp(gn.z, mn.z))
-
-        # Members and section assignments come from the gable topology (stable).
-        topo = FrameTopology(nodes=blended_nodes, members=dict(g_gable.members))
-        topo.section_assignments = dict(g_gable.section_assignments)
-        return topo
+    # --- Gable ↔ mono morph (logic in shell/morph_controller.py) ----------
 
     def _on_roof_type_morph(self, new_type: str) -> None:
-        """Handle roof type toggle by starting the morph animation.
-
-        Clears overlays and badges immediately, then delegates geometry
-        interpolation to the canvas morph engine. _on_render is deferred
-        until morph_finished fires.
-        """
-        # Signal order in frame_tab._on_roof_type_changed:
-        #   1. roof_type_changed emitted  ← this slot fires first
-        #   2. render_requested emitted   ← _on_render fires second (fine — the
-        #      morph animation will overwrite that render within milliseconds)
-        #
-        # Clear overlays and stale results so the morph plays on a clean canvas.
-        self.canvas.set_util_mode("off")
-        if getattr(self, "member_badges", None) is not None:
-            self.member_badges.clear()
-        self._clear_stale_results()
-
-        # Build the two endpoint topologies (5-node each for clean n-to-n interp).
-        try:
-            self.canvas._morph_geom = {
-                "gable":     self._build_topology_for("gable"),
-                "mono":      self._build_topology_for("mono"),
-                "interp_fn": self._interp_topology,
-            }
-        except Exception:
-            # If topology build fails (e.g. bad inputs), fall through to normal render.
-            self._on_render()
-            return
-
-        self._morph_pending = True
-        self.canvas.start_morph(to_mono=(new_type == "mono"))
+        _morph.on_roof_type_morph(self, new_type)
 
     def _on_morph_finished(self) -> None:
-        """Called when the morph animation completes.
+        _morph.on_morph_finished(self)
 
-        Fires _on_render to rebuild the real topology (with crane brackets,
-        canopies, stiffener splits etc.) and re-populate overlays.
-        Guard ensures this only acts when we triggered the morph.
-        """
-        if not self._morph_pending:
-            return
-        self._morph_pending = False
-        # Clear the morph geom cache so _render_morph_frame is a no-op
-        # if it fires again spuriously.
-        self.canvas._morph_geom = None
-        self._on_render()
+    # --- Request-building helpers -----------------------------------------
+
+    def _build_supports(self, inputs: dict) -> SupportCondition:
+        return SupportCondition(
+            left_base=inputs["left_base"],
+            right_base=inputs["right_base"],
+            fixity_percent=inputs["fixity_percent"],
+            sls_partial_only=inputs["sls_partial_only"],
+        )
+
+    def _collect_build_request_kwargs(self, inputs: dict) -> dict:
+        """Shared kwargs for build_request() from frame + gravity inputs."""
+        kwargs = dict(
+            span=inputs["span"],
+            eave_height=inputs["eave_height"],
+            roof_pitch=inputs["roof_pitch"],
+            roof_pitch_2=inputs["roof_pitch_2"],
+            roof_type=inputs.get("roof_type", "gable"),
+            bay_spacing=inputs["bay_spacing"],
+            column_section_name=inputs["column_section"],
+            rafter_section_name=inputs["rafter_section"],
+            sections=self._sections,
+            dead_load_roof=inputs["dead_load_roof"],
+            dead_load_wall=inputs["dead_load_wall"],
+            live_load_roof=inputs["live_load_roof"],
+            wind_cases=self.wind_tab.get_wind_cases(),
+            earthquake=self.eq_tab.get_inputs(),
+            crane=self.crane_tab.get_inputs(),
+            canopy_left=inputs.get("canopy_left"),
+            canopy_right=inputs.get("canopy_right"),
+            supports=self._build_supports(inputs),
+        )
+        if "column_layout" in inputs:
+            kwargs["column_layout"] = inputs["column_layout"]
+            kwargs["rafter_layout"] = inputs["rafter_layout"]
+        return kwargs
 
     def _on_render(self) -> None:
         try:
             inputs = {**self.frame_tab.get_inputs(), **self.gravity_tab.get_inputs()}
-            supports = SupportCondition(
-                left_base=inputs["left_base"],
-                right_base=inputs["right_base"],
-                fixity_percent=inputs["fixity_percent"],
-                sls_partial_only=inputs["sls_partial_only"],
-            )
-            build_request_kwargs = dict(
-                span=inputs["span"],
-                eave_height=inputs["eave_height"],
-                roof_pitch=inputs["roof_pitch"],
-                roof_pitch_2=inputs["roof_pitch_2"],
-                roof_type=inputs.get("roof_type", "gable"),
-                bay_spacing=inputs["bay_spacing"],
-                column_section_name=inputs["column_section"],
-                rafter_section_name=inputs["rafter_section"],
-                sections=self._sections,
-                dead_load_roof=inputs["dead_load_roof"],
-                dead_load_wall=inputs["dead_load_wall"],
-                live_load_roof=inputs["live_load_roof"],
-                wind_cases=self.wind_tab.get_wind_cases(),
-                earthquake=self.eq_tab.get_inputs(),
-                crane=self.crane_tab.get_inputs(),
-                canopy_left=inputs.get("canopy_left"),
-                canopy_right=inputs.get("canopy_right"),
-                supports=supports,
-            )
-            if "column_layout" in inputs:
-                build_request_kwargs["column_layout"] = inputs["column_layout"]
-                build_request_kwargs["rafter_layout"] = inputs["rafter_layout"]
-            req = build_request(**build_request_kwargs)
-            self._clear_stale_results()
+            if self._last_output is not None:
+                self._clear_stale_results()
+            req = build_request(**self._collect_build_request_kwargs(inputs))
             # Stash request BEFORE rendering so wind arrows are available
             # immediately when the user selects a wind case without running analysis.
             self.canvas.set_last_request(req)
@@ -769,6 +645,8 @@ class PortalFrameQtApp(QMainWindow):
             self._populate_unfactored_cases(req.load_input)
             self.canvas.set_geometry_inputs(inputs)
             self.canvas.render_topology(req.topology)
+            # Show white M-number badges at each member midpoint immediately.
+            self._update_pre_analysis_badges(req, inputs.get("roof_type", "gable"))
             self.statusBar().showMessage(
                 f"Rendered: span={inputs['span']} m  eave={inputs['eave_height']} m"
             )
@@ -776,121 +654,23 @@ class PortalFrameQtApp(QMainWindow):
             self.statusBar().showMessage(f"Render failed: {e}")
 
     def _on_analyse(self) -> None:
+        import traceback
         self._clear_stale_results()
-        # State: analysing — disable button, show pill in steel-04.
-        if getattr(self, "analyse_btn", None) is not None:
-            self.analyse_btn.setEnabled(False)
-            self.analyse_btn.setText("Analysing…")
-        if getattr(self, "top_bar", None) is not None:
-            self.top_bar.set_status("analysing")
+        self.analyse_btn.setEnabled(False)
+        self.analyse_btn.setText("Analysing…")
+        self.top_bar.set_status("analysing")
         try:
             inputs = {
                 **self.frame_tab.get_inputs(),
                 **self.gravity_tab.get_inputs(),
                 **self.deflection_tab.get_inputs(),
             }
-            supports = SupportCondition(
-                left_base=inputs["left_base"],
-                right_base=inputs["right_base"],
-                fixity_percent=inputs["fixity_percent"],
-                sls_partial_only=inputs["sls_partial_only"],
-            )
-            build_request_kwargs = dict(
-                span=inputs["span"],
-                eave_height=inputs["eave_height"],
-                roof_pitch=inputs["roof_pitch"],
-                roof_pitch_2=inputs["roof_pitch_2"],
-                roof_type=inputs.get("roof_type", "gable"),
-                bay_spacing=inputs["bay_spacing"],
-                column_section_name=inputs["column_section"],
-                rafter_section_name=inputs["rafter_section"],
-                sections=self._sections,
-                dead_load_roof=inputs["dead_load_roof"],
-                dead_load_wall=inputs["dead_load_wall"],
-                live_load_roof=inputs["live_load_roof"],
-                wind_cases=self.wind_tab.get_wind_cases(),
-                earthquake=self.eq_tab.get_inputs(),
-                crane=self.crane_tab.get_inputs(),
-                canopy_left=inputs.get("canopy_left"),
-                canopy_right=inputs.get("canopy_right"),
-                supports=supports,
-            )
-            if "column_layout" in inputs:
-                build_request_kwargs["column_layout"] = inputs["column_layout"]
-                build_request_kwargs["rafter_layout"] = inputs["rafter_layout"]
-            req = build_request(**build_request_kwargs)
+            req = build_request(**self._collect_build_request_kwargs(inputs))
             self._last_request = req
             self.canvas.set_geometry_inputs(inputs)
             self.canvas.render_topology(req.topology)
             output = run_pynite_analysis(req)
-
-            # Imported lazily — cfs_check pulls in openpyxl + the span-table
-            # workbook (~0.2 s), kept off the app-startup path.
-            from portal_frame.standards.cfs_check import check_all_members
-            from portal_frame.standards.serviceability import (
-                check_apex_deflection,
-                check_eave_drift,
-                check_canopy_tip_deflection,
-            )
-
-            # Compute ULS design checks per member
-            try:
-                col_Le = inputs.get("col_Le", req.eave_height)
-                raf_Le = inputs.get("raf_Le", 1.5)
-                output.design_checks = check_all_members(
-                    req.topology,
-                    output.uls_envelope_curves,
-                    req.column_section,
-                    req.rafter_section,
-                    L_col=col_Le,
-                    L_raf=raf_Le,
-                    combo_results=output.combo_results or None,
-                )
-            except Exception:
-                output.design_checks = []
-
-            # Compute SLS checks (apex deflection + eave drift)
-            try:
-                sls_checks = []
-                sls_checks.extend(
-                    check_apex_deflection(
-                        req.topology,
-                        output.combo_results,
-                        output.combo_descriptions,
-                        limit_ratio_wind=inputs.get("apex_limit_wind", 180),
-                        limit_ratio_eq=inputs.get("apex_limit_eq", 360),
-                    )
-                )
-                sls_checks.extend(
-                    check_eave_drift(
-                        req.topology,
-                        output.combo_results,
-                        output.combo_descriptions,
-                        limit_ratio_wind=inputs.get("drift_limit_wind", 150),
-                        limit_ratio_eq=inputs.get("drift_limit_eq", 300),
-                    )
-                )
-                # Canopy tip deflection for each enabled canopy side.
-                for side in ("left", "right"):
-                    if req.topology.has_canopy(side):
-                        for is_eq in (False, True):
-                            ratio = (inputs["canopy_tip_ratio_eq"] if is_eq
-                                     else inputs["canopy_tip_ratio_wind"])
-                            try:
-                                sls_checks.append(check_canopy_tip_deflection(
-                                    output.combo_results,
-                                    output.combo_descriptions,
-                                    req.topology,
-                                    side=side,
-                                    ratio=ratio,
-                                    is_eq=is_eq,
-                                ))
-                            except Exception:
-                                pass
-                output.sls_checks = sls_checks
-            except Exception:
-                output.sls_checks = []
-
+            run_design_checks(output, req, inputs)
             self.canvas.set_analysis_output(output)
             # Fix 1: use shared helper — no duplication.
             self.canvas.set_last_request(req)
@@ -903,10 +683,8 @@ class PortalFrameQtApp(QMainWindow):
                 self._animate_rail(RESULTS_RAIL_DEFAULT_WIDTH)
                 if getattr(self, "chrome", None) is not None:
                     self.chrome.set_results_open(True)
-            if getattr(self, "_export_spacegass_action", None) is not None:
-                self._export_spacegass_action.setEnabled(True)
-            if getattr(self, "_export_csv_action", None) is not None:
-                self._export_csv_action.setEnabled(True)
+            self._export_spacegass_action.setEnabled(True)
+            self._export_csv_action.setEnabled(True)
             self._populate_case_selector(output)
             first_case = next(iter(output.case_results))
             reactions = output.case_results[first_case].reactions
@@ -919,21 +697,15 @@ class PortalFrameQtApp(QMainWindow):
             self.statusBar().showMessage(
                 f"Analysed ({first_case}): " + "  ".join(parts)
             )
-            # Success: pin button to "Analysed ✓" disabled; pill = complete;
-            # hide the empty-state overlay.
-            if getattr(self, "analyse_btn", None) is not None:
-                self.analyse_btn.setEnabled(False)
-                self.analyse_btn.setText("Analysed ✓")
-            if getattr(self, "top_bar", None) is not None:
-                self.top_bar.set_status("complete")
+            self.analyse_btn.setEnabled(False)
+            self.analyse_btn.setText("Analysed ✓")
+            self.top_bar.set_status("complete")
         except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
             self.statusBar().showMessage(f"Analyse failed: {e}")
-            # Failure: re-enable so the user can retry; pill back to idle.
-            if getattr(self, "analyse_btn", None) is not None:
-                self.analyse_btn.setEnabled(True)
-                self.analyse_btn.setText("Analyse")
-            if getattr(self, "top_bar", None) is not None:
-                self.top_bar.set_status("idle")
+            self.analyse_btn.setEnabled(True)
+            self.analyse_btn.setText("Analyse")
+            self.top_bar.set_status("idle")
 
     def _populate_case_selector(self, output) -> None:
         """Add combo cases to the case selector after a successful analysis.
@@ -1060,6 +832,12 @@ class PortalFrameQtApp(QMainWindow):
             self.chrome.set_load_case(current)
             self.chrome.set_description(self._description_for_case(current))
 
+    def _on_layers_changed(self, state: dict) -> None:
+        """Forward layer state to canvas and update member badge visibility."""
+        self.canvas.set_layers(state)
+        if getattr(self, "member_badges", None) is not None:
+            self.member_badges.set_visible_all(state.get("members", True))
+
     def _on_results_toggle(self) -> None:
         """Show/hide the right-side results rail (animated)."""
         if getattr(self, "right_rail", None) is None:
@@ -1147,233 +925,101 @@ class PortalFrameQtApp(QMainWindow):
             banner.hide_soon()
 
     def _populate_results_rail(self, output, req, inputs) -> None:
-        """Build aggregations + envelope + SLS data and push to the rail.
-
-        Extracted from `_on_analyse` so the wiring stays readable. Never
-        raises — populates an empty rail on failure so the user still sees
-        the panel.
-        """
+        """Push analysis results to the rail and badge overlays."""
         try:
-            x_mid_by_member = {
-                m_id: 0.5 * (
-                    req.topology.nodes[m.node_start].x
-                    + req.topology.nodes[m.node_end].x
-                )
-                for m_id, m in req.topology.members.items()
-            }
-            apex_nid = max(
-                req.topology.nodes,
-                key=lambda nid: req.topology.nodes[nid].y,
-            )
-            apex_x = req.topology.nodes[apex_nid].x
-            aggs = compute_member_aggregations(
-                output, x_mid_by_member, apex_x,
-                roof_type=inputs.get("roof_type", "gable"),
-            )
+            aggs, envelope_pills, sls = build_rail_data(output, req, inputs)
+            self.right_rail.set_output(aggs, envelope_pills, sls, stale=False)
 
-            env = output.uls_envelope or {}
-            envelope_pills: list[dict] = []
-            for key, label in [
-                ("M_max", "Max M+"),
-                ("M_min", "Max M−"),
-                ("V_max", "Max V"),
-                ("N_min", "Max N(c)"),
-            ]:
-                e = env.get(key)
-                if e is None:
-                    continue
-                envelope_pills.append({
-                    "label": label,
-                    "value": f"{e.value:+.1f}",
-                    "unit": "kN" if key.startswith(("V", "N")) else "kNm",
-                    "combo": (f"{e.combo_name} · M{e.member_id} "
-                              f"@ {e.position_pct:.0f}%"),
-                })
-
-            sls: list[dict] = []
-            for c in output.sls_checks or []:
-                if c.metric == "apex_dy":
-                    label = "Apex δy"
-                elif c.metric == "drift":
-                    label = "Eave drift"
-                else:
-                    label = "Canopy tip"
-                sls.append({
-                    "label": label,
-                    "case": (c.category or "wind").upper(),
-                    "value_mm": c.deflection_mm,
-                    "limit_text": f"{c.reference_symbol}/{c.ratio}",
-                    "ratio": c.util,
-                })
-
-            self.right_rail.set_output(aggs, envelope_pills, sls,
-                                       stale=False)
-
-            # --- Chunk 8: populate canvas badges -------------------------
-            # Badges go on M1-M4 (parent roles) only — not M5+ sub-entries,
-            # which would clutter the canvas.  Average midpoints across all
-            # sub-checks so the badge sits at the visual centre of the full
-            # logical member when varies-along-beam is ON.
-            parent_aggs = [s for s in aggs if not s.is_sub]
+            badge_aggs = [s for s in aggs if not s.is_header]
             midpoints: dict[str, tuple[float, float]] = {}
-            for s in parent_aggs:
+            for s in badge_aggs:
                 if not s.sub_checks:
                     continue
-                pts: list[tuple[float, float]] = []
-                for sc in s.sub_checks:
-                    try:
-                        m = req.topology.members[sc.member_id]
-                        ns = req.topology.nodes
-                        pts.append((
-                            0.5 * (ns[m.node_start].x + ns[m.node_end].x),
-                            0.5 * (ns[m.node_start].y + ns[m.node_end].y),
-                        ))
-                    except (KeyError, AttributeError):
-                        pass
-                if pts:
+                try:
+                    sc = s.sub_checks[0]
+                    m = req.topology.members[sc.member_id]
+                    ns = req.topology.nodes
                     midpoints[s.role_id] = (
-                        sum(p[0] for p in pts) / len(pts),
-                        sum(p[1] for p in pts) / len(pts),
+                        0.5 * (ns[m.node_start].x + ns[m.node_end].x),
+                        0.5 * (ns[m.node_start].y + ns[m.node_end].y),
                     )
-            if getattr(self, "member_badges", None) is not None:
-                self.member_badges.set_summaries(parent_aggs, midpoints)
+                except (KeyError, AttributeError):
+                    pass
+            self.member_badges.set_summaries(badge_aggs, midpoints)
+            self.member_badges.set_visible_all(
+                self.chrome.layer_state().get("members", True))
             self._summary_by_role = {s.role_id: s for s in aggs}
 
         except (KeyError, AttributeError, ValueError, TypeError) as exc:
-            # Don't let an expected data-shape error abort the analysis
-            # flow — log so genuine bugs aren't silently swallowed, then
-            # fall back to an empty rail. Other exception types
-            # (AssertionError etc.) propagate.
-            print(f"[results-rail] populate failed: {exc!r}",
-                  file=sys.stderr)
+            print(f"[results-rail] populate failed: {exc!r}", file=sys.stderr)
             try:
                 self.right_rail.set_output([], [], [], stale=False)
             except Exception:
                 pass
+
+    def _update_pre_analysis_badges(self, req, roof_type: str = "gable") -> None:
+        """Show white M-number badges at each member midpoint (pre-analysis).
+
+        Mirrors the role-classification order used by compute_member_aggregations
+        so M1-Mn labels stay consistent between pre- and post-analysis states.
+        Called at the end of every _on_render so badges appear immediately after
+        the topology is drawn, before the user runs analysis.
+        """
+        if getattr(self, "member_badges", None) is None:
+            return
+        from portal_frame.gui_qt.analysis_runner import LogicalMemberSummary  # noqa: F401
+
+        topo = req.topology
+        ns = topo.nodes
+
+        apex_nid = max(ns, key=lambda nid: ns[nid].y)
+        apex_x = ns[apex_nid].x
+
+        def _x_mid(m):
+            return 0.5 * (ns[m.node_start].x + ns[m.node_end].x)
+
+        def _y_mid(m):
+            return 0.5 * (ns[m.node_start].y + ns[m.node_end].y)
+
+        def _is_col(m): return (m.role or "").startswith("col")
+        def _is_raf(m): return (m.role or "").startswith("raf")
+        def _side(m): return "L" if _x_mid(m) < apex_x else "R"
+
+        roles = [("col", "L"), ("raf", "L")]
+        if roof_type != "mono":
+            roles.append(("raf", "R"))
+        roles.append(("col", "R"))
+
+        midpoints: dict[str, tuple[float, float]] = {}
+        seq = 1
+        for role_type, side in roles:
+            pred = _is_col if role_type == "col" else _is_raf
+            members_in_role = sorted(
+                [m for m in topo.members.values() if pred(m) and _side(m) == side],
+                key=lambda m: m.id,
+            )
+            for m in members_in_role:
+                midpoints[f"M{seq}"] = (_x_mid(m), _y_mid(m))
+                seq += 1
+
+        self.member_badges.set_placeholder_badges(midpoints)
+        members_visible = self.chrome.layer_state().get("members", True)
+        self.member_badges.set_visible_all(members_visible)
 
     def _on_combo_selected_in_tab(self, name: str) -> None:
         idx = self.case_selector.findText(name, Qt.MatchFlag.MatchStartsWith)
         if idx >= 0:
             self.case_selector.setCurrentIndex(idx)
 
-    # --- File menu handlers ---------------------------------------------
+    # --- File menu handlers (logic in gui_qt/file_io.py) ----------------
 
-    def _on_open(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Open Configuration", "", "JSON (*.json)")
-        if path:
-            self._open_recent(path)
-
-    def _on_save_as(self) -> None:
-        span_text = self.frame_tab.span.text()
-        default_name = f"portal_{span_text}m.json"
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Save Configuration", default_name, "JSON (*.json)")
-        if not path:
-            return
-        cfg = collect_config_qt(self)
-        try:
-            with open(path, "w") as f:
-                json.dump(cfg, f, indent=2)
-            add_recent_qt(path)
-            self._current_path = path
-            self.statusBar().showMessage(f"Saved: {os.path.basename(path)}")
-        except OSError as e:
-            self.statusBar().showMessage(f"Save failed: {e}")
-
-    def _on_save(self) -> None:
-        if not getattr(self, "_current_path", None):
-            return self._on_save_as()
-        cfg = collect_config_qt(self)
-        try:
-            with open(self._current_path, "w") as f:
-                json.dump(cfg, f, indent=2)
-            add_recent_qt(self._current_path)
-            self.statusBar().showMessage(
-                f"Saved: {os.path.basename(self._current_path)}")
-        except OSError as e:
-            self.statusBar().showMessage(f"Save failed: {e}")
-
-    def _open_recent(self, path: str) -> None:
-        self._should_auto_restore = False  # explicit load suppresses deferred restore
-        try:
-            with open(path, "r") as f:
-                cfg = json.load(f)
-            apply_config_qt(self, cfg)
-            add_recent_qt(path)
-            self._current_path = path
-            self.statusBar().showMessage(f"Loaded: {os.path.basename(path)}")
-            self._on_render()
-        except Exception as e:  # noqa: BLE001
-            self.statusBar().showMessage(f"Open failed: {e}")
-
-    def _on_export_spacegass(self) -> None:
-        """Export to SpaceGass v14 .txt format using SpaceGassWriter."""
-        if not getattr(self, "_last_request", None):
-            self.statusBar().showMessage("Export failed: render frame first")
-            return
-        span_text = self.frame_tab.span.text()
-        eave_text = self.frame_tab.eave.text()
-        default_name = f"portal_{span_text}m_{eave_text}m.txt"
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Export to SpaceGass",
-            default_name, "SpaceGass v14 (*.txt)")
-        if not path:
-            return
-        try:
-            req = self._last_request
-            writer = SpaceGassWriter(
-                topology=req.topology,
-                column_section=req.column_section,
-                rafter_section=req.rafter_section,
-                supports=req.supports,
-                loads=req.load_input,
-                span=req.span,
-                eave_height=req.eave_height,
-                roof_pitch=req.roof_pitch,
-                bay_spacing=req.bay_spacing,
-                geometry=None,
-            )
-            text = writer.write()
-            with open(path, "w") as f:
-                f.write(text)
-            self.statusBar().showMessage(
-                f"Exported: {os.path.basename(path)}")
-        except Exception as e:  # noqa: BLE001
-            self.statusBar().showMessage(f"Export failed: {e}")
-
-    def _on_export_csv(self) -> None:
-        """Export reactions to CSV using write_reactions_csv."""
-        if not getattr(self, "_last_output", None):
-            self.statusBar().showMessage("Export failed: run analysis first")
-            return
-        span_text = self.frame_tab.span.text()
-        eave_text = self.frame_tab.eave.text()
-        default_name = f"reactions_{span_text}m_{eave_text}m.csv"
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Export Reactions CSV", default_name, "CSV (*.csv)")
-        if not path:
-            return
-        try:
-            write_reactions_csv(path, self._last_output)
-            self.statusBar().showMessage(
-                f"Exported: {os.path.basename(path)}")
-        except Exception as e:  # noqa: BLE001
-            self.statusBar().showMessage(f"Export failed: {e}")
-
-    def _refresh_recent_menu(self) -> None:
-        self._recent_menu.clear()
-        recent = load_recent_qt()
-        if not recent:
-            act = QAction("(no recent files)", self)
-            act.setEnabled(False)
-            self._recent_menu.addAction(act)
-            return
-        for path in recent:
-            act = QAction(os.path.basename(path), self)
-            act.setToolTip(path)
-            act.triggered.connect(lambda _, p=path: self._open_recent(p))
-            self._recent_menu.addAction(act)
+    def _on_open(self) -> None:               _file_io.on_open(self)
+    def _on_save_as(self) -> None:            _file_io.on_save_as(self)
+    def _on_save(self) -> None:               _file_io.on_save(self)
+    def _open_recent(self, path: str) -> None: _file_io.open_recent(self, path)
+    def _on_export_spacegass(self) -> None:   _file_io.on_export_spacegass(self)
+    def _on_export_csv(self) -> None:         _file_io.on_export_csv(self)
+    def _refresh_recent_menu(self) -> None:   _file_io.refresh_recent_menu(self)
 
     # --- Lifecycle ------------------------------------------------------
 

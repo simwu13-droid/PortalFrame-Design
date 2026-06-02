@@ -2,16 +2,23 @@
 from __future__ import annotations
 
 from portal_frame.gui_qt.canvas.frame_render import _member_color
-from portal_frame.models.geometry import Member
+from portal_frame.gui_qt.section_colors import color_for_section
 
 
-def test_canopy_member_gets_canopy_tint():
-    col = _member_color(Member(1, 1, 2, 1, role="column"), 0.0, 0.0,
-                        "#col", "#raf")
-    can = _member_color(Member(2, 2, 3, 2, role="canopy"), 0.0, 5.0,
-                        "#col", "#raf")
-    assert can != col
-    assert can != "#raf"
+def test_member_color_is_section_based():
+    # Colour is driven purely by section name — role no longer matters.
+    # Same section ⇒ same colour (a column and a canopy sharing a section
+    # look identical); different sections ⇒ different colours.
+    same_a = _member_color("63020N")
+    same_b = _member_color("63020N")
+    assert same_a == same_b == color_for_section("63020N")
+
+    other = _member_color("270115")
+    assert other != same_a
+    assert other == color_for_section("270115")
+
+    # No resolvable section → neutral fallback (not a crash).
+    assert _member_color("") != same_a
 
 
 def test_canopy_member_ids_helper():

@@ -136,12 +136,13 @@ class ResultsRail(QWidget):
         self._rows.clear()
 
         # --- Update header status row ---
-        # Count only non-sub, non-NO_DATA summaries for the pass tally
-        parent_summaries = [s for s in summaries if not s.is_sub]
-        passed = sum(1 for s in parent_summaries if s.status == "PASS")
-        total = sum(1 for s in parent_summaries if s.status != "NO_DATA")
-        failed = sum(1 for s in parent_summaries if s.status == "FAIL")
-        warned = sum(1 for s in parent_summaries if s.status == "WARN")
+        # Count only non-header, non-NO_DATA entries for the pass tally.
+        # Headers aggregate sub-members; only the physical (leaf) entries count.
+        leaf_summaries = [s for s in summaries if not s.is_header]
+        passed = sum(1 for s in leaf_summaries if s.status == "PASS")
+        total = sum(1 for s in leaf_summaries if s.status != "NO_DATA")
+        failed = sum(1 for s in leaf_summaries if s.status == "FAIL")
+        warned = sum(1 for s in leaf_summaries if s.status == "WARN")
 
         overall = "FAIL" if failed else ("WARN" if warned else "PASS")
         if not total:
@@ -161,11 +162,18 @@ class ResultsRail(QWidget):
 
         # Design check section — hairline rule above
         self._add_section_header("Design check", "AS/NZS 4600")
+        first_check_row = True
         for s in summaries:
-            if s.status == "NO_DATA" and not s.is_sub:
+            if s.status == "NO_DATA":
                 continue
-            if s.status == "NO_DATA" and s.is_sub:
+            if s.is_header:
                 continue
+            if not first_check_row:
+                sep = QWidget()
+                sep.setFixedHeight(1)
+                sep.setStyleSheet("background: rgba(255,255,255,0.30);")
+                self._body_layout.addWidget(sep)
+            first_check_row = False
             row = DesignCheckRow(s)
             row.clicked.connect(self._on_row_clicked)
             self._rows[s.role_id] = row
@@ -188,3 +196,32 @@ class ResultsRail(QWidget):
         for rid, row in self._rows.items():
             row.set_highlight(rid == role_id)
         self._highlight_id = role_id or None
+
+
+class _RoleHeader(QWidget):
+    """Non-interactive group header shown above compact sub-rows.
+
+    Displays the role label (Col L, Raf L, etc.) as an eyebrow-style label
+    with an overall status pill on the right.  No click interaction.
+    """
+
+    def __init__(self, summary, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setStyleSheet(
+            "background: transparent;"
+            f"border-top: 1px solid rgba(255,255,255,0.20);"
+        )
+        h = QHBoxLayout(self)
+        h.setContentsMargins(0, 10, 0, 4)
+        h.setSpacing(8)
+
+        lbl = QLabel(summary.role_label.upper())
+        f = _font(9, weight=QFont.Weight.Bold, family=FONTS["detail"],
+                  letter_spacing_em=0.08)
+        lbl.setFont(f)
+        lbl.setStyleSheet(f"color: {T['steel03']}; background: transparent;")
+        h.addWidget(lbl)
+        h.addStretch(1)
+
+        pill = FsPill(summary.status, dense=True)
+        h.addWidget(pill)

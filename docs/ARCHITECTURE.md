@@ -336,6 +336,7 @@ The product is mid-migration from the Tkinter UI (`gui/`) to a PySide6 + PyVista
   - **Auto-rerun analysis after optimiser accept.** `_apply_optimiser_result` stops the 350 ms frame-tab debounce timer and calls `_on_analyse` so force diagrams update without a manual Analyse click.
   - **HUD overlay polish.** Render-end observer on `plotter.render_window` (not interactor) + `hud.repaint()` keeps the overlay crisp during pan/zoom that crosses the HUD region.
   - CPU-cores default in the optimiser dialog raised to the machine maximum.
+- **CanvasChrome toolbar reorg (2026-05-29).** Toolbar is now grouped toggle strips: load-case dropdown (far left) ─── `[Dims Node Mem]` │ `[L M V N R D SLS ULS]` │ `[Fit]` │ `[− Norm +]` │ `[Hide results ›]`. Generic `_ToggleGroup` replaces the old `_LayerGroup`/util `FsSegmented` (active = lighter-grey fill + whiter text). Adds **shear (V)** and **axial (N)** diagram toggles — previously only Moment/Deflection were exposed though `force_diagrams.draw_force_diagram` always supported V/N. `set_layers` now maps `shear→"V"`, `axial→"N"` into `active_diagram_types` (multi-select); SLS/ULS are mutually exclusive and route to `util_changed`. Public `CanvasChrome` API (`layers_changed`, `util_changed`, `layer_state()`, `util_mode()`) unchanged.
 
 **Invariants held during the migration.**
 - Both UIs share the entire core unchanged — only `gui/` and `gui_qt/` differ. The UI toolkit never changes a computed result or an exported file (PRD NFR-UI-1).

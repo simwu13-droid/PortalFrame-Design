@@ -23,7 +23,8 @@ def test_csv_export_invokes_write_reactions_csv(qtbot, tmp_path, monkeypatch):
         captured["path"] = path
         captured["output"] = output
 
-    monkeypatch.setattr(app_mod, "write_reactions_csv", fake_write)
+    from portal_frame.gui_qt import file_io as file_io_mod
+    monkeypatch.setattr(file_io_mod, "write_reactions_csv", fake_write)
     target = tmp_path / "r.csv"
     monkeypatch.setattr(
         "PySide6.QtWidgets.QFileDialog.getSaveFileName",

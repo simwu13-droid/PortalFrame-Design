@@ -101,6 +101,9 @@ class FrameCanvas(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
 
         self.plotter = QtInteractor(self)
+        # Prevent VTK from briefly showing its own standalone native window
+        # before Qt embeds it — a known Windows/VTK 9.x flash on startup.
+        self.plotter.render_window.ShowWindowOff()
         self.plotter.enable_parallel_projection()
         self.plotter.view_xy()
         self.plotter.set_background(COLORS["canvas_bg"])
@@ -391,10 +394,11 @@ class FrameCanvas(QWidget):
     # --- Chrome-driven slots (replace the old HUD-signal handlers) -------
 
     def set_layers(self, state: dict) -> None:
-        """Apply Dims/Loads/Moment/delta layer flags from CanvasChrome.
+        """Apply layer-visibility flags from CanvasChrome.
 
-        ``state`` keys: "dims", "loads", "moment", "defl" → bool.
-        Missing keys leave the current state untouched.
+        ``state`` keys: "dims", "loads", "moment", "shear", "axial", "defl",
+        "nodes", "reactions" → bool. Missing keys leave the current state
+        untouched.
         """
         if "dims" in state:
             self.dim_visible = bool(state["dims"])
@@ -402,12 +406,13 @@ class FrameCanvas(QWidget):
         if "loads" in state:
             self.load_arrows_visible = bool(state["loads"])
             self._redraw_load_arrows()
-        # Moment / deflection toggles work like the old per-diagram buttons.
-        if "moment" in state:
-            self._set_diagram_active("M", bool(state["moment"]))
-        if "defl" in state:
-            self._set_diagram_active("d", bool(state["defl"]))
-        if "moment" in state or "defl" in state:
+        # Force-diagram toggles work like the old per-diagram buttons. Several
+        # may be active at once (active_diagram_types is a set).
+        diagram_map = {"moment": "M", "shear": "V", "axial": "N", "defl": "d"}
+        for layer_key, diag_key in diagram_map.items():
+            if layer_key in state:
+                self._set_diagram_active(diag_key, bool(state[layer_key]))
+        if any(k in state for k in diagram_map):
             self._redraw_force_diagram()
         # Issue E: nodes + reactions now also flow through the layer group.
         if "nodes" in state:

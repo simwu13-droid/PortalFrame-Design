@@ -1,11 +1,15 @@
 """DesignCheckRow — one row per logical member in the rail.
 
 Driven by a LogicalMemberSummary. Clickable; emits `clicked(role_id)`.
-Highlight state styles the row with a faint surface tint.
+Highlight state shows a full-height status-coloured bar on the left edge
+of the entire card (transparent when not highlighted, status colour when
+clicked — red for FAIL, amber for WARN, green for PASS).
 
 Two render modes:
-  - Normal (is_sub=False): full N/M/V breakdown + bar + Σ + governing info.
-  - Compact (is_sub=True): pill + section name + bar + Σ only (no N/M/V).
+  - Normal (is_sub=False): full-height bar + two-row header (pill + section
+    + PASS) plus a collapsible detail row (N/φN, M/φMb, V/φV). Collapsed
+    by default; the ▼/▲ button in the governing row toggles it.
+  - Compact (is_sub=True): pill + section name + Σ only (no detail, no bar).
 
 QSS does not support `letter-spacing`, so tracking is applied
 programmatically via theme.font(letter_spacing_em=...).
@@ -15,7 +19,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import (
-    QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget,
+    QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
 )
 
 from portal_frame.gui_qt.shell.status_badge import StatusBadge
@@ -24,27 +28,8 @@ from portal_frame.gui_qt.widgets.fs.pill import FsPill
 from portal_frame.gui_qt.widgets.fs.tokens import T, FONTS
 
 
-def bar_color(util: float) -> str:
-    """Solid-bar / Σ / clause colour for a utilisation ratio.
-
-    >1.0 → fail (red); >0.9 → warn (yellow); else pass (green).
-    """
-    if util is None:
-        return T["energy"]
-    if util > 1.0:
-        return T["fail"]
-    if util > 0.9:
-        return T["warn"]
-    return T["energy"]
-
-
 class UtilBar(QWidget):
-    """Solid utilisation bar.
-
-    Two side-by-side filled rects: filled portion (fill_color) for
-    ``min(util, 1.0)`` of the width, remainder painted in track_color.
-    Full width when util ≥ 1.0.
-    """
+    """Solid utilisation bar — used by serviceability_row.py."""
     def __init__(self, util: float, fill_color: str,
                  track_color: str | None = None,
                  parent: QWidget | None = None) -> None:
@@ -75,17 +60,31 @@ class UtilBar(QWidget):
         p.end()
 
 
-def _dominant_clause(util_combined, util_mv, util_shear) -> str:
-    """Return the AS/NZS 4600 clause label matching the dominant check."""
+def bar_color(util: float) -> str:
+    """Solid-bar / Σ / clause colour for a utilisation ratio.
+
+    >1.0 → fail (red); >0.9 → warn (yellow); else pass (green).
+    """
+    if util is None:
+        return T["energy"]
+    if util > 1.0:
+        return T["fail"]
+    if util > 0.9:
+        return T["warn"]
+    return T["energy"]
+
+
+def _short_clause(util_combined, util_mv, util_shear) -> str:
+    """Short check-type label for the governing row (M+N, M+V, or V)."""
     util_combined = util_combined or 0.0
     util_mv = util_mv or 0.0
     util_shear = util_shear or 0.0
     worst = max(util_combined, util_mv, util_shear)
     if worst == util_shear and worst > 0:
-        return "AS/NZS 4600 · Cl 3.3.2"
+        return "V"
     if worst == util_mv and worst > 0:
-        return "AS/NZS 4600 · Cl 3.3.5"
-    return "AS/NZS 4600 · Cl 3.5.1"
+        return "M+V"
+    return "M+N"
 
 
 def _dominant_combo(wc) -> str:
@@ -108,99 +107,146 @@ class DesignCheckRow(QWidget):
         super().__init__(parent)
         self.summary = summary
         self._highlight = False
+        self._expanded = False
+        self._highlight_bar: QWidget | None = None
         self._status_col = self._status_color()
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setStyleSheet(self._wrap_style(False))
+        self.setStyleSheet("background: transparent;")
 
-        if summary.is_sub:
-            self._build_compact()
-        else:
-            self._build_full()
+        self._build_full()
 
     # ------------------------------------------------------------------
     # Build helpers
     # ------------------------------------------------------------------
 
-    def _build_compact(self) -> None:
-        """Compact sub-row for M5+ segment entries."""
-        h = QHBoxLayout(self)
-        h.setContentsMargins(20, 5, 0, 5)  # indent to distinguish from parent
-        h.setSpacing(8)
-
-        col = self._status_col
-        pill = FsPill(self.summary.role_id, color=col)
-        pill.setFixedWidth(30)
-        h.addWidget(pill)
-
-        wc = self.summary.worst_check
-        sec_name = wc.section_name if wc else "—"
-        sec_lbl = QLabel(sec_name)
-        sec_lbl.setStyleSheet(f"color: {T['white']}; background: transparent;")
-        sec_lbl.setFont(_font(11, weight=QFont.Weight.Normal, family=FONTS["text"]))
-        h.addWidget(sec_lbl)
-
-        h.addStretch(1)
-
-        # Bar stretches to fill space
-        bar = UtilBar(self.summary.worst_util, col)
-        bar.setFixedWidth(60)
-        h.addWidget(bar)
-
-        sigma = QLabel(f"Σ {self.summary.worst_util:.2f}")
-        sigma.setStyleSheet(f"color: {col}; background: transparent;")
-        sigma.setFont(_font(11, weight=QFont.Weight.Medium,
-                            family=FONTS["display"], tabular=True))
-        sigma.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        sigma.setFixedWidth(52)
-        h.addWidget(sigma)
-
     def _build_full(self) -> None:
-        """Full row for M1–M4 parent entries."""
+        """Full row for M1–M4 parent entries.
+
+        Layout (collapsed):
+          │ pill · section name · · · · · · · ● PASS
+          │ Governing ULS-X  M+N · · · · Σ 0.74 ▼
+
+        Layout (expanded):
+          │ pill · section name · · · · · · · ● PASS
+          │ Governing ULS-X  M+N · · · · Σ 0.74 ▲
+          │ N/φN 0.12   M/φMb 0.63   V/φV 0.16
+
+        The │ represents the full-height highlight bar (3px, status colour
+        when highlighted, transparent otherwise).
+        """
         summary = self.summary
         col = self._status_col
 
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 10, 0, 10)
-        outer.setSpacing(8)
+        # Root: highlight bar (left) + content (right)
+        root = QHBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
 
-        # Header row
+        # Full-height highlight bar — always in layout, colour toggled on click
+        self._highlight_bar = QWidget()
+        self._highlight_bar.setFixedWidth(3)
+        self._highlight_bar.setStyleSheet("background: transparent;")
+        root.addWidget(self._highlight_bar)
+
+        # Content container
+        content = QWidget()
+        content.setStyleSheet("background: transparent;")
+        outer = QVBoxLayout(content)
+        outer.setContentsMargins(8, 10, 0, 10)
+        outer.setSpacing(6)
+        root.addWidget(content, 1)
+
+        # ── Row 1: pill + section name + PASS badge ────────────────────
         head = QHBoxLayout()
         head.setSpacing(8)
+
         self._pill = FsPill(summary.role_id, color=col)
         head.addWidget(self._pill)
-        self._label = QLabel(summary.role_label)
-        self._label.setStyleSheet(
-            f"color: {T['white']}; background: transparent;"
-        )
-        self._label.setFont(_font(13, weight=QFont.Weight.Normal,
-                                  family=FONTS["text"]))
-        head.addWidget(self._label)
+
         sec_name = (summary.worst_check.section_name
                     if summary.worst_check else "—")
         self._sec = QLabel(sec_name)
         self._sec.setStyleSheet(
-            f"color: {T['steel03']}; background: transparent;"
+            f"color: {T['white']}; background: transparent;"
         )
-        self._sec.setFont(_font(10, weight=QFont.Weight.Normal,
-                                family=FONTS["detail"],
-                                letter_spacing_em=0.04))
+        self._sec.setFont(_font(13, weight=QFont.Weight.Normal,
+                                family=FONTS["text"]))
         head.addWidget(self._sec)
+
         head.addStretch(1)
+
         self._badge = StatusBadge(summary.status)
         head.addWidget(self._badge)
         outer.addLayout(head)
 
-        # Breakdown row
+        # ── Row 2: governing combo + short clause + Σ + toggle ─────────
         if summary.worst_check:
-            g = QGridLayout()
-            g.setHorizontalSpacing(10)
-            g.setVerticalSpacing(0)
             wc = summary.worst_check
-            for ix, (key, val) in enumerate([
+            gov = QHBoxLayout()
+            gov.setSpacing(8)
+
+            gov_text = QLabel(f"Governing {_dominant_combo(wc)}")
+            gov_text.setStyleSheet(
+                f"color: {T['steel03']}; background: transparent;"
+            )
+            gov_text.setFont(_font(10, weight=QFont.Weight.Normal,
+                                   family=FONTS["detail"],
+                                   letter_spacing_em=0.06))
+            gov.addWidget(gov_text)
+
+            clause_short = QLabel(
+                _short_clause(wc.util_combined, wc.util_mv, wc.util_shear)
+            )
+            clause_short.setStyleSheet(
+                f"color: {col}; background: transparent;"
+            )
+            clause_short.setFont(_font(10, weight=QFont.Weight.Normal,
+                                       family=FONTS["detail"],
+                                       letter_spacing_em=0.06))
+            gov.addWidget(clause_short)
+
+            gov.addStretch(1)
+
+            sigma = QLabel(f"Σ {summary.worst_util:.2f}")
+            sigma.setStyleSheet(f"color: {col}; background: transparent;")
+            sigma.setFont(_font(13, weight=QFont.Weight.Medium,
+                                family=FONTS["display"], tabular=True))
+            sigma.setAlignment(
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+            )
+            sigma.setFixedWidth(58)
+            gov.addWidget(sigma)
+
+            self._expand_btn = QPushButton("▼")
+            self._expand_btn.setFixedSize(20, 20)
+            self._expand_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            self._expand_btn.setStyleSheet(
+                f"QPushButton {{"
+                f"  background: transparent;"
+                f"  color: {T['steel03']};"
+                f"  border: none;"
+                f"  font-size: 9px;"
+                f"  padding: 0px;"
+                f"}}"
+                f"QPushButton:hover {{ color: {T['white']}; }}"
+            )
+            self._expand_btn.clicked.connect(self._toggle_detail)
+            gov.addWidget(self._expand_btn)
+
+            outer.addLayout(gov)
+
+            # ── Row 3: N/φN, M/φMb, V/φV detail (hidden by default) ───
+            self._detail_panel = QWidget()
+            self._detail_panel.setStyleSheet("background: transparent;")
+            dp = QHBoxLayout(self._detail_panel)
+            dp.setContentsMargins(0, 2, 0, 0)
+            dp.setSpacing(10)
+
+            for key, val in [
                 ("N/φN", f"{wc.util_axial:.2f}"),
                 ("M/φMb", f"{wc.util_bending:.2f}"),
                 ("V/φV", f"{wc.util_shear:.2f}"),
-            ]):
+            ]:
                 cell = QLabel(
                     f"<span style='color:{T['steel03']}'>{key} </span>"
                     f"<span style='color:{T['white']}'>{val}</span>"
@@ -208,80 +254,42 @@ class DesignCheckRow(QWidget):
                 cell.setStyleSheet("background: transparent;")
                 cell.setFont(_font(11, weight=QFont.Weight.Normal,
                                    family=FONTS["text"], tabular=True))
-                g.addWidget(cell, 0, ix)
-            # Bar stretches to fill remaining space.
-            bar = UtilBar(summary.worst_util, col)
-            g.addWidget(bar, 0, 3)
-            g.setColumnStretch(3, 1)   # bar takes all remaining width
-            sigma = QLabel(f"Σ {summary.worst_util:.2f}")
-            sigma.setStyleSheet(
-                f"color: {col}; background: transparent;"
-            )
-            sigma.setFont(_font(13, weight=QFont.Weight.Medium,
-                                family=FONTS["display"], tabular=True))
-            sigma.setAlignment(
-                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-            )
-            sigma.setFixedWidth(58)
-            g.addWidget(sigma, 0, 4)
-            outer.addLayout(g)
+                dp.addWidget(cell)
 
-            # Footer
-            foot = QHBoxLayout()
-            foot.setContentsMargins(0, 0, 0, 0)
-            gov_text = QLabel(f"governing {_dominant_combo(wc)}")
-            gov_text.setStyleSheet(
-                f"color: {T['steel03']}; background: transparent;"
-            )
-            gov_text.setFont(_font(10, weight=QFont.Weight.Normal,
-                                   family=FONTS["detail"],
-                                   letter_spacing_em=0.06))
-            foot.addWidget(gov_text)
-            foot.addStretch(1)
-            clause = QLabel(_dominant_clause(
-                wc.util_combined, wc.util_mv, wc.util_shear))
-            clause.setStyleSheet(
-                f"color: {col}; background: transparent;"
-            )
-            clause.setFont(_font(10, weight=QFont.Weight.Normal,
-                                 family=FONTS["detail"],
-                                 letter_spacing_em=0.06))
-            foot.addWidget(clause)
-            outer.addLayout(foot)
+            dp.addStretch(1)
+            self._detail_panel.setVisible(False)
+            outer.addWidget(self._detail_panel)
+
+    # ------------------------------------------------------------------
+    # Expand / collapse
+    # ------------------------------------------------------------------
+
+    def _toggle_detail(self) -> None:
+        self._expanded = not self._expanded
+        self._detail_panel.setVisible(self._expanded)
+        self._expand_btn.setText("▲" if self._expanded else "▼")
+
+    # ------------------------------------------------------------------
+    # Style helpers
+    # ------------------------------------------------------------------
 
     def _status_color(self) -> str:
-        # Drive colour from the actual worst_util so the bar, Σ text, and
-        # clause label stay in lock-step with the ratio thresholds
-        # (>1.0 fail, >0.9 warn, else pass). NO_DATA falls through to
-        # the pass colour since worst_util is 0.0 in that case.
+        # Drive colour from the actual worst_util so Σ text and clause label
+        # stay in lock-step with ratio thresholds (>1.0 fail, >0.9 warn,
+        # else pass). NO_DATA falls through to grey.
         if self.summary.status == "NO_DATA":
             return T["steel03"]
         return bar_color(self.summary.worst_util)
-
-    def _wrap_style(self, highlight: bool) -> str:
-        bg = "rgba(255,255,255,0.04)" if highlight else "transparent"
-        col = getattr(self, "_status_col", T["steel03"])
-        left = (
-            f"border-left: 2px solid {col};"
-            if highlight
-            else "border-left: 2px solid transparent;"
-        )
-        # Use rule_strong (0.18 opacity) for member dividers — more visible
-        # white line than the default rule (0.10).
-        return (
-            f"DesignCheckRow {{"
-            f"  background: {bg};"
-            f"  border-top: 1px solid rgba(255,255,255,0.20);"
-            f"  {left}"
-            f"  padding-left: 2px;"
-            f"}}"
-        )
 
     def set_highlight(self, on: bool) -> None:
         if on == self._highlight:
             return
         self._highlight = on
-        self.setStyleSheet(self._wrap_style(on))
+        bg = "rgba(255,255,255,0.04)" if on else "transparent"
+        self.setStyleSheet(f"background: {bg};")
+        if self._highlight_bar is not None:
+            bar_col = self._status_col if on else "transparent"
+            self._highlight_bar.setStyleSheet(f"background: {bar_col};")
 
     def mousePressEvent(self, e):  # noqa: N802
         if e.button() == Qt.MouseButton.LeftButton:

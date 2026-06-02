@@ -31,11 +31,14 @@ class DeflectionLimitsTab(QWidget):
                                   step=10, minimum=10, maximum=9999)
         self.apex_eq    = FsField("Apex δy — EQ     span /",  value=360, unit="",
                                   step=10, minimum=10, maximum=9999)
+        self.apex_dead  = FsField("Apex δy — dead   span /",  value=300, unit="",
+                                  step=10, minimum=10, maximum=9999)
         self.drift_wind = FsField("Eave drift — wind   h /",  value=150, unit="",
                                   step=10, minimum=10, maximum=9999)
         self.drift_eq   = FsField("Eave drift — EQ     h /",  value=300, unit="",
                                   step=10, minimum=10, maximum=9999)
-        for w in (self.apex_wind, self.apex_eq, self.drift_wind, self.drift_eq):
+        for w in (self.apex_wind, self.apex_eq, self.apex_dead,
+                  self.drift_wind, self.drift_eq):
             sls.addWidget(w)
 
         # Canopy tip section — hidden until a canopy is enabled.
@@ -51,7 +54,7 @@ class DeflectionLimitsTab(QWidget):
 
         layout.addStretch(1)
 
-        for w in (self.apex_wind, self.apex_eq,
+        for w in (self.apex_wind, self.apex_eq, self.apex_dead,
                   self.drift_wind, self.drift_eq,
                   self.canopy_wind, self.canopy_eq):
             w.value_changed.connect(lambda *_: self.inputs_changed.emit())
@@ -66,6 +69,7 @@ class DeflectionLimitsTab(QWidget):
         return {
             "apex_limit_wind":       int(self.apex_wind.value() or 180),
             "apex_limit_eq":         int(self.apex_eq.value() or 360),
+            "apex_limit_dead":       int(self.apex_dead.value() or 300),
             "drift_limit_wind":      int(self.drift_wind.value() or 150),
             "drift_limit_eq":        int(self.drift_eq.value() or 300),
             "canopy_tip_ratio_wind": int(self.canopy_wind.value() or 120),
@@ -76,6 +80,7 @@ class DeflectionLimitsTab(QWidget):
         return {
             "apex_limit_wind":  self.apex_wind.text(),
             "apex_limit_eq":    self.apex_eq.text(),
+            "apex_limit_dead":  self.apex_dead.text(),
             "drift_limit_wind": self.drift_wind.text(),
             "drift_limit_eq":   self.drift_eq.text(),
             "canopy_tip_wind":  self.canopy_wind.text(),
@@ -85,6 +90,7 @@ class DeflectionLimitsTab(QWidget):
     def set_state(self, state: dict) -> None:
         if "apex_limit_wind"  in state: self.apex_wind.set(str(state["apex_limit_wind"]))
         if "apex_limit_eq"    in state: self.apex_eq.set(str(state["apex_limit_eq"]))
+        if "apex_limit_dead"  in state: self.apex_dead.set(str(state["apex_limit_dead"]))
         if "drift_limit_wind" in state: self.drift_wind.set(str(state["drift_limit_wind"]))
         if "drift_limit_eq"   in state: self.drift_eq.set(str(state["drift_limit_eq"]))
         if "canopy_tip_wind"  in state: self.canopy_wind.set(str(state["canopy_tip_wind"]))

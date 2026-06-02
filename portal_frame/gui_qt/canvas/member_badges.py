@@ -24,6 +24,9 @@ _STATUS_COLOR: dict[str, str] = {
     "NO_DATA": T["steel03"],
 }
 
+# White used for pre-analysis placeholder badges.
+_PRE_ANALYSIS_COLOR = T["white"]
+
 
 class MemberBadgeLabel(WorldAnchoredLabel):
     """WorldAnchoredLabel that emits hover events with its global position."""
@@ -76,7 +79,10 @@ class MemberBadges(QObject):
         summaries: list,
         midpoints: dict[str, tuple[float, float]],
     ) -> None:
-        """Rebuild all badges.
+        """Rebuild all badges from post-analysis LogicalMemberSummary list.
+
+        NO_DATA entries are skipped (section has no span-table data).
+        Use set_placeholder_badges() for pre-analysis white badges.
 
         Parameters
         ----------
@@ -91,41 +97,32 @@ class MemberBadges(QObject):
                 continue
             x, y = midpoints[s.role_id]
             col = _STATUS_COLOR.get(s.status, T["steel03"])
-
-            lbl = MemberBadgeLabel(
-                role_id=s.role_id,
-                text=s.role_id,
-                anchor_xyz=(x, y, 0.0),
-                plotter=self.canvas.plotter,
-                parent=self.canvas.plotter,
-                draggable=False,
-            )
-            # Apply badge style — no letter-spacing in QSS; font tracking is
-            # handled via QFont (set via WorldAnchoredLabel's default style;
-            # we override here for the badge look).
-            lbl.setStyleSheet(
-                f"WorldAnchoredLabel {{"
-                f"  background: {T['input']};"
-                f"  color: {col};"
-                f"  border: 1px solid {col};"
-                f"  border-radius: 2px;"
-                f"  padding: 2px 6px;"
-                f"}}"
-            )
-            from portal_frame.gui_qt.theme import font as _font
-            lbl.setFont(_font(
-                10, weight=QFont.Weight.Bold, family=FONTS["detail"],
-                letter_spacing_em=0.04,
-            ))
-
-            # Wire signals before storing.
-            lbl.clicked.connect(
-                lambda *_a, r=s.role_id: self.badge_clicked.emit(r)
-            )
-            lbl.hovered.connect(self.badge_hovered.emit)
-            lbl.unhovered.connect(self.badge_unhovered.emit)
-
+            lbl = self._create_badge(s.role_id, s.role_id, x, y, col)
             self._labels[s.role_id] = lbl
+
+    def set_placeholder_badges(
+        self,
+        midpoints: dict[str, tuple[float, float]],
+    ) -> None:
+        """Show white M-number badges before analysis (no status colour).
+
+        Called on every topology render so labels are always present even
+        before a FEM solve.
+
+        Parameters
+        ----------
+        midpoints:
+            Mapping role_id (e.g. "M1") → (world_x, world_y).
+        """
+        self.clear()
+        for role_id, (x, y) in midpoints.items():
+            lbl = self._create_badge(role_id, role_id, x, y, _PRE_ANALYSIS_COLOR)
+            self._labels[role_id] = lbl
+
+    def set_visible_all(self, visible: bool) -> None:
+        """Show or hide every badge (driven by the Mem layer toggle)."""
+        for lbl in self._labels.values():
+            lbl.setVisible(visible)
 
     def clear(self) -> None:
         """Destroy all badge widgets."""
@@ -152,3 +149,39 @@ class MemberBadges(QObject):
                 lbl.setGraphicsEffect(effect)
             else:
                 lbl.setGraphicsEffect(None)
+
+    # --- Private helpers --------------------------------------------------
+
+    def _create_badge(
+        self, role_id: str, text: str, x: float, y: float, col: str
+    ) -> MemberBadgeLabel:
+        """Build, style, and wire a single MemberBadgeLabel."""
+        lbl = MemberBadgeLabel(
+            role_id=role_id,
+            text=text,
+            anchor_xyz=(x, y, 0.0),
+            plotter=self.canvas.plotter,
+            parent=self.canvas.plotter,
+            draggable=False,
+        )
+        # QLabel base-class selector — styles this badge widget directly.
+        lbl.setStyleSheet(
+            f"QLabel {{"
+            f"  background: {T['input']};"
+            f"  color: {col};"
+            f"  border: 1px solid {col};"
+            f"  border-radius: 2px;"
+            f"  padding: 2px 6px;"
+            f"}}"
+        )
+        from portal_frame.gui_qt.theme import font as _font
+        lbl.setFont(_font(
+            10, weight=QFont.Weight.Bold, family=FONTS["detail"],
+            letter_spacing_em=0.04,
+        ))
+        lbl.clicked.connect(
+            lambda *_a, r=role_id: self.badge_clicked.emit(r)
+        )
+        lbl.hovered.connect(self.badge_hovered.emit)
+        lbl.unhovered.connect(self.badge_unhovered.emit)
+        return lbl

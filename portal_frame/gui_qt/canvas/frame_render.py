@@ -23,37 +23,28 @@ from portal_frame.models.geometry import FrameTopology
 FRAME_ACTOR_PREFIX = "member_"
 NODE_ACTOR = "frame_all_nodes"
 SUPPORT_ACTOR_PREFIX = "support_"
-CANOPY_COLOR = "#7bcfee"   # matches Tk ROLE_COLORS["canopy"]
 
-from portal_frame.gui_qt.section_colors import color_for_section as _color_for_section
+from portal_frame.gui_qt.section_colors import (
+    color_for_section as _color_for_section,
+    set_active_sections as _set_active_sections,
+)
 
 
-def _member_color(
-    member,
-    ax: float,
-    bx: float,
-    col_color: str,
-    raf_color: str,
-    *,
-    section_name: str = "",
-    base_col: str = "",
-    base_raf: str = "",
-    use_section_palette: bool = False,
-) -> str:
-    """Resolve a member's line colour.
+def _member_color(section_name: str) -> str:
+    """Resolve a member's line colour from its section name alone.
 
-    When use_section_palette=True (stiffener layouts are active), colours are
-    driven by the section name relative to the member's base section, using
-    the same palette as the editor's SegmentBar. Otherwise fall back to the
-    role-based colour (teal columns, blue rafters).
+    Colour is driven entirely by section identity — same section ⇒ same
+    colour, different section ⇒ different colour — applied uniformly to
+    columns, rafters, canopy, varying-section sub-members, and any future
+    element type. Members with no resolvable section fall back to a neutral
+    grey. The actual hue comes from the model-scoped, collision-free map
+    published by ``set_active_sections`` (see ``render_frame``).
     """
-    if member.role == "canopy":
-        return CANOPY_COLOR
-    is_col = member.role == "column" or abs(ax - bx) < 1e-6
-    if use_section_palette and section_name:
-        base_name = base_col if is_col else base_raf
-        return _color_for_section(section_name, base_name)
-    return col_color if is_col else raf_color
+    # Placeholder names from the bare to_topology() path ("<column>"/"<rafter>")
+    # carry no real section identity — treat them as unset.
+    if not section_name or section_name.startswith("<"):
+        return COLORS["frame_col"]
+    return _color_for_section(section_name)
 
 
 def render_frame(
@@ -73,16 +64,14 @@ def render_frame(
     occurs when you remove-then-add (each ``remove_actor`` would otherwise
     trigger an intermediate render).
     """
-    col_color = column_color or COLORS["frame_col"]
-    raf_color = rafter_color or COLORS["frame_raf"]
+    # Section assignments drive every member's colour (column_color /
+    # rafter_color are retained in the signature for backward compatibility
+    # but no longer affect section-coloured members).
+    sec_assignments = topology.section_assignments or {}   # dict[int, str]
 
-    # Section assignments — used to colour stiffener sub-members distinctly.
-    # When the topology has more than the two base sections (id 1 + id 2),
-    # stiffener splits are active and we switch to the section palette.
-    sec_assignments = topology.section_assignments   # dict[int, str]
-    base_col = sec_assignments.get(1, "")
-    base_raf = sec_assignments.get(2, "")
-    use_section_palette = len(sec_assignments) > 2
+    # Publish this model's distinct sections so the colour map is collision-free
+    # across the whole frame and every consumer (canvas, editor, chips) agrees.
+    _set_active_sections(sec_assignments.values())
 
     # IDs we'll have after this call.
     new_names = {
@@ -105,11 +94,7 @@ def render_frame(
         line = pv.Line((a.x, a.y, a.z), (b.x, b.y, b.z))
 
         section_name = sec_assignments.get(member.section_id, "")
-        color = _member_color(
-            member, a.x, b.x, col_color, raf_color,
-            section_name=section_name, base_col=base_col, base_raf=base_raf,
-            use_section_palette=use_section_palette,
-        )
+        color = _member_color(section_name)
 
         actor_name = f"{FRAME_ACTOR_PREFIX}{member.id}"
         plotter.add_mesh(

@@ -50,8 +50,9 @@ def test_three_logical_roles_for_mono():
     ]
     out, xmap, apex_x = _wrap(checks)
     aggs = compute_member_aggregations(out, xmap, apex_x, roof_type="mono")
+    # Mono has Col L, Raf L, Col R → sequential M1, M2, M3 (no Raf R slot)
     roles = [a.role_id for a in aggs]
-    assert roles == ["M1", "M2", "M4"]   # M3 absent
+    assert roles == ["M1", "M2", "M3"]
 
 
 def test_worst_sub_member_identified():
@@ -63,9 +64,10 @@ def test_worst_sub_member_identified():
     ]
     out, xmap, apex_x = _wrap(checks)
     aggs = compute_member_aggregations(out, xmap, apex_x, roof_type="gable")
-    raf_l = next(a for a in aggs if a.role_id == "M2")
-    assert raf_l.worst_check.member_id == 7
-    assert len(raf_l.sub_checks) == 3
+    # Multiple Raf-L subs → a header entry is emitted with worst_check.member_id == 7
+    hdr = next(a for a in aggs if a.is_header and a.role_label == "Raf L")
+    assert hdr.worst_check.member_id == 7
+    assert len(hdr.sub_checks) == 3
 
 
 def test_role_with_no_subchecks_is_no_data():

@@ -75,7 +75,8 @@ def test_export_constructs_writer_with_correct_signature(qtbot, tmp_path, monkey
             captured["wrote"] = True
             return "SPACE GASS Text File - Version 1420\n"
 
-    monkeypatch.setattr(app_mod, "SpaceGassWriter", _FakeWriter)
+    from portal_frame.gui_qt import file_io as file_io_mod
+    monkeypatch.setattr(file_io_mod, "SpaceGassWriter", _FakeWriter)
     target = tmp_path / "out.txt"
     monkeypatch.setattr(
         "PySide6.QtWidgets.QFileDialog.getSaveFileName",
