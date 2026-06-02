@@ -12,4 +12,8 @@ test_*.txt
 tests/_refactor_baseline/
 gui_err.log
 gui_out.log
+*.log
 .superpowers/
+
+# CodeGraph index (local symbol graph for AI agents — per-machine, never committed)
+.codegraph/

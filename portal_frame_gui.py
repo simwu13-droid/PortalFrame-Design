@@ -1,11 +1,8 @@
 """
 SpaceGass 2D Portal Frame Generator — GUI — Backward-compatible wrapper.
-
-The actual implementation lives in portal_frame/gui/.
 """
-
-from portal_frame.gui.app import PortalFrameApp
+import sys
+from portal_frame.run_gui_qt import main
 
 if __name__ == "__main__":
-    app = PortalFrameApp()
-    app.mainloop()
+    sys.exit(main())

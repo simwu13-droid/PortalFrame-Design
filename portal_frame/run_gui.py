@@ -1,11 +1,6 @@
-"""GUI entry point for the portal frame generator."""
-
-
-def main():
-    from portal_frame.gui.app import PortalFrameApp
-    app = PortalFrameApp()
-    app.mainloop()
-
+"""GUI entry point — launches the Qt app (PySide6)."""
+import sys
+from portal_frame.run_gui_qt import main
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

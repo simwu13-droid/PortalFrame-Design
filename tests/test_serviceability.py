@@ -295,16 +295,20 @@ def test_drift_single_wind_combo():
     result = check_eave_drift(
         topo, combos, descs, limit_ratio_wind=150, limit_ratio_eq=300)
 
-    assert len(result) == 1
-    r = result[0]
-    assert r.metric == "drift"
-    assert r.category == "wind"
-    assert r.deflection_mm == 30.0   # worst of (30, 25)
-    assert r.ratio == 150
-    assert r.limit_mm == pytest.approx(4500.0 / 150)
-    assert r.reference_symbol == "h"
-    assert r.reference_length_m == pytest.approx(4.5)
-    assert r.actual_ratio == 150   # 4500 / 30
+    # One check per eave node per category (gable has 2 eave nodes).
+    assert len(result) == 2
+    deflections = {r.deflection_mm for r in result}
+    assert 30.0 in deflections
+    assert 25.0 in deflections
+    for r in result:
+        assert r.metric == "drift"
+        assert r.category == "wind"
+        assert r.ratio == 150
+        assert r.reference_symbol == "h"
+        assert r.reference_length_m == pytest.approx(4.5)
+    # Worst node has actual_ratio = 4500 / 30 = 150
+    worst = max(result, key=lambda r: abs(r.deflection_mm))
+    assert worst.actual_ratio == 150
 
 
 def test_drift_worst_eave_selected():
@@ -333,13 +337,15 @@ def test_drift_both_categories_present():
 
 def test_drift_fail_above_unity():
     topo = _default_topology()
-    # limit = 4500 / 150 = 30mm -> 35mm fails
+    # limit = 4500 / 150 = 30mm -> 35mm fails at right eave
     combos = {"SLS-1": _make_combo("SLS-1", eave_dx_right=35.0)}
     descs = {"SLS-1": "G + W1(s)"}
     result = check_eave_drift(
         topo, combos, descs, limit_ratio_wind=150, limit_ratio_eq=300)
-    assert result[0].status == "FAIL"
-    assert result[0].util == pytest.approx(35.0 / 30.0)
+    # One check per eave node; the right eave check must be FAIL.
+    fail_check = next((r for r in result if r.status == "FAIL"), None)
+    assert fail_check is not None
+    assert fail_check.util == pytest.approx(35.0 / 30.0)
 
 
 def test_drift_actual_ratio():
@@ -348,8 +354,9 @@ def test_drift_actual_ratio():
     descs = {"SLS-1": "G + W1(s)"}
     result = check_eave_drift(
         topo, combos, descs, limit_ratio_wind=150, limit_ratio_eq=300)
-    # 4500 / 45 = 100 -> h/100
-    assert result[0].actual_ratio == 100
+    # 4500 / 45 = 100 -> h/100 for the node with dx=45
+    worst = max(result, key=lambda r: abs(r.deflection_mm))
+    assert worst.actual_ratio == 100
 
 
 def test_drift_zero_eave_height_returns_empty():

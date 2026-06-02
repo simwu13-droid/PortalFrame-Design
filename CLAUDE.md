@@ -6,6 +6,33 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A SpaceGass 2D portal frame generator for Formsteel (NZ structural engineering). It reads custom cold-formed steel (CFS) sections from SpaceGass XML library files and outputs SpaceGass v14 text files with NZ load combinations per AS/NZS 1170.0:2002 (including Amendments 1-5).
 
+## Source of Truth
+
+`docs/PRD.md` (Product Requirements Document) and `docs/ARCHITECTURE.md` are the
+canonical specification for this project. All work must reflect them. When a
+change diverges from or extends them, update the docs in the same effort —
+new functional requirements get `FR-*` IDs in PRD.md; architectural or layer
+changes update ARCHITECTURE.md. Flag any request that conflicts with these
+documents rather than silently diverging.
+
+The UI has migrated from Tkinter (`gui/`, FROZEN reference) to Qt
+(`gui_qt/`, PySide6 + PyVista/VTK, active target). M7 (canopy port) is
+complete and tagged `qt-m7-complete`. M8 (Member Optimiser dialog port) is
+complete — Qt UI now has full feature parity with Tk. Qt tab order:
+Frame · Gravity · Wind · Earthquake · Crane · Deflection · Combos.
+See ARCHITECTURE.md §13 for full migration status.
+
+> **⚠️ TK DELETION REMINDER (2026-08-25):** The Tkinter UI (`portal_frame/gui/`,
+> `portal_frame/run_gui.py`, `portal_frame_gui.py`) was frozen on 2026-05-25 as
+> a 3-month read-only reference. **On or after 2026-08-25, remind the user that
+> Tk is scheduled for deletion** — extract the pure-logic modules still imported
+> by tests (`gui.diagram_controller.synthesise_envelope_reactions`,
+> `gui.stiffener_editor_logic`, `gui.widgets._filter_substring`) into proper
+> homes under `analysis/` / helpers, delete `portal_frame/gui/`, delete the
+> Tk entry points, drop `tests/test_preview.py`, and resolve
+> ARCHITECTURE.md §14 dual-UI debt item. Do NOT edit code in `gui/` during the
+> freeze — if you catch yourself about to, redirect to `gui_qt/` instead.
+
 ## Commands
 
 ```bash
@@ -125,6 +152,38 @@ docs/
 | New SLS metric | Add check function in `standards/serviceability.py`, wire in `gui/analysis_runner.py::_run_design_checks()` |
 | New span table section | Add entry to `LIBRARY_TO_SPANTABLE` dict in `cfs_span_table.py` |
 | New optimiser scoring criterion | Extend `score_layout()` checks in `standards/stiffener_optimiser.py` (currently ULS + SLS apex + SLS drift) |
+
+## Qt Design System (FS primitives)
+
+The Qt UI is built from a tokenised primitive library at
+`portal_frame/gui_qt/widgets/fs/`. Every feature widget composes from
+these — do NOT style fields/buttons inline. If a variant is missing,
+extend the primitive, don't fork inline.
+
+Primitives:
+- `FsField` — labelled numeric input (label · QLineEdit · unit)
+- `FsSelect` — custom dropdown (not QComboBox)
+- `FsSegmented` — contiguous button group; active = white bg
+- `FsCheck`, `FsRadio` — custom 14px boxes; energy only if critical
+- `FsPill`, `FsNum` — display
+- `FsBtnPrimary` (energy bg, RATIONED) / `FsBtnGhost`
+- `FsEyebrow`, `FsSection` — uppercase label + hairline-separated body
+
+Tokens are in `gui_qt/widgets/fs/tokens.py` (re-exports from theme.py).
+
+App shell at `portal_frame/gui_qt/shell/`:
+- `TopBar` — logo + horizontal tabs + status pill (no QTabWidget)
+- `RailSplitter` — resizable left rail (280–560px), persisted in QSettings
+- `CanvasChrome` — load case + layers + util seg + results toggle (no HUD)
+- `ResultsRail` — post-analysis envelope pills + design check rows + SLS rows
+- `MemberBanner`, `EmptyState`, `StatusBadge` — overlays
+
+The floating HUD (`canvas/hud.py`) is GONE. All chrome is now in
+`shell/canvas_chrome.py`. The VTK `render_window.EndEvent` repaint
+defence is no longer needed.
+
+Energy `#00F093` is RATIONED — primary CTA, PASS state, focus halo only.
+Never use it as a generic active colour.
 
 ## Critical Domain Knowledge
 
@@ -353,9 +412,16 @@ Why metaheuristics (GA, simulated annealing, surrogate models) are intentionally
 ### MAX_CANDIDATES soft cap
 `MAX_CANDIDATES = 50000` — bounds the size of the predicted-mass sort key precomputation, not the number of FEM solves. The hybrid algorithm short-circuits well before evaluating the whole space.
 
+### Asymmetric-side layout (CRITICAL — mono-pitch and asymmetric gable)
+`score_layout` and `_predict_mass` both call `_apply_layouts_to_geometry()` which builds a **scaled right-side layout** whenever the two sides have different lengths:
+- **Mono-pitch**: right column length = `geom.ridge_height` (left column = `eave_height`). `mirror_columns=False` and `column_stiffeners_right` is auto-derived from `column_stiffeners` via `_scale_layout_to_length()` (segment lengths scaled proportionally, sections preserved).
+- **Asymmetric gable** (`roof_pitch_2 ≠ roof_pitch`): left and right rafter lengths differ → `mirror_rafters=False` and `rafter_stiffeners_right` is built the same way.
+
+Without this, the un-laid-out side keeps the user's **base section name** (e.g. `"50x1"`). If that base has no span-table data, the right column's ULS check returns `NO_DATA` and EVERY candidate fails — producing the misleading "No passing layout" result even when manual layouts pass. Symptom: optimiser succeeds with one base section selected but fails with another, even though the ticked candidate family is identical.
+
 ### GUI (`gui/dialogs/optimiser_dialog.py`)
 - **Default-tick related sections**: `_related_to_base(base_name, all_names)` extracts the leading numeric stem (regex `^\d+`) and matches any section starting with that stem followed by a non-digit (or end). So base `63020N` ticks `63020N, 63020S1, 63020S2`; `50020` does not match `500200`.
-- **CPU cores combobox**: populated `1..os.cpu_count()` with `(machine has N)` hint. Default `min(4, cpu_count)`.
+- **CPU cores combobox**: populated `1..os.cpu_count()` with `(machine has N)` hint. Default = `cpu_count` (max).
 - **Live elapsed timer**: right-aligned label updated every 100 ms via `self.after(100, _tick_elapsed)`. Stopped on finish/cancel/error via `_stop_timer`. Final elapsed locks in next to the result message.
 - **Accept/Cancel flow**: after a successful run, the Run button relabels to **Accept** and the dialog stays open. Result is only applied via `_on_accept` calling `on_result(result)`. Cancel discards without applying. If no layout passed, Run stays as Run so the user can retune and re-run.
 
@@ -377,6 +443,28 @@ Canvas-drawn heads-up display in top-right corner. Layout (left to right):
 Overlay state is single-slot (`_overlay_mode: "off" | "uls" | "sls"`), giving mutual exclusion for free.
 
 HUD buttons support optional tooltips (hover text drawn as canvas items, chained via `add="+"` on Enter/Leave handlers). All annotation labels (dimensions, ULS capacity, SLS badges) are draggable — offsets persist across redraws and overlay toggles.
+
+## Qt Canvas Gotchas (PySide6 + PyVista/VTK)
+
+### Envelope force diagrams — actor name collision
+`draw_force_diagram` / `draw_deflection` build actor names from `member_id` + diagram type. When the canvas draws an envelope (ULS Envelope / SLS Envelope), the renderer calls these functions TWICE per member — once for the max curve, once for the min. Pyvista's `add_mesh(name=...)` is **replace-in-place**, so the second call overwrites the first and only one envelope curve is visible. Both `draw_force_diagram` and `draw_deflection` accept a `series_tag` param (`"max"` / `"min"`) which is suffixed onto the actor name to keep both curves alive. The caller in `frame_canvas._redraw_force_diagram` passes distinct tags when `len(draw_cases) > 1`.
+
+### Section colour palette — model-scoped, collision-free, section-driven
+Colour is keyed **entirely on section name** — same section ⇒ same colour, different section ⇒ different colour — applied uniformly to columns, rafters, canopy, varying-section sub-members, and any future element type (purlins, bracing). There is no role-based colour and no special canopy tint; `frame_render._member_color(section_name)` resolves every member through `gui_qt/section_colors.py`.
+
+Two layers in `section_colors.py`:
+- **Model-scoped active map (intelligent layer).** `render_frame` calls `set_active_sections(topology.section_assignments.values())` once per render, which runs `build_section_color_map`: curated `SEG_PALETTE` colours win for known sections, then each remaining distinct section gets a *distinct* fallback-palette colour (no two different sections collide until the 10-colour palette is exhausted, then it cycles deterministically). Sorted-name order → deterministic + stable within a model. `color_for_section` consults this map first, so the canvas, editor `SegmentBar`, and table chips all agree.
+- **Stateless fallback.** For names not in the active map (unit tests, or a section painted before the next render rebuilds the map): curated `SEG_PALETTE` first, else a deterministic MD5-hash pick (the old behaviour — collisions possible only here).
+
+The earlier suffix-based mapping (`name.endswith("S1")` → green, `"S2"` → amber) mistakenly shared a colour between e.g. `63020S1` and `650180295S1`; keying on the full name fixed that.
+
+### HUD overlay artifacts after pan/rotate
+`QtInteractor` paints to a **native OpenGL surface** that bypasses Qt's normal Z-compositor. Qt overlay widgets (the HUD) can be visually clobbered as the camera moves. Two fixes are layered:
+1. `WA_AlwaysStackOnTop` on the HUD (defensive — strictly only valid for `QOpenGLWidget`, but documents intent).
+2. **VTK render-end observer** on `plotter.render_window` (NOT `plotter.iren` — on the interactor `EndEvent` only fires at destruction). The observer calls `hud.raise_()` + `hud.repaint()` after every VTK render. Use `repaint()` (synchronous), not `update()` (queues a paint event that may never run during a tight VTK interaction burst).
+
+### Debounced render timer can clobber explicit analysis
+`frame_tab` has a 350 ms debounced `_render_timer` started by `value_changed`/`_schedule_render`. Any caller that sets editor state synchronously and then runs `_on_analyse()` immediately MUST also call `frame_tab._render_timer.stop()` first — otherwise the timer fires after the function returns, re-runs `_on_render` → `_clear_stale_results()`, and wipes the freshly-computed `_last_output`. See `_apply_optimiser_result` for the pattern.
 
 ## Testing
 - Unit tests: `python -m pytest tests/ -v` (223 tests covering standards, models, output, crane, PyNite solver, CFS checks incl. shear, serviceability)

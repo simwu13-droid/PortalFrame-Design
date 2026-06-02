@@ -45,6 +45,80 @@ class OptimiserInputs:
     drift_kdm: float = 1.2
 
 
+def _scale_layout_to_length(
+    layout: StiffenerLayout | None, new_length_m: float,
+) -> StiffenerLayout | None:
+    """Return a copy of `layout` with segment lengths scaled to `new_length_m`.
+
+    Preserves section assignments and segment count; only resizes lengths
+    proportionally so the new total exactly equals `new_length_m`. Returns
+    None if `layout` is None.
+    """
+    if layout is None:
+        return None
+    total = layout.total_length
+    if total <= 0:
+        return None
+    scale = new_length_m / total
+    segs = [StiffenerSegment(s.length_m * scale, s.section_name)
+            for s in layout.segments]
+    # Absorb any float drift in the last segment so the sum is exact.
+    diff = new_length_m - sum(s.length_m for s in segs)
+    if segs:
+        segs[-1] = StiffenerSegment(segs[-1].length_m + diff,
+                                    segs[-1].section_name)
+    return StiffenerLayout(base_section=layout.base_section, segments=segs)
+
+
+def _apply_layouts_to_geometry(
+    geom: PortalFrameGeometry,
+    column_layout: StiffenerLayout | None,
+    rafter_layout: StiffenerLayout | None,
+) -> None:
+    """Assign column/rafter layouts to `geom`, scaling to the right side when
+    member lengths differ.
+
+    - Mono-pitch: right column is taller than the left. Mirror is disabled
+      and a scaled right-column layout is provided so the right column gets
+      the same section assignments at proportional positions.
+    - Asymmetric gable (roof_pitch_2 != roof_pitch): left and right rafter
+      lengths differ. Mirror is disabled and a scaled right-rafter layout
+      is provided.
+    Without this, the un-laid-out side keeps the base section name (e.g.
+    "50x1"), which may not exist in the span table and will fail capacity
+    checks even when the chosen stiffener section would pass.
+    """
+    geom.column_stiffeners = column_layout
+    geom.rafter_stiffeners = rafter_layout
+
+    # Columns
+    if geom.roof_type == "mono":
+        geom.mirror_columns = False
+        right_col_length = geom.ridge_height  # right column runs 0 → ridge_height
+        geom.column_stiffeners_right = _scale_layout_to_length(
+            column_layout, right_col_length)
+    else:
+        geom.mirror_columns = True
+        geom.column_stiffeners_right = None
+
+    # Rafters
+    rise = geom.ridge_height - geom.eave_height
+    if geom.roof_type == "mono":
+        # Single rafter — no right rafter to mirror to.
+        geom.mirror_rafters = True
+        geom.rafter_stiffeners_right = None
+    else:
+        left_raf_length = math.hypot(geom.apex_x, rise)
+        right_raf_length = math.hypot(geom.span - geom.apex_x, rise)
+        if abs(left_raf_length - right_raf_length) < 1e-3:
+            geom.mirror_rafters = True
+            geom.rafter_stiffeners_right = None
+        else:
+            geom.mirror_rafters = False
+            geom.rafter_stiffeners_right = _scale_layout_to_length(
+                rafter_layout, right_raf_length)
+
+
 def score_layout(
     inputs: OptimiserInputs,
     column_layout: StiffenerLayout | None,
@@ -60,10 +134,7 @@ def score_layout(
     Returns total steel mass (kg) across all members if the design passes.
     """
     geom = copy.deepcopy(inputs.geometry)
-    geom.column_stiffeners = column_layout
-    geom.rafter_stiffeners = rafter_layout
-    geom.mirror_columns = True
-    geom.mirror_rafters = True
+    _apply_layouts_to_geometry(geom, column_layout, rafter_layout)
 
     col_sec = inputs.section_library.get(inputs.column_section_name)
     raf_sec = inputs.section_library.get(inputs.rafter_section_name)
@@ -220,10 +291,7 @@ def _predict_mass(
     invalid (missing sections) so it sinks to the end of the sort order.
     """
     geom = copy.copy(inputs.geometry)
-    geom.column_stiffeners = column_layout
-    geom.rafter_stiffeners = rafter_layout
-    geom.mirror_columns = True
-    geom.mirror_rafters = True
+    _apply_layouts_to_geometry(geom, column_layout, rafter_layout)
     try:
         topo = geom.to_topology_with_sections(
             inputs.column_section_name, inputs.rafter_section_name)
